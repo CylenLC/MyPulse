@@ -31,6 +31,8 @@
         <div class="topbar-right">
           <span id="conn" class="conn connecting" role="status">Connecting…</span>
           <span id="clock" class="muted"></span>
+          <span id="who" class="muted" hidden></span>
+          <button id="logout" class="ghost-btn" title="Sign out" hidden>Sign out</button>
           <button id="theme" class="ghost-btn" title="Toggle light/dark theme" aria-label="Toggle theme">◐</button>
         </div>
       </div>
@@ -52,8 +54,10 @@
 
     <div id="auth-overlay" class="overlay" hidden>
       <form id="auth-form" class="auth-box">
-        <h2>Dashboard token required</h2>
-        <p class="muted">This MyPulse server requires a read token for the dashboard and API.</p>
+        <h2 id="auth-title">Sign in required</h2>
+        <p class="muted">This MyPulse server requires you to sign in to view the dashboard.</p>
+        <a id="auth-github" class="primary-btn" href="/auth/github/start" hidden>Sign in with GitHub</a>
+        <p id="auth-or" class="muted" hidden>or use a dashboard token</p>
         <input id="auth-token" type="password" autocomplete="off" placeholder="Dashboard token" aria-label="Dashboard token" />
         <div class="auth-actions">
           <button type="submit" class="primary-btn">Open dashboard</button>

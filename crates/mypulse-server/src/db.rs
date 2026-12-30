@@ -207,6 +207,76 @@ CREATE TABLE stream_log (
 );
 "#;
 
+/// v2: repository sharing visibility. `private` repositories are visible only
+/// to their owner (`owner_member_id`) and admins; `team` repositories remain
+/// visible to every member. Existing repositories default to `team` so the
+/// migration is behaviour-preserving.
+const MIGRATION_V2: &str = r#"
+ALTER TABLE repositories ADD COLUMN owner_member_id TEXT;
+ALTER TABLE repositories ADD COLUMN visibility TEXT NOT NULL DEFAULT 'team'
+    CHECK (visibility IN ('private', 'team'));
+ALTER TABLE repositories ADD COLUMN shared_at TEXT;
+UPDATE repositories SET owner_member_id = (
+    SELECT rl.member_id FROM repo_local rl
+    WHERE rl.repository_id = repositories.repository_id
+    ORDER BY rl.updated_at ASC, rl.device_id ASC
+    LIMIT 1
+) WHERE owner_member_id IS NULL;
+"#;
+
+/// v3: human sign-in via GitHub OAuth — browser sessions, OAuth state and
+/// one-time desktop login codes. Only token hashes are stored.
+const MIGRATION_V3: &str = r#"
+CREATE TABLE auth_sessions (
+    session_hash TEXT PRIMARY KEY,
+    member_id TEXT NOT NULL,
+    created_at TEXT NOT NULL,
+    expires_at TEXT NOT NULL,
+    last_seen_at TEXT
+);
+CREATE INDEX idx_auth_sessions_member ON auth_sessions(member_id);
+CREATE TABLE oauth_states (
+    state TEXT PRIMARY KEY,
+    redirect_uri TEXT,
+    created_at TEXT NOT NULL,
+    expires_at TEXT NOT NULL,
+    consumed_at TEXT
+);
+CREATE TABLE login_codes (
+    code_hash TEXT PRIMARY KEY,
+    member_id TEXT NOT NULL,
+    created_at TEXT NOT NULL,
+    expires_at TEXT NOT NULL,
+    consumed_at TEXT
+);
+"#;
+
+/// v4: AI progress summaries uploaded by clients as `summary.generated`
+/// events (already scrubbed on the device; no API keys are stored server-side).
+const MIGRATION_V4: &str = r#"
+CREATE TABLE summaries (
+    summary_id TEXT PRIMARY KEY,
+    event_id TEXT,
+    member_id TEXT NOT NULL,
+    device_id TEXT NOT NULL,
+    repository_id TEXT,
+    workspace_id TEXT,
+    session_id TEXT,
+    scope TEXT NOT NULL,
+    provider TEXT NOT NULL,
+    model TEXT NOT NULL,
+    text TEXT NOT NULL,
+    period_start TEXT,
+    period_end TEXT,
+    source_event_ids_json TEXT NOT NULL DEFAULT '[]',
+    occurred_at TEXT NOT NULL,
+    occurred_us INTEGER NOT NULL,
+    received_at TEXT NOT NULL
+);
+CREATE INDEX idx_summaries_repo ON summaries(repository_id, occurred_us);
+CREATE INDEX idx_summaries_member ON summaries(member_id, occurred_us);
+"#;
+
 impl Db {
     pub fn open(path: &Path) -> Result<Db> {
         if let Some(parent) = path.parent() {
@@ -255,6 +325,33 @@ fn migrate(conn: &mut Connection) -> Result<()> {
         )?;
         tx.commit()?;
     }
+    if current < 2 {
+        let tx = conn.transaction()?;
+        tx.execute_batch(MIGRATION_V2)?;
+        tx.execute(
+            "INSERT INTO schema_migrations(version, applied_at) VALUES(2, ?1)",
+            rusqlite::params![crate::projection::fmt_ts(chrono::Utc::now())],
+        )?;
+        tx.commit()?;
+    }
+    if current < 3 {
+        let tx = conn.transaction()?;
+        tx.execute_batch(MIGRATION_V3)?;
+        tx.execute(
+            "INSERT INTO schema_migrations(version, applied_at) VALUES(3, ?1)",
+            rusqlite::params![crate::projection::fmt_ts(chrono::Utc::now())],
+        )?;
+        tx.commit()?;
+    }
+    if current < 4 {
+        let tx = conn.transaction()?;
+        tx.execute_batch(MIGRATION_V4)?;
+        tx.execute(
+            "INSERT INTO schema_migrations(version, applied_at) VALUES(4, ?1)",
+            rusqlite::params![crate::projection::fmt_ts(chrono::Utc::now())],
+        )?;
+        tx.commit()?;
+    }
     Ok(())
 }
 
@@ -267,4 +364,123 @@ pub fn open_in_memory_for_tests() -> Result<Db> {
     drop(conn);
     let tmp = std::env::temp_dir().join(format!("mypulse-test-{}.db", uuid::Uuid::new_v4()));
     Db::open(&tmp)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn temp_db_path(tag: &str) -> PathBuf {
+        std::env::temp_dir().join(format!(
+            "mypulse-migration-{tag}-{}.db",
+            uuid::Uuid::new_v4()
+        ))
+    }
+
+    #[test]
+    fn fresh_db_applies_all_migrations() {
+        let path = temp_db_path("fresh");
+        let db = Db::open(&path).unwrap();
+        let conn = db.lock();
+        let version: i64 = conn
+            .query_row("SELECT MAX(version) FROM schema_migrations", [], |r| {
+                r.get(0)
+            })
+            .unwrap();
+        assert_eq!(version, 4);
+        let cols: Vec<String> = conn
+            .prepare("SELECT name FROM pragma_table_info('repositories')")
+            .unwrap()
+            .query_map([], |r| r.get(0))
+            .unwrap()
+            .collect::<rusqlite::Result<_>>()
+            .unwrap();
+        for col in ["owner_member_id", "visibility", "shared_at"] {
+            assert!(cols.iter().any(|c| c == col), "missing {col}");
+        }
+        for table in ["auth_sessions", "oauth_states", "login_codes", "summaries"] {
+            let exists: i64 = conn
+                .query_row(
+                    "SELECT COUNT(*) FROM sqlite_master WHERE type='table' AND name=?1",
+                    rusqlite::params![table],
+                    |r| r.get(0),
+                )
+                .unwrap();
+            assert_eq!(exists, 1, "missing table {table}");
+        }
+        drop(conn);
+        drop(db);
+        let _ = std::fs::remove_file(path);
+    }
+
+    #[test]
+    fn v1_db_upgrades_and_backfills_owner() {
+        let path = temp_db_path("upgrade");
+        {
+            let conn = Connection::open(&path).unwrap();
+            conn.execute_batch(
+                "CREATE TABLE schema_migrations (version INTEGER PRIMARY KEY, applied_at TEXT NOT NULL);",
+            )
+            .unwrap();
+            conn.execute_batch(MIGRATION_V1).unwrap();
+            conn.execute(
+                "INSERT INTO schema_migrations(version, applied_at) VALUES(1, '2026-01-01T00:00:00Z')",
+                [],
+            )
+            .unwrap();
+            conn.execute(
+                "INSERT INTO repositories(repository_id, name, has_remote, first_seen_at, updated_at)
+                 VALUES('repo_a', 'alpha', 0, '2026-01-01T00:00:00Z', '2026-01-01T00:00:00Z')",
+                [],
+            )
+            .unwrap();
+            conn.execute(
+                "INSERT INTO repositories(repository_id, name, has_remote, first_seen_at, updated_at)
+                 VALUES('repo_b', 'beta', 0, '2026-01-01T00:00:00Z', '2026-01-01T00:00:00Z')",
+                [],
+            )
+            .unwrap();
+            // Two members reported repo_a; the earlier reporter becomes owner.
+            conn.execute_batch(
+                "INSERT INTO repo_local(device_id, local_repository_id, repository_id, member_id, updated_at)
+                 VALUES('dev_b', 'lr1', 'repo_a', 'mem_bob', '2026-01-02T00:00:00Z'),
+                       ('dev_a', 'lr2', 'repo_a', 'mem_alice', '2026-01-01T00:00:00Z');",
+            )
+            .unwrap();
+        }
+        let db = Db::open(&path).unwrap();
+        {
+            let conn = db.lock();
+            let version: i64 = conn
+                .query_row("SELECT MAX(version) FROM schema_migrations", [], |r| {
+                    r.get(0)
+                })
+                .unwrap();
+            assert_eq!(version, 4);
+            let rows: Vec<(String, Option<String>, String)> = conn
+                .prepare("SELECT repository_id, owner_member_id, visibility FROM repositories ORDER BY repository_id")
+                .unwrap()
+                .query_map([], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)))
+                .unwrap()
+                .collect::<rusqlite::Result<_>>()
+                .unwrap();
+            assert_eq!(
+                rows,
+                vec![
+                    ("repo_a".into(), Some("mem_alice".into()), "team".into()),
+                    ("repo_b".into(), None, "team".into()),
+                ]
+            );
+        }
+        drop(db);
+        // Re-opening an already migrated database is a no-op.
+        let db = Db::open(&path).unwrap();
+        let versions: i64 = db
+            .lock()
+            .query_row("SELECT COUNT(*) FROM schema_migrations", [], |r| r.get(0))
+            .unwrap();
+        assert_eq!(versions, 4);
+        drop(db);
+        let _ = std::fs::remove_file(path);
+    }
 }

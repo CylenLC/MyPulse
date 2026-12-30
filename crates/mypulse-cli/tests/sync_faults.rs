@@ -115,6 +115,7 @@ fn server_config(db_path: PathBuf, bind: String) -> ServerConfig {
         github_poll_seconds: 900,
         offline_timeout_seconds: 180,
         public_url: None,
+        ..ServerConfig::default()
     }
 }
 
@@ -272,18 +273,24 @@ async fn offline_queue_recovers_and_survives_client_crash() {
                     return false;
                 }
                 let st = server_state(http, base).await;
+                // Wait for both the session and the debounced file-change event
+                // so the assertion below does not race the watcher.
                 st["sessions"]
                     .as_array()
                     .map(|ss| ss.iter().any(|s| s["objective"] == "Offline work"))
                     .unwrap_or(false)
+                    && st["worktrees"]
+                        .as_array()
+                        .map(|ws| ws.iter().any(|w| w["modified_files"] == 1))
+                        .unwrap_or(false)
             }
         },
     )
     .await;
     let state = server_state(&http, &base).await;
     let ws = &state["worktrees"][0];
-    assert_eq!(ws["modified_files"], 1);
-    assert_eq!(ws["added_lines"], 2);
+    assert_eq!(ws["modified_files"], 1, "state: {state}");
+    assert_eq!(ws["added_lines"], 2, "state: {state}");
     assert!(state["sessions"]
         .as_array()
         .unwrap()

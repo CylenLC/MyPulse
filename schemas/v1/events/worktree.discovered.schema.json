@@ -100,7 +100,8 @@
         "test-reporter",
         "generic-ipc",
         "manual",
-        "github"
+        "github",
+        "ai-summary"
       ],
       "title": "EventSource",
       "type": "string"

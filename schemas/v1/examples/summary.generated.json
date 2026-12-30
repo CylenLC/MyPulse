@@ -1,0 +1,26 @@
+{
+  "device_id": "01900000-0000-7000-8000-0000000000aa",
+  "event_id": "01900000-0000-7000-8000-000000000012",
+  "event_type": "summary.generated",
+  "local_repository_id": "lr_4f1c2a9b",
+  "occurred_at": "2026-12-30T12:00:18Z",
+  "payload": {
+    "model": "claude-opus-5-6",
+    "period_end": "2026-12-30T12:30:00Z",
+    "period_start": "2026-12-30T12:00:00Z",
+    "provider": "anthropic",
+    "scope": "session",
+    "source_event_ids": [
+      "01900000-0000-7000-8000-000000000010",
+      "01900000-0000-7000-8000-000000000011"
+    ],
+    "summary_id": "01900000-0000-7000-8000-0000000000bb",
+    "text": "Implemented the storage API and test coverage; ready for review."
+  },
+  "repository_id": "repo_7c9d4f2a1b8e6c30",
+  "schema_version": 1,
+  "sequence": 1018,
+  "session_id": "sess_5c2d8e41",
+  "source": "ai-summary",
+  "workspace_id": "ws_9a3e7b21"
+}

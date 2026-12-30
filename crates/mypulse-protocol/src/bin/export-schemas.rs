@@ -130,6 +130,7 @@ fn all_event_schemas() -> Vec<(EventType, Value)> {
     add!(SessionPayload, SessionBlocked);
     add!(TestStartedPayload, TestStarted);
     add!(TestCompletedPayload, TestCompleted);
+    add!(SummaryGeneratedPayload, SummaryGenerated);
     out
 }
 
@@ -214,6 +215,10 @@ fn generated_files() -> Vec<(PathBuf, String)> {
     model!("SessionsResponse", mypulse_protocol::api::SessionsResponse);
     model!("ActivityResponse", mypulse_protocol::api::ActivityResponse);
     model!("OverlapsResponse", mypulse_protocol::api::OverlapsResponse);
+    model!(
+        "SummariesResponse",
+        mypulse_protocol::api::SummariesResponse
+    );
     let mut models_props = Map::new();
     for (name, value) in models {
         models_props.insert(name.to_string(), value);
@@ -587,7 +592,7 @@ fn example_files() -> Vec<(PathBuf, String)> {
             17,
             1017,
             EventSource::TestReporter,
-            active_ctx,
+            active_ctx.clone(),
             EventBody::TestCompleted(TestCompletedPayload {
                 framework: Some("cargo".into()),
                 target: Some("workspace".into()),
@@ -597,6 +602,22 @@ fn example_files() -> Vec<(PathBuf, String)> {
                 skipped: Some(1),
                 duration_ms: Some(1200),
                 summary: Some("all tests passed".into()),
+            }),
+        ),
+        build_event(
+            18,
+            1018,
+            EventSource::AiSummary,
+            active_ctx,
+            EventBody::SummaryGenerated(SummaryGeneratedPayload {
+                summary_id: uid(0xBB),
+                scope: SummaryScope::Session,
+                provider: "anthropic".into(),
+                model: "claude-opus-5-6".into(),
+                text: "Implemented the storage API and test coverage; ready for review.".into(),
+                period_start: base_time(),
+                period_end: base_time() + chrono::Duration::minutes(30),
+                source_event_ids: vec![uid(16), uid(17)],
             }),
         ),
     ];

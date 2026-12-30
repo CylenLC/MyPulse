@@ -50,6 +50,7 @@ async fn start_server_with(dashboard_token: Option<&str>) -> TestServer {
         github_poll_seconds: 900,
         offline_timeout_seconds: 180,
         public_url: None,
+        ..ServerConfig::default()
     };
     let server = mypulse_server::start(config).await.unwrap();
     TestServer {
@@ -1880,4 +1881,771 @@ async fn two_members_same_repo_aggregate_in_members_view() {
         .map(|w| w["last_sequence"].as_i64().unwrap())
         .collect();
     assert!(offsets.iter().all(|s| *s > 0));
+}
+
+// ---------------------------------------------------------------------------
+// Repository visibility (migration v2)
+// ---------------------------------------------------------------------------
+
+async fn patch_visibility(
+    s: &TestServer,
+    token: &str,
+    repo: &str,
+    visibility: &str,
+) -> (StatusCode, Value) {
+    let resp = s
+        .http
+        .patch(s.url(&format!("/api/v1/mypulse/repositories/{repo}")))
+        .bearer_auth(token)
+        .json(&json!({ "visibility": visibility }))
+        .send()
+        .await
+        .unwrap();
+    let status = resp.status();
+    let body: Value = resp.json().await.unwrap_or(Value::Null);
+    (status, body)
+}
+
+#[tokio::test]
+async fn repository_visibility_private_is_owner_only() {
+    let s = start_server().await;
+    let alice = new_member_device(&s, "Alice", "alice", None, "alice-dev").await;
+    let bob = new_member_device(&s, "Bob", "bob", None, "bob-dev").await;
+    let bd = bob.device_id;
+    let events = vec![
+        repo_discovered(bd, 1, at(1), "repo_team", "lr_team", "team-repo"),
+        worktree_discovered(bd, 2, at(2), "repo_team", "ws_team", "main"),
+        session_started(
+            bd,
+            3,
+            at(3),
+            "repo_team",
+            "ws_team",
+            "sess_team",
+            Some("Team objective"),
+        ),
+        repo_discovered(bd, 4, at(4), "repo_hidden", "lr_hidden", "hidden-repo"),
+        worktree_discovered(bd, 5, at(5), "repo_hidden", "ws_hidden", "feat/secret"),
+        session_started(
+            bd,
+            6,
+            at(6),
+            "repo_hidden",
+            "ws_hidden",
+            "sess_hidden",
+            Some("Hidden objective"),
+        ),
+    ];
+    let (_, body) = post_batch(&s, &bob.token, &events).await;
+    assert!(
+        body["results"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .all(|r| r["status"] == "accepted"),
+        "{body}"
+    );
+
+    // New repositories are team-visible and owned by the first reporter.
+    let (_, admin_repos) = get_json(&s, "/api/v1/mypulse/repositories", Some(&s.admin_token)).await;
+    let repos = admin_repos["repositories"].as_array().unwrap();
+    assert_eq!(repos.len(), 2);
+    for repo in repos {
+        assert_eq!(repo["visibility"], "team");
+        assert_eq!(repo["owner_member_id"], bob.member_id.as_str());
+    }
+
+    // Only the owner (Bob) may change visibility.
+    let (status, _) = patch_visibility(&s, &alice.token, "repo_hidden", "private").await;
+    assert_eq!(status, StatusCode::FORBIDDEN);
+    let (status, _) = patch_visibility(&s, &alice.token, "repo_team", "private").await;
+    assert_eq!(status, StatusCode::FORBIDDEN);
+    let (status, body) = patch_visibility(&s, &bob.token, "repo_hidden", "private").await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    assert_eq!(body["visibility"], "private");
+    assert_eq!(body["owner_member_id"], bob.member_id.as_str());
+
+    // Bob still sees his private repository; Alice sees only the team one.
+    let (_, bob_repos) = get_json(&s, "/api/v1/mypulse/repositories", Some(&bob.token)).await;
+    let bob_repos = bob_repos["repositories"].as_array().unwrap();
+    assert_eq!(bob_repos.len(), 2);
+    let hidden = bob_repos
+        .iter()
+        .find(|r| r["repository_id"] == "repo_hidden")
+        .unwrap();
+    assert_eq!(hidden["visibility"], "private");
+    for path in [
+        "/api/v1/mypulse/repositories",
+        "/api/v1/mypulse/worktrees",
+        "/api/v1/mypulse/sessions",
+        "/api/v1/mypulse/activity",
+        "/api/v1/mypulse/overlaps",
+        "/api/v1/mypulse/state",
+    ] {
+        let (status, body) = get_json(&s, path, Some(&alice.token)).await;
+        assert_eq!(status, StatusCode::OK, "{path}");
+        let text = body.to_string();
+        assert!(
+            !text.contains("hidden-repo")
+                && !text.contains("repo_hidden")
+                && !text.contains("Hidden objective"),
+            "leak in {path}: {text}"
+        );
+    }
+    let (_, alice_repos) = get_json(&s, "/api/v1/mypulse/repositories", Some(&alice.token)).await;
+    assert_eq!(alice_repos["repositories"].as_array().unwrap().len(), 1);
+
+    // Alice can neither flip it back nor ingest events for it.
+    let (status, _) = patch_visibility(&s, &alice.token, "repo_hidden", "team").await;
+    assert_eq!(status, StatusCode::FORBIDDEN);
+    let ad = alice.device_id;
+    let sneaky = vec![
+        workspace_changed(ad, 1, at(7), "repo_hidden", "ws_sneak", 3, &["x.rs"]),
+        session_started(
+            ad,
+            2,
+            at(8),
+            "repo_hidden",
+            "ws_sneak",
+            "sess_sneak",
+            Some("Sneaky objective"),
+        ),
+    ];
+    let (_, body) = post_batch(&s, &alice.token, &sneaky).await;
+    let results = body["results"].as_array().unwrap();
+    assert_eq!(results[0]["status"], "rejected");
+    assert_eq!(results[0]["reason"], "repository_private");
+    assert_eq!(results[1]["status"], "rejected");
+    assert_eq!(results[1]["reason"], "repository_private");
+
+    // Snapshots from another member cannot project into a private repository.
+    let snapshot = DeviceStateSnapshotPayload {
+        device: DeviceDescriptor {
+            name: "alice-mbp".into(),
+            os: "macos".into(),
+            arch: "aarch64".into(),
+            agent_version: "0.1.0".into(),
+        },
+        paused: false,
+        repositories: vec![RepositoryDescriptor {
+            local_repository_id: "lr_hidden".into(),
+            repository_id: "repo_hidden".into(),
+            name: "hidden-repo".into(),
+            canonical_remote: Some("github.com/acme/hidden-repo".into()),
+            host: Some("github.com".into()),
+            owner: Some("acme".into()),
+            has_remote: true,
+            worktree_count: 1,
+        }],
+        workspaces: vec![WorktreeSnapshot {
+            workspace_id: "ws_sneak_snap".into(),
+            local_repository_id: "lr_hidden".into(),
+            branch: Some("feat/sneak".into()),
+            head_commit: None,
+            detached: false,
+            is_main: true,
+            ahead: None,
+            behind: None,
+            modified_files: 1,
+            staged_files: 0,
+            untracked_files: 0,
+            added_lines: 1,
+            deleted_lines: 0,
+            has_uncommitted_changes: true,
+            changed_files: vec![],
+            last_activity_at: Some(at(9)),
+            outside_authorized_roots: false,
+            active: true,
+        }],
+        sessions: vec![WorkSession {
+            session_id: "sess_sneak_snap".into(),
+            workspace_id: Some("ws_sneak_snap".into()),
+            repository_id: Some("repo_hidden".into()),
+            member_id: None,
+            device_id: None,
+            source: EventSource::SessionCli,
+            objective: Some("Sneaky snapshot".into()),
+            current_step: None,
+            status: SessionStatus::Active,
+            latest_summary: None,
+            blockers: vec![],
+            related_issue: None,
+            related_pr: None,
+            test_status: None,
+            started_at: at(9),
+            updated_at: at(9),
+            ended_at: None,
+        }],
+        generated_at: at(10),
+    };
+    let resp = s
+        .http
+        .post(s.url("/api/v1/mypulse/snapshots"))
+        .bearer_auth(&alice.token)
+        .json(&SnapshotRequest {
+            schema_version: SCHEMA_VERSION,
+            snapshot,
+        })
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(resp.status(), StatusCode::OK);
+    let (_, state) = get_json(&s, "/api/v1/mypulse/state", Some(&s.admin_token)).await;
+    let state_text = state.to_string();
+    assert!(
+        !state_text.contains("ws_sneak_snap")
+            && !state_text.contains("sess_sneak_snap")
+            && !state_text.contains("Sneaky snapshot"),
+        "private repo snapshot leaked: {state_text}"
+    );
+    assert_eq!(state["worktrees"].as_array().unwrap().len(), 2);
+    assert_eq!(state["sessions"].as_array().unwrap().len(), 2);
+
+    // Admin can share it back to the team; Alice sees it again.
+    let (status, body) = patch_visibility(&s, &s.admin_token, "repo_hidden", "team").await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    assert_eq!(body["visibility"], "team");
+    let (_, alice_repos) = get_json(&s, "/api/v1/mypulse/repositories", Some(&alice.token)).await;
+    assert_eq!(alice_repos["repositories"].as_array().unwrap().len(), 2);
+
+    // Validation and missing repositories.
+    let (status, _) = patch_visibility(&s, &bob.token, "repo_hidden", "public").await;
+    assert_eq!(status, StatusCode::BAD_REQUEST);
+    let (status, _) = patch_visibility(&s, &s.admin_token, "repo_missing", "private").await;
+    assert_eq!(status, StatusCode::NOT_FOUND);
+}
+
+// ---------------------------------------------------------------------------
+// GitHub OAuth sign-in, browser sessions and desktop login codes
+// ---------------------------------------------------------------------------
+
+async fn mock_github_token(
+    axum::extract::Form(form): axum::extract::Form<std::collections::HashMap<String, String>>,
+) -> (StatusCode, axum::Json<Value>) {
+    if form.get("code").map(String::as_str) == Some("good-code")
+        && form.get("client_id").map(String::as_str) == Some("cid")
+        && form.get("client_secret").map(String::as_str) == Some("csecret")
+    {
+        (
+            StatusCode::OK,
+            axum::Json(json!({"access_token": "gho_test_token", "token_type": "bearer"})),
+        )
+    } else {
+        (
+            StatusCode::BAD_REQUEST,
+            axum::Json(json!({"error": "bad_verification_code"})),
+        )
+    }
+}
+
+async fn mock_github_user(headers: axum::http::HeaderMap) -> (StatusCode, axum::Json<Value>) {
+    let authorized = headers
+        .get(axum::http::header::AUTHORIZATION)
+        .and_then(|v| v.to_str().ok())
+        == Some("Bearer gho_test_token");
+    if authorized {
+        (
+            StatusCode::OK,
+            axum::Json(json!({
+                "login": "octocat",
+                "name": "Octo Cat",
+                "avatar_url": "https://example.com/octo.png",
+                "email": "octo@example.com"
+            })),
+        )
+    } else {
+        (
+            StatusCode::UNAUTHORIZED,
+            axum::Json(json!({"message": "Bad credentials"})),
+        )
+    }
+}
+
+async fn start_mock_github() -> String {
+    let app = axum::Router::new()
+        .route(
+            "/login/oauth/access_token",
+            axum::routing::post(mock_github_token),
+        )
+        .route("/user", axum::routing::get(mock_github_user));
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let addr = listener.local_addr().unwrap();
+    tokio::spawn(async move {
+        let _ = axum::serve(listener, app).await;
+    });
+    format!("http://{addr}")
+}
+
+async fn start_oauth_server(dashboard_token: Option<&str>, mock_base: &str) -> TestServer {
+    let tmp = tempfile::tempdir().unwrap();
+    let admin_token = "admin-secret-token".to_string();
+    let config = ServerConfig {
+        bind: "127.0.0.1:0".to_string(),
+        db_path: tmp.path().join("server.db"),
+        admin_token: Some(admin_token.clone()),
+        dashboard_token: dashboard_token.map(String::from),
+        github_webhook_secret: None,
+        github_client_id: Some("cid".into()),
+        github_client_secret: Some("csecret".into()),
+        github_oauth_authorize_url: format!("{mock_base}/login/oauth/authorize"),
+        github_oauth_token_url: format!("{mock_base}/login/oauth/access_token"),
+        github_oauth_user_url: format!("{mock_base}/user"),
+        ..ServerConfig::default()
+    };
+    let server = mypulse_server::start(config).await.unwrap();
+    TestServer {
+        _tmp: tmp,
+        server,
+        http: reqwest::Client::builder()
+            .redirect(reqwest::redirect::Policy::none())
+            .build()
+            .unwrap(),
+        admin_token,
+        webhook_secret: "webhook-secret".to_string(),
+    }
+}
+
+fn query_value(url: &str, name: &str) -> Option<String> {
+    let (_, query) = url.split_once('?')?;
+    for pair in query.split('&') {
+        let (k, v) = pair.split_once('=').unwrap_or((pair, ""));
+        if k == name {
+            return Some(v.to_string());
+        }
+    }
+    None
+}
+
+fn cookie_from(resp: &reqwest::Response) -> String {
+    resp.headers()
+        .get_all("set-cookie")
+        .iter()
+        .filter_map(|v| v.to_str().ok())
+        .find(|v| v.starts_with("mypulse_session="))
+        .expect("session cookie")
+        .to_string()
+}
+
+#[tokio::test]
+async fn github_oauth_login_session_and_desktop_exchange() {
+    let mock_base = start_mock_github().await;
+    let s = start_oauth_server(Some("dash-token"), &mock_base).await;
+
+    // healthz advertises OAuth availability.
+    let (_, health) = get_json(&s, "/healthz", None).await;
+    assert_eq!(health["github_oauth_configured"], true);
+
+    // --- Desktop flow: loopback redirect_uri -> one-time login code ---
+    let loopback = "http://127.0.0.1:9123/callback";
+    let start = s
+        .http
+        .get(s.url("/auth/github/start?redirect_uri=http%3A%2F%2F127.0.0.1%3A9123%2Fcallback"))
+        .send()
+        .await
+        .unwrap();
+    assert!(start.status().is_redirection(), "{}", start.status());
+    let location = start.headers()["location"].to_str().unwrap().to_string();
+    assert!(
+        location.starts_with(&format!("{mock_base}/login/oauth/authorize?client_id=cid&")),
+        "{location}"
+    );
+    assert!(
+        location.contains("scope=read%3Auser%20user%3Aemail"),
+        "{location}"
+    );
+    let state = query_value(&location, "state").expect("state");
+    assert!(location.contains("redirect_uri="), "{location}");
+
+    // GitHub redirects back to the server callback.
+    let cb = s
+        .http
+        .get(s.url(&format!(
+            "/auth/github/callback?code=good-code&state={state}"
+        )))
+        .send()
+        .await
+        .unwrap();
+    assert!(cb.status().is_redirection(), "{}", cb.status());
+    let cb_loc = cb.headers()["location"].to_str().unwrap().to_string();
+    assert!(
+        cb_loc.starts_with("http://127.0.0.1:9123/callback?code="),
+        "{cb_loc}"
+    );
+    let login_code = query_value(&cb_loc, "code").expect("login code");
+    let set_cookie = cookie_from(&cb);
+    assert!(set_cookie.contains("HttpOnly") && set_cookie.contains("SameSite=Lax"));
+
+    // Replaying the same state is rejected.
+    let replay = s
+        .http
+        .get(s.url(&format!(
+            "/auth/github/callback?code=good-code&state={state}"
+        )))
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(replay.status(), StatusCode::BAD_REQUEST);
+
+    // Exchange the login code for an enrollment token (single use).
+    let ex = s
+        .http
+        .post(s.url("/api/v1/mypulse/auth/exchange"))
+        .json(&json!({"code": login_code}))
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(ex.status(), StatusCode::OK);
+    let ex_body: Value = ex.json().await.unwrap();
+    let enrollment_token = ex_body["enrollment_token"]
+        .as_str()
+        .expect("enrollment token")
+        .to_string();
+    assert!(enrollment_token.starts_with("mpe_"));
+    assert_eq!(ex_body["member"]["github_login"], "octocat");
+    assert_eq!(ex_body["member"]["name"], "Octo Cat");
+    let ex2 = s
+        .http
+        .post(s.url("/api/v1/mypulse/auth/exchange"))
+        .json(&json!({"code": login_code}))
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(ex2.status(), StatusCode::UNAUTHORIZED);
+
+    // The enrollment token registers a device for the same member.
+    let reg = register_device(&s, &enrollment_token, "octo-dev").await;
+    assert_eq!(reg.member.id, ex_body["member"]["id"].as_str().unwrap());
+    assert_eq!(reg.member.handle, "octocat");
+
+    // --- Dashboard flow: no redirect_uri -> cookie session -> /dashboard ---
+    let start2 = s
+        .http
+        .get(s.url("/auth/github/start"))
+        .send()
+        .await
+        .unwrap();
+    assert!(start2.status().is_redirection());
+    let loc2 = start2.headers()["location"].to_str().unwrap().to_string();
+    let state2 = query_value(&loc2, "state").expect("state2");
+    let cb2 = s
+        .http
+        .get(s.url(&format!(
+            "/auth/github/callback?code=good-code&state={state2}"
+        )))
+        .send()
+        .await
+        .unwrap();
+    assert!(cb2.status().is_redirection());
+    assert_eq!(cb2.headers()["location"], "/dashboard");
+    let cookie2 = cookie_from(&cb2);
+    let session_cookie = cookie2.split(';').next().unwrap().to_string();
+
+    // Session cookie authenticates reads as that member (not admin).
+    let me = s
+        .http
+        .get(s.url("/api/v1/mypulse/me"))
+        .header("cookie", &session_cookie)
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(me.status(), StatusCode::OK);
+    let me_body: Value = me.json().await.unwrap();
+    assert_eq!(me_body["member"]["github_login"], "octocat");
+    assert_eq!(me_body["is_admin"], false);
+    assert_eq!(me_body["github_oauth_configured"], true);
+    let state_resp = s
+        .http
+        .get(s.url("/api/v1/mypulse/state"))
+        .header("cookie", &session_cookie)
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(state_resp.status(), StatusCode::OK);
+    // Without a cookie or token, the dashboard token is still required.
+    let anon = s
+        .http
+        .get(s.url("/api/v1/mypulse/state"))
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(anon.status(), StatusCode::UNAUTHORIZED);
+
+    // Logging in again reuses the member (no duplicate account).
+    let (_, members) = get_json(&s, "/api/v1/mypulse/members", Some(&s.admin_token)).await;
+    assert_eq!(members["members"].as_array().unwrap().len(), 1);
+
+    // Logout clears the session.
+    let logout = s
+        .http
+        .post(s.url("/auth/logout"))
+        .header("cookie", &session_cookie)
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(logout.status(), StatusCode::OK);
+    let cleared = cookie_from(&logout);
+    assert!(cleared.contains("Max-Age=0"), "{cleared}");
+    let me_after = s
+        .http
+        .get(s.url("/api/v1/mypulse/me"))
+        .header("cookie", &session_cookie)
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(me_after.status(), StatusCode::UNAUTHORIZED);
+
+    // Invalid inputs.
+    let evil = s
+        .http
+        .get(s.url("/auth/github/start?redirect_uri=http%3A%2F%2Fevil.example%2Fcallback"))
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(evil.status(), StatusCode::BAD_REQUEST);
+    let bad_state = s
+        .http
+        .get(s.url("/auth/github/callback?code=good-code&state=nope"))
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(bad_state.status(), StatusCode::BAD_REQUEST);
+    // A state with a bad GitHub code fails without creating a session.
+    let start3 = s
+        .http
+        .get(s.url("/auth/github/start"))
+        .send()
+        .await
+        .unwrap();
+    let state3 = query_value(start3.headers()["location"].to_str().unwrap(), "state").unwrap();
+    let bad_code = s
+        .http
+        .get(s.url(&format!(
+            "/auth/github/callback?code=bad-code&state={state3}"
+        )))
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(bad_code.status(), StatusCode::BAD_REQUEST);
+
+    let _ = loopback;
+}
+
+#[tokio::test]
+async fn github_oauth_disabled_when_not_configured() {
+    let s = start_server().await;
+    let (_, health) = get_json(&s, "/healthz", None).await;
+    assert_eq!(health["github_oauth_configured"], false);
+    let start = s
+        .http
+        .get(s.url("/auth/github/start"))
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(start.status(), StatusCode::BAD_REQUEST);
+    let ex = s
+        .http
+        .post(s.url("/api/v1/mypulse/auth/exchange"))
+        .json(&json!({"code": "nope"}))
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(ex.status(), StatusCode::UNAUTHORIZED);
+}
+
+// ---------------------------------------------------------------------------
+// AI progress summaries (summary.generated)
+// ---------------------------------------------------------------------------
+
+#[allow(clippy::too_many_arguments)]
+fn summary_generated(
+    device: Uuid,
+    seq: u64,
+    occurred: DateTime<Utc>,
+    repo: &str,
+    ws: &str,
+    session: &str,
+    text: &str,
+) -> ActivityEvent {
+    make_event(
+        device,
+        seq,
+        occurred,
+        EventSource::AiSummary,
+        ctx(Some(repo), Some(ws), Some(session)),
+        EventBody::SummaryGenerated(SummaryGeneratedPayload {
+            summary_id: Uuid::now_v7(),
+            scope: SummaryScope::Session,
+            provider: "anthropic".into(),
+            model: "claude-opus-5-6".into(),
+            text: text.into(),
+            period_start: at(0),
+            period_end: at(10),
+            source_event_ids: vec![],
+        }),
+    )
+}
+
+#[tokio::test]
+async fn summaries_ingest_read_filter_and_visibility() {
+    let s = start_server().await;
+    let alice = new_member_device(&s, "Alice", "alice", None, "alice-dev").await;
+    let bob = new_member_device(&s, "Bob", "bob", None, "bob-dev").await;
+    let bd = bob.device_id;
+    let events = vec![
+        repo_discovered(bd, 1, at(1), "repo_team", "lr_team", "team-repo"),
+        worktree_discovered(bd, 2, at(2), "repo_team", "ws_team", "main"),
+        session_started(
+            bd,
+            3,
+            at(3),
+            "repo_team",
+            "ws_team",
+            "sess_team",
+            Some("Team objective"),
+        ),
+        summary_generated(
+            bd,
+            4,
+            at(4),
+            "repo_team",
+            "ws_team",
+            "sess_team",
+            "Finished the team API and added tests.",
+        ),
+        repo_discovered(bd, 5, at(5), "repo_hidden", "lr_hidden", "hidden-repo"),
+        worktree_discovered(bd, 6, at(6), "repo_hidden", "ws_hidden", "feat/secret"),
+        session_started(
+            bd,
+            7,
+            at(7),
+            "repo_hidden",
+            "ws_hidden",
+            "sess_hidden",
+            Some("Hidden objective"),
+        ),
+        summary_generated(
+            bd,
+            8,
+            at(8),
+            "repo_hidden",
+            "ws_hidden",
+            "sess_hidden",
+            "Secret roadmap progress.",
+        ),
+    ];
+    let (_, body) = post_batch(&s, &bob.token, &events).await;
+    assert!(
+        body["results"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .all(|r| r["status"] == "accepted"),
+        "{body}"
+    );
+
+    // Read endpoint: newest first, with member/repository names.
+    let (status, list) = get_json(&s, "/api/v1/mypulse/summaries", Some(&s.admin_token)).await;
+    assert_eq!(status, StatusCode::OK);
+    let items = list["summaries"].as_array().unwrap();
+    assert_eq!(items.len(), 2);
+    assert_eq!(items[0]["text"], "Secret roadmap progress.");
+    assert_eq!(items[0]["member_name"], "Bob");
+    assert_eq!(items[0]["repository_name"], "hidden-repo");
+    assert_eq!(items[0]["scope"], "session");
+    assert_eq!(items[0]["provider"], "anthropic");
+    assert_eq!(items[0]["model"], "claude-opus-5-6");
+    assert_eq!(items[1]["repository_name"], "team-repo");
+    assert_eq!(items[1]["session_id"], "sess_team");
+
+    // Filters and validation.
+    let (_, filtered) = get_json(
+        &s,
+        "/api/v1/mypulse/summaries?repository_id=repo_team",
+        Some(&s.admin_token),
+    )
+    .await;
+    assert_eq!(filtered["summaries"].as_array().unwrap().len(), 1);
+    assert_eq!(filtered["summaries"][0]["repository_id"], "repo_team");
+    let (_, limited) = get_json(
+        &s,
+        "/api/v1/mypulse/summaries?limit=1",
+        Some(&s.admin_token),
+    )
+    .await;
+    assert_eq!(limited["summaries"].as_array().unwrap().len(), 1);
+    let (_, by_member) = get_json(
+        &s,
+        &format!("/api/v1/mypulse/summaries?member_id={}", bob.member_id),
+        Some(&s.admin_token),
+    )
+    .await;
+    assert_eq!(by_member["summaries"].as_array().unwrap().len(), 2);
+    let (status, _) = get_json(
+        &s,
+        "/api/v1/mypulse/summaries?scope=monthly",
+        Some(&s.admin_token),
+    )
+    .await;
+    assert_eq!(status, StatusCode::BAD_REQUEST);
+    let (status, _) = get_json(
+        &s,
+        "/api/v1/mypulse/summaries?before=yesterday",
+        Some(&s.admin_token),
+    )
+    .await;
+    assert_eq!(status, StatusCode::BAD_REQUEST);
+
+    // Dashboard state includes summaries for admins.
+    let (_, admin_state) = get_json(&s, "/api/v1/mypulse/state", Some(&s.admin_token)).await;
+    assert_eq!(admin_state["summaries"].as_array().unwrap().len(), 2);
+
+    // Timeline activity carries a summary entry.
+    let (_, activity) = get_json(&s, "/api/v1/mypulse/activity", Some(&s.admin_token)).await;
+    assert!(activity["items"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .any(|a| a["kind"] == "summary" && a["source"] == "ai-summary"));
+
+    // Switching the repository to private hides its summary from other members.
+    let (status, _) = patch_visibility(&s, &bob.token, "repo_hidden", "private").await;
+    assert_eq!(status, StatusCode::OK);
+    let (_, alice_list) = get_json(&s, "/api/v1/mypulse/summaries", Some(&alice.token)).await;
+    let alice_items = alice_list["summaries"].as_array().unwrap();
+    assert_eq!(alice_items.len(), 1);
+    assert_eq!(alice_items[0]["repository_id"], "repo_team");
+    let (_, alice_state) = get_json(&s, "/api/v1/mypulse/state", Some(&alice.token)).await;
+    assert_eq!(alice_state["summaries"].as_array().unwrap().len(), 1);
+    let (_, bob_list) = get_json(&s, "/api/v1/mypulse/summaries", Some(&bob.token)).await;
+    assert_eq!(bob_list["summaries"].as_array().unwrap().len(), 2);
+
+    // Another member cannot inject a summary into the private repository.
+    let sneaky = summary_generated(
+        alice.device_id,
+        1,
+        at(9),
+        "repo_hidden",
+        "ws_hidden",
+        "sess_hidden",
+        "Sneaky summary",
+    );
+    let (_, body) = post_batch(&s, &alice.token, &[sneaky]).await;
+    assert_eq!(body["results"][0]["status"], "rejected");
+    assert_eq!(body["results"][0]["reason"], "repository_private");
+
+    // Invalid payloads are rejected per item.
+    let mut empty = summary_generated(
+        bd,
+        9,
+        at(10),
+        "repo_team",
+        "ws_team",
+        "sess_team",
+        "placeholder",
+    );
+    if let EventBody::SummaryGenerated(p) = &mut empty.body {
+        p.text = "   ".into();
+    }
+    let (_, body) = post_batch(&s, &bob.token, &[empty]).await;
+    assert_eq!(body["results"][0]["status"], "rejected");
 }

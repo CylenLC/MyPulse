@@ -523,3 +523,203 @@ mod tests {
         );
     }
 }
+
+// ---------------------------------------------------------------------------
+// Browser sign-in (GitHub OAuth via the server + loopback redirect)
+// ---------------------------------------------------------------------------
+
+fn percent_encode(input: &str) -> String {
+    let mut out = String::with_capacity(input.len() * 2);
+    for b in input.bytes() {
+        match b {
+            b'A'..=b'Z' | b'a'..=b'z' | b'0'..=b'9' | b'-' | b'.' | b'_' | b'~' => {
+                out.push(b as char)
+            }
+            _ => out.push_str(&format!("%{b:02X}")),
+        }
+    }
+    out
+}
+
+fn percent_decode(input: &str) -> String {
+    let bytes = input.as_bytes();
+    let mut out: Vec<u8> = Vec::with_capacity(bytes.len());
+    let mut i = 0;
+    while i < bytes.len() {
+        match bytes[i] {
+            b'%' if i + 2 < bytes.len() => {
+                let hex = std::str::from_utf8(&bytes[i + 1..i + 3]).unwrap_or("");
+                match u8::from_str_radix(hex, 16) {
+                    Ok(v) => {
+                        out.push(v);
+                        i += 3;
+                    }
+                    Err(_) => {
+                        out.push(b'%');
+                        i += 1;
+                    }
+                }
+            }
+            b'+' => {
+                out.push(b' ');
+                i += 1;
+            }
+            other => {
+                out.push(other);
+                i += 1;
+            }
+        }
+    }
+    String::from_utf8_lossy(&out).to_string()
+}
+
+fn query_param(target: &str, name: &str) -> Option<String> {
+    let (_, query) = target.split_once('?')?;
+    for pair in query.split('&') {
+        let (k, v) = pair.split_once('=').unwrap_or((pair, ""));
+        if percent_decode(k) == name {
+            return Some(percent_decode(v));
+        }
+    }
+    None
+}
+
+fn open_browser(url: &str) {
+    #[cfg(target_os = "macos")]
+    let (program, args): (&str, Vec<&str>) = ("open", vec![url]);
+    #[cfg(target_os = "linux")]
+    let (program, args): (&str, Vec<&str>) = ("xdg-open", vec![url]);
+    #[cfg(not(any(target_os = "macos", target_os = "linux")))]
+    let (program, args): (&str, Vec<&str>) = ("", Vec::new());
+    if program.is_empty() {
+        return;
+    }
+    let _ = Command::new(program)
+        .args(args)
+        .stdin(Stdio::null())
+        .stdout(Stdio::null())
+        .stderr(Stdio::null())
+        .spawn();
+}
+
+/// Sign in through the browser: the server redirects back to a loopback
+/// listener on this machine with a one-time login code, which is exchanged
+/// for an enrollment token and then registered as a device.
+///
+/// The browser step is skippable (`no_browser`): the URL is printed so the
+/// user can open it on any machine that can reach the same loopback callback
+/// (useful in tests and headless setups).
+pub async fn oauth_login(
+    home: &AppPaths,
+    config: &AppConfig,
+    no_browser: bool,
+) -> Result<(Credentials, String)> {
+    let listener = tokio::net::TcpListener::bind(("127.0.0.1", 0))
+        .await
+        .context("bind local login callback listener")?;
+    let port = listener.local_addr()?.port();
+    let redirect_uri = format!("http://127.0.0.1:{port}/callback");
+    let start_url = format!(
+        "{}?redirect_uri={}",
+        endpoint(&config.server.url, "/auth/github/start"),
+        percent_encode(&redirect_uri)
+    );
+    println!("Sign in with GitHub to continue:");
+    println!("  {start_url}");
+    if !no_browser {
+        open_browser(&start_url);
+        println!("Waiting for the browser to complete sign-in (Ctrl+C to cancel)…");
+    } else {
+        println!("Open the URL above in a browser to complete sign-in.");
+    }
+
+    use tokio::io::{AsyncReadExt, AsyncWriteExt};
+    let deadline = Duration::from_secs(300);
+    let target = tokio::time::timeout(deadline, async {
+        loop {
+            let (mut stream, _) = listener.accept().await?;
+            let mut buf = [0u8; 8192];
+            let n = stream.read(&mut buf).await.unwrap_or(0);
+            let request = String::from_utf8_lossy(&buf[..n]).to_string();
+            let first = request.lines().next().unwrap_or("");
+            let mut parts = first.split_whitespace();
+            let method = parts.next().unwrap_or("");
+            let path = parts.next().unwrap_or("");
+            let body = if path.starts_with("/callback") {
+                "<!doctype html><html><body><h2>MyPulse sign-in received</h2><p>You can close this window and return to the terminal.</p></body></html>"
+            } else {
+                "<!doctype html><html><body><h2>Not found</h2></body></html>"
+            };
+            let status = if path.starts_with("/callback") { "200 OK" } else { "404 Not Found" };
+            let response = format!(
+                "HTTP/1.1 {status}\r\nContent-Type: text/html; charset=utf-8\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}",
+                body.len()
+            );
+            let _ = stream.write_all(response.as_bytes()).await;
+            let _ = stream.shutdown().await;
+            if method != "GET" || !path.starts_with("/callback") {
+                continue;
+            }
+            return Ok::<String, std::io::Error>(path.to_string());
+        }
+    })
+    .await
+    .map_err(|_| anyhow!("timed out waiting for browser sign-in (5 minutes)"))??;
+
+    if let Some(error) = query_param(&target, "error") {
+        bail!("sign-in was not completed: {error}");
+    }
+    let code = query_param(&target, "code")
+        .filter(|c| !c.is_empty())
+        .ok_or_else(|| anyhow!("sign-in callback did not include a login code"))?;
+
+    let client = http_client(config)?;
+    let url = endpoint(&config.server.url, "/api/v1/mypulse/auth/exchange");
+    let resp = client
+        .post(&url)
+        .json(&serde_json::json!({ "code": code }))
+        .send()
+        .await
+        .with_context(|| format!("cannot reach MyPulse server at {}", config.server.url))?;
+    let status = resp.status();
+    if !status.is_success() {
+        let text = resp.text().await.unwrap_or_default();
+        bail!(
+            "login code was rejected by the server (HTTP {}): {}",
+            status.as_u16(),
+            error_snippet(&text)
+        );
+    }
+    let parsed: serde_json::Value = resp.json().await.context("parse login exchange response")?;
+    let enrollment_token = parsed
+        .get("enrollment_token")
+        .and_then(|v| v.as_str())
+        .filter(|t| !t.is_empty())
+        .ok_or_else(|| anyhow!("server response did not include an enrollment token"))?
+        .to_string();
+    login(home, config, &enrollment_token).await
+}
+
+#[cfg(test)]
+mod oauth_helpers_tests {
+    use super::*;
+
+    #[test]
+    fn percent_roundtrip_and_query_parsing() {
+        let encoded = percent_encode("http://127.0.0.1:1234/callback?a=b c");
+        assert!(encoded.starts_with("http%3A%2F%2F127.0.0.1%3A1234%2Fcallback%3Fa%3Db%20c"));
+        assert_eq!(
+            percent_decode(&encoded),
+            "http://127.0.0.1:1234/callback?a=b c"
+        );
+        assert_eq!(
+            query_param("/callback?code=abc_123&x=1", "code").as_deref(),
+            Some("abc_123")
+        );
+        assert_eq!(
+            query_param("/callback?code=a%2Fb", "code").as_deref(),
+            Some("a/b")
+        );
+        assert_eq!(query_param("/callback?x=1", "code"), None);
+    }
+}

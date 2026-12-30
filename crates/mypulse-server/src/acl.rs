@@ -2,9 +2,51 @@
 //! admin API and the `mypulse-server` operator CLI.
 
 use chrono::{DateTime, Utc};
+use mypulse_protocol::models::RepositoryVisibility;
 use rusqlite::{params, Connection, OptionalExtension};
 
 use crate::projection::fmt_ts;
+
+/// Current sharing state of a repository: `(owner_member_id, visibility)`.
+/// Returns `None` when the repository does not exist.
+pub fn repository_sharing(
+    conn: &Connection,
+    repository_id: &str,
+) -> rusqlite::Result<Option<(Option<String>, RepositoryVisibility)>> {
+    conn.query_row(
+        "SELECT owner_member_id, visibility FROM repositories WHERE repository_id=?1",
+        params![repository_id],
+        |r| {
+            let owner: Option<String> = r.get(0)?;
+            let visibility: String = r.get(1)?;
+            Ok(Some((
+                owner,
+                RepositoryVisibility::parse(&visibility).unwrap_or_default(),
+            )))
+        },
+    )
+    .optional()
+    .map(Option::flatten)
+}
+
+/// Change a repository's sharing visibility. `shared_at` records the last time
+/// the repository was made visible to the team.
+pub fn set_repository_visibility(
+    conn: &Connection,
+    repository_id: &str,
+    visibility: RepositoryVisibility,
+    now: DateTime<Utc>,
+) -> rusqlite::Result<usize> {
+    let now_s = fmt_ts(now);
+    conn.execute(
+        "UPDATE repositories
+         SET visibility=?1,
+             shared_at=CASE WHEN ?1='team' THEN ?2 ELSE shared_at END,
+             updated_at=?2
+         WHERE repository_id=?3",
+        params![visibility.as_str(), now_s, repository_id],
+    )
+}
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ProjectAccess {

@@ -1145,3 +1145,112 @@ async fn discover_target_single_repo() {
     assert_eq!(report.worktrees_added, 0);
     assert_eq!(env.store.list_workspaces(false).unwrap().len(), 1);
 }
+
+#[tokio::test]
+async fn private_repository_is_not_uploaded_and_purges_pending_events() {
+    let env = make_env(|_| {});
+    let repo_dir = env.root.join("secret-project");
+    init_repo_with_commit(&repo_dir).unwrap();
+    discover_full(&env.rt).await;
+
+    let repos = env.store.list_repositories(false).unwrap();
+    assert_eq!(repos.len(), 1);
+    let repo = repos[0].clone();
+    let workspaces = env.store.list_workspaces(false).unwrap();
+    assert_eq!(workspaces.len(), 1);
+    let ws = workspaces[0].clone();
+    assert!(env.rt.shares_repository(&repo.repository_id));
+    assert!(env.rt.shares_workspace(&ws));
+    assert_eq!(env.rt.build_snapshot().unwrap().repositories.len(), 1);
+
+    let pending_before = env.store.pending_count().unwrap();
+    assert!(pending_before > 0, "discovery should queue events");
+
+    // Switching to private applies locally immediately: pending outbox events
+    // for that repository are dropped and it disappears from snapshots.
+    env.store
+        .set_repo_visibility(&repo.repository_id, "private")
+        .unwrap();
+    let purged = env
+        .store
+        .purge_pending_events_for_repository(&repo.repository_id)
+        .unwrap();
+    assert_eq!(purged as u64, pending_before);
+    assert_eq!(env.store.pending_count().unwrap(), 0);
+    assert!(!env.rt.shares_repository(&repo.repository_id));
+    assert!(!env.rt.shares_workspace(&ws));
+
+    let snapshot = env.rt.build_snapshot().unwrap();
+    assert!(snapshot.repositories.is_empty());
+    assert!(snapshot.workspaces.is_empty());
+    assert!(snapshot.sessions.is_empty());
+
+    // New events for the private repository are suppressed before the outbox.
+    let ctx = EventContext {
+        repository_id: Some(repo.repository_id.clone()),
+        local_repository_id: Some(repo.local_repository_id.clone()),
+        workspace_id: Some(ws.workspace_id.clone()),
+        session_id: None,
+    };
+    let emitted = env
+        .rt
+        .emit(
+            EventSource::GitWatcher,
+            ctx.clone(),
+            EventBody::GitBranchChanged(GitBranchChangedPayload {
+                previous_branch: Some("main".into()),
+                branch: Some("feature".into()),
+                detached: false,
+                head_commit: None,
+            }),
+        )
+        .unwrap();
+    assert!(emitted.is_none());
+    assert_eq!(env.store.pending_count().unwrap(), 0);
+
+    // Events for other (shared) repositories are unaffected.
+    let other = env
+        .rt
+        .emit(
+            EventSource::Manual,
+            EventContext {
+                repository_id: Some("repo_other".into()),
+                local_repository_id: None,
+                workspace_id: None,
+                session_id: None,
+            },
+            EventBody::DeviceHeartbeat(DeviceHeartbeatPayload {
+                agent_version: "0.1.0".into(),
+                paused: false,
+                pending_events: 0,
+                online_since: Utc::now(),
+            }),
+        )
+        .unwrap();
+    assert!(other.is_some());
+    assert_eq!(env.store.pending_count().unwrap(), 1);
+
+    // Switching back to team restores sharing and snapshot contents.
+    env.store
+        .set_repo_visibility(&repo.repository_id, "team")
+        .unwrap();
+    assert!(env.rt.shares_repository(&repo.repository_id));
+    assert!(env.rt.shares_workspace(&ws));
+    let snapshot = env.rt.build_snapshot().unwrap();
+    assert_eq!(snapshot.repositories.len(), 1);
+    assert_eq!(snapshot.workspaces.len(), 1);
+    let emitted = env
+        .rt
+        .emit(
+            EventSource::GitWatcher,
+            ctx,
+            EventBody::GitBranchChanged(GitBranchChangedPayload {
+                previous_branch: Some("main".into()),
+                branch: Some("feature".into()),
+                detached: false,
+                head_commit: None,
+            }),
+        )
+        .unwrap();
+    assert!(emitted.is_some());
+}

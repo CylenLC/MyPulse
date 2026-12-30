@@ -114,9 +114,20 @@ impl WorkspaceRuntime {
         Ok(())
     }
 
+    /// Whether events for this logical repository may leave the device.
+    /// Repositories are shared by default; a `private` repository is never
+    /// uploaded (until switched back to `team`).
+    pub fn shares_repository(&self, repository_id: &str) -> bool {
+        !matches!(
+            self.store.repo_visibility(repository_id),
+            Ok(Some(v)) if v == "private"
+        )
+    }
+
     /// Whether state for this workspace may leave the device.
     pub fn shares_workspace(&self, ws: &WorkspaceRow) -> bool {
-        !ws.outside_authorized_roots || self.config.discovery.share_outside_roots
+        (!ws.outside_authorized_roots || self.config.discovery.share_outside_roots)
+            && self.shares_repository(&ws.repository_id)
     }
 
     /// Apply privacy policy and enqueue an event into the outbox. Returns
@@ -127,6 +138,11 @@ impl WorkspaceRuntime {
         ctx: EventContext,
         mut body: EventBody,
     ) -> Result<Option<ActivityEvent>> {
+        if let Some(repo_id) = ctx.repository_id.as_deref() {
+            if !self.shares_repository(repo_id) {
+                return Ok(None);
+            }
+        }
         if !privacy::filter_body(&mut body, &self.config.privacy) {
             return Ok(None);
         }
@@ -143,6 +159,11 @@ impl WorkspaceRuntime {
 
     /// Enqueue a pre-built event (used for tests and replay tooling).
     pub fn enqueue_raw(&self, mut event: ActivityEvent) -> Result<Option<ActivityEvent>> {
+        if let Some(repo_id) = event.repository_id.as_deref() {
+            if !self.shares_repository(repo_id) {
+                return Ok(None);
+            }
+        }
         if !privacy::filter_body(&mut event.body, &self.config.privacy) {
             return Ok(None);
         }
@@ -167,7 +188,12 @@ impl WorkspaceRuntime {
 
     /// Build a full state snapshot of everything shareable on this device.
     pub fn build_snapshot(&self) -> Result<DeviceStateSnapshotPayload> {
-        let repos = self.store.list_repositories(false)?;
+        let repos: Vec<_> = self
+            .store
+            .list_repositories(false)?
+            .into_iter()
+            .filter(|r| self.shares_repository(&r.repository_id))
+            .collect();
         let workspaces = self.store.list_workspaces(false)?;
         let sessions = self.store.list_sessions(false)?;
         let shared_ws: Vec<&WorkspaceRow> = workspaces
@@ -196,9 +222,10 @@ impl WorkspaceRuntime {
             shared_ws.iter().map(|w| w.to_snapshot()).collect();
         let session_list: Vec<WorkSession> = sessions
             .iter()
-            .filter(|s| match &s.workspace_id {
-                Some(id) => ws_ids.contains(id.as_str()),
-                None => true,
+            .filter(|s| match (&s.workspace_id, &s.repository_id) {
+                (Some(id), _) => ws_ids.contains(id.as_str()),
+                (None, Some(repo)) => self.shares_repository(repo),
+                (None, None) => true,
             })
             .map(|s| s.to_work_session())
             .collect();

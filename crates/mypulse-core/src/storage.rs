@@ -302,6 +302,11 @@ CREATE TABLE IF NOT EXISTS sync_state (
     key TEXT PRIMARY KEY,
     value TEXT NOT NULL
 );
+CREATE TABLE IF NOT EXISTS repo_sharing (
+    repository_id TEXT PRIMARY KEY,
+    visibility TEXT NOT NULL CHECK (visibility IN ('private', 'team')),
+    updated_at TEXT NOT NULL
+);
 "#;
 
 impl Store {
@@ -379,6 +384,45 @@ impl Store {
 
     pub fn set_online_since(&self, at: DateTime<Utc>) -> Result<()> {
         self.meta_set("online_since", &fmt_ts(at))
+    }
+
+    // ---- repository sharing ---------------------------------------------
+
+    /// Local sharing visibility for a logical repository (`private` / `team`).
+    /// `None` means the default: shared with the team.
+    pub fn repo_visibility(&self, repository_id: &str) -> Result<Option<String>> {
+        let conn = self.lock();
+        Ok(conn
+            .query_row(
+                "SELECT visibility FROM repo_sharing WHERE repository_id=?1",
+                params![repository_id],
+                |r| r.get::<_, String>(0),
+            )
+            .optional()?)
+    }
+
+    pub fn set_repo_visibility(&self, repository_id: &str, visibility: &str) -> Result<()> {
+        let conn = self.lock();
+        conn.execute(
+            "INSERT INTO repo_sharing(repository_id, visibility, updated_at) VALUES(?1,?2,?3)
+             ON CONFLICT(repository_id) DO UPDATE SET visibility=excluded.visibility, updated_at=excluded.updated_at",
+            params![repository_id, visibility, fmt_ts(Utc::now())],
+        )?;
+        Ok(())
+    }
+
+    /// Drop pending (unacknowledged) outbox events that belong to one
+    /// repository — used when a repository is switched to private so nothing
+    /// queued earlier ever leaves the device. Returns the number removed.
+    pub fn purge_pending_events_for_repository(&self, repository_id: &str) -> Result<usize> {
+        let mut conn = self.lock();
+        let tx = conn.transaction()?;
+        let removed = tx.execute(
+            "DELETE FROM outbox WHERE acked_at IS NULL AND json_extract(event_json, '$.repository_id') = ?1",
+            params![repository_id],
+        )?;
+        tx.commit()?;
+        Ok(removed)
     }
 
     // ---- outbox ---------------------------------------------------------

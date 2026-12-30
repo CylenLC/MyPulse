@@ -26,6 +26,9 @@ Or from the CI release archive: extract and copy `mypulse` and
 
 ```sh
 mypulse init --server https://pulse.example.com --token "$ENROLLMENT_TOKEN"
+# or, when the server has GitHub OAuth configured:
+mypulse init --server https://pulse.example.com --no-login
+mypulse login            # opens the browser for GitHub sign-in
 ```
 
 `init` detects common development directories (`~/Projects`, `~/Developer`,
@@ -97,6 +100,39 @@ mypulse session finish --summary "Implementation completed"
 Agent adapters only observe lifecycle, session id and working directory.
 Prompts, tool calls and messages are never uploaded; objective/step remain
 "not reported" unless explicitly supplied.
+
+### Sharing projects
+
+Repositories are shared with the team by default. Keep a repository private
+(no events are uploaded; pending events for it are removed):
+
+```sh
+mypulse share                       # list repositories and their visibility
+mypulse share my-app --private      # private on this device + server visibility (owner only)
+mypulse share my-app --team         # share with the team again
+```
+
+Only the repository owner (the member who first reported it) or an admin can
+change the server-side visibility; the local switch always applies immediately.
+
+### AI progress summaries (optional, bring your own API key)
+
+AI summaries are generated on your device with your own model API key and
+uploaded as a `summary.generated` event. The key is stored in a 0600 file in
+the MyPulse home (or `MYPULSE_AI_API_KEY`), never in `config.toml` and never
+sent to the MyPulse server. Only scrubbed metadata (objective, step, branch,
+relative changed-file paths, test outcome) goes to the model provider; the
+generated text is scrubbed again before upload.
+
+```sh
+mypulse ai set-key                # paste the key for ai.provider (anthropic | openai)
+mypulse config set ai.provider anthropic   # default; openai = OpenAI-compatible
+mypulse ai enable                 # generate a summary when a session finishes
+mypulse restart                   # config changes apply after restart
+mypulse summary                   # generate a summary now for the latest session
+mypulse summaries                 # list shared summaries from the server
+mypulse ai status                 # enabled, provider, model, key source
+```
 
 ## 6. Privacy controls
 

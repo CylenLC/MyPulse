@@ -22,6 +22,8 @@ pub const MAX_BATCH_EVENTS: usize = 100;
 
 /// Maximum accepted serialized size of one event payload (bytes).
 pub const MAX_PAYLOAD_BYTES: usize = 64 * 1024;
+/// Maximum size of the free-form text in a `summary.generated` event.
+pub const MAX_SUMMARY_TEXT_BYTES: usize = 8 * 1024;
 
 /// Protocol-level errors.
 #[derive(Debug, thiserror::Error, PartialEq, Eq)]

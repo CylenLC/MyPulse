@@ -110,6 +110,9 @@ Server deployment and TLS/ACL/GitHub setup: [docs/deployment.md](docs/deployment
 ```text
 mypulse init | login | logout | install | uninstall | start | stop | restart
         status | doctor | discover | repositories | worktrees | sessions
+        share [<repo> --private|--team]
+        ai [status|enable|disable|set-key|clear-key]
+        summary [--session ID] | summaries [--repo NAME]
         config [show|path|get|set] | pause | resume
         sync status | sync flush
         session start|update|block|finish

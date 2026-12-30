@@ -13,6 +13,7 @@ pub mod runtime;
 pub mod service;
 pub mod session;
 pub mod storage;
+pub mod summary;
 pub mod sync;
 pub mod watcher;
 
