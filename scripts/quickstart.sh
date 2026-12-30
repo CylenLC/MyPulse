@@ -66,7 +66,7 @@ mkdir -p "$DATA_DIR"
 # 1. Server (reuse if already healthy on this port)
 if ! curl -fsS "$BASE_URL/healthz" >/dev/null 2>&1; then
   echo "Starting MyPulse server on $BASE_URL …"
-  MYPULSE_ADMIN_TOKEN=dev-admin nohup "$SERVER_BIN" --db "$SERVER_DB" serve \
+  nohup "$SERVER_BIN" --db "$SERVER_DB" serve \
     --bind "127.0.0.1:$PORT" --admin-token dev-admin >>"$SERVER_LOG" 2>&1 &
   echo $! >"$SERVER_PID"
   i=0

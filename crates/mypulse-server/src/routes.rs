@@ -113,6 +113,23 @@ fn mypulse_core_version() -> &'static str {
     env!("CARGO_PKG_VERSION")
 }
 
+/// Trimmed, non-empty query parameter.
+fn trimmed_query<'a>(query: &'a HashMap<String, String>, key: &str) -> Option<&'a str> {
+    query
+        .get(key)
+        .map(|s| s.trim())
+        .filter(|s| !s.is_empty())
+}
+
+/// Trimmed, non-empty string field of a JSON object.
+fn non_empty_str<'a>(value: &'a Value, key: &str) -> Option<&'a str> {
+    value
+        .get(key)
+        .and_then(|v| v.as_str())
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+}
+
 fn read_viewer(
     state: &AppState,
     headers: &HeaderMap,
@@ -502,11 +519,7 @@ async fn get_summaries(
 ) -> Result<Json<SummariesResponse>, ApiError> {
     let viewer = read_viewer(&state, &headers, &query)?;
     let now = Utc::now();
-    let before_us = match query
-        .get("before")
-        .map(|s| s.trim())
-        .filter(|s| !s.is_empty())
-    {
+    let before_us = match trimmed_query(&query, "before") {
         Some(raw) => Some(
             chrono::DateTime::parse_from_rfc3339(raw)
                 .map_err(|_| ApiError::BadRequest("before must be an RFC 3339 timestamp".into()))?
@@ -514,11 +527,7 @@ async fn get_summaries(
         ),
         None => None,
     };
-    let scope = query
-        .get("scope")
-        .map(|s| s.trim())
-        .filter(|s| !s.is_empty())
-        .map(str::to_string);
+    let scope = trimmed_query(&query, "scope").map(str::to_string);
     if let Some(s) = &scope {
         if mypulse_protocol::events::SummaryScope::parse(s).is_none() {
             return Err(ApiError::BadRequest(
@@ -527,14 +536,8 @@ async fn get_summaries(
         }
     }
     let filter = views::SummaryFilter {
-        repository_id: query
-            .get("repository_id")
-            .map(|s| s.trim().to_string())
-            .filter(|s| !s.is_empty()),
-        member_id: query
-            .get("member_id")
-            .map(|s| s.trim().to_string())
-            .filter(|s| !s.is_empty()),
+        repository_id: trimmed_query(&query, "repository_id").map(str::to_string),
+        member_id: trimmed_query(&query, "member_id").map(str::to_string),
         scope,
         before_us,
         limit: query
@@ -693,7 +696,6 @@ async fn get_stream(
                         .query_row("SELECT MIN(cursor) FROM stream_log", [], |r| r.get(0))
                         .optional()
                         .unwrap_or(None);
-                    let max = latest_stream_cursor(&conn).unwrap_or(0);
                     match min {
                         Some(min_c) if s >= min_c - 1 => {
                             let mut stmt = conn
@@ -713,7 +715,6 @@ async fn get_stream(
                                     }
                                 }
                             }
-                            let _ = max;
                             Some(items)
                         }
                         // Gap: nothing retained (or empty log). If the log is
@@ -972,14 +973,16 @@ fn request_base_url(state: &AppState, headers: &HeaderMap) -> String {
 
 /// Allow same-origin redirects and desktop loopback `http://<loopback>:<port>/callback`.
 fn allowed_redirect_uri(state: &AppState, base: &str, uri: &str) -> bool {
-    if let Some(public) = &state.config.public_url {
-        let p = public.trim_end_matches('/');
+    for prefix in [state.config.public_url.as_deref(), Some(base)] {
+        let Some(p) = prefix
+            .map(|p| p.trim_end_matches('/'))
+            .filter(|p| !p.is_empty())
+        else {
+            continue;
+        };
         if uri == p || uri.starts_with(&format!("{p}/")) {
             return true;
         }
-    }
-    if !base.is_empty() && (uri == base || uri.starts_with(&format!("{base}/"))) {
-        return true;
     }
     let Some(rest) = uri.strip_prefix("http://") else {
         return false;
@@ -1022,10 +1025,7 @@ async fn auth_github_start(
     }
     let client_id = state.config.github_client_id.as_deref().unwrap_or_default();
     let base = request_base_url(&state, &headers);
-    let requested_redirect = query
-        .get("redirect_uri")
-        .map(|s| s.trim())
-        .filter(|s| !s.is_empty());
+    let requested_redirect = trimmed_query(&query, "redirect_uri");
     if let Some(uri) = requested_redirect {
         if !allowed_redirect_uri(&state, &base, uri) {
             return Err(ApiError::BadRequest("redirect_uri is not allowed".into()));
@@ -1069,15 +1069,9 @@ async fn auth_github_callback(
             "GitHub authorization failed: {err}"
         )));
     }
-    let oauth_state = query
-        .get("state")
-        .map(|s| s.trim())
-        .filter(|s| !s.is_empty())
+    let oauth_state = trimmed_query(&query, "state")
         .ok_or_else(|| ApiError::BadRequest("missing OAuth state".into()))?;
-    let code = query
-        .get("code")
-        .map(|s| s.trim())
-        .filter(|s| !s.is_empty())
+    let code = trimmed_query(&query, "code")
         .ok_or_else(|| ApiError::BadRequest("missing OAuth code".into()))?;
     let now = Utc::now();
     let redirect_uri = {
@@ -1138,11 +1132,7 @@ async fn auth_github_callback(
         .json()
         .await
         .map_err(|_| ApiError::BadRequest("invalid GitHub user response".into()))?;
-    let login = user
-        .get("login")
-        .and_then(|v| v.as_str())
-        .map(str::trim)
-        .filter(|s| !s.is_empty())
+    let login = non_empty_str(&user, "login")
         .ok_or_else(|| ApiError::BadRequest("GitHub user has no login".into()))?;
     let name = user.get("name").and_then(|v| v.as_str());
     let avatar = user.get("avatar_url").and_then(|v| v.as_str());
@@ -1200,11 +1190,7 @@ async fn auth_exchange(
     State(state): State<AppState>,
     Json(body): Json<Value>,
 ) -> Result<Json<Value>, ApiError> {
-    let code = body
-        .get("code")
-        .and_then(|v| v.as_str())
-        .map(str::trim)
-        .filter(|s| !s.is_empty())
+    let code = non_empty_str(&body, "code")
         .ok_or_else(|| ApiError::BadRequest("code is required".into()))?;
     let _write = state.write_lock.lock().await;
     let now = Utc::now();

@@ -400,33 +400,34 @@ async fn handle_ipc(ctx: Arc<DaemonCtx>, req: IpcRequest) -> IpcResponse {
             };
             let requested_session = req.session.clone();
             let result = session::finish(&ctx.rt, req).await;
-            if result.is_ok()
-                && ctx.rt.config.ai.enabled
-                && ctx.rt.config.ai.summary_on_session_finish
-            {
-                let session_id = result
-                    .as_ref()
-                    .ok()
-                    .and_then(|o| o.session.as_ref().map(|s| s.session_id.clone()))
-                    .or(requested_session);
-                let rt = ctx.rt.clone();
-                let paths = ctx.paths.clone();
-                tokio::spawn(async move {
-                    match summary::generate_and_emit(
-                        &rt,
-                        &paths,
-                        session_id.as_deref(),
-                        SummaryScope::Session,
-                    )
-                    .await
-                    {
-                        Ok(event) => info!(
-                            event_id = %event.event_id,
-                            "AI summary generated after session finish"
-                        ),
-                        Err(e) => warn!("AI summary generation after session finish failed: {e}"),
-                    }
-                });
+            if let Ok(out) = &result {
+                if ctx.rt.config.ai.enabled && ctx.rt.config.ai.summary_on_session_finish {
+                    let session_id = out
+                        .session
+                        .as_ref()
+                        .map(|s| s.session_id.clone())
+                        .or(requested_session);
+                    let rt = ctx.rt.clone();
+                    let paths = ctx.paths.clone();
+                    tokio::spawn(async move {
+                        match summary::generate_and_emit(
+                            &rt,
+                            &paths,
+                            session_id.as_deref(),
+                            SummaryScope::Session,
+                        )
+                        .await
+                        {
+                            Ok(event) => info!(
+                                event_id = %event.event_id,
+                                "AI summary generated after session finish"
+                            ),
+                            Err(e) => {
+                                warn!("AI summary generation after session finish failed: {e}")
+                            }
+                        }
+                    });
+                }
             }
             result.map(|o| o.to_json())
         }

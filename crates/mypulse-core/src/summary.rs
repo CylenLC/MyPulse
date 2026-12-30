@@ -18,7 +18,6 @@ use mypulse_protocol::events::{
     ActivityEvent, EventBody, EventSource, SummaryGeneratedPayload, SummaryScope,
 };
 use mypulse_protocol::EventContext;
-use serde::{Deserialize, Serialize};
 use uuid::Uuid;
 
 use crate::config::{restrict_file, AiConfig, AppPaths, AGENT_VERSION};
@@ -128,7 +127,7 @@ fn normalize_provider(provider: &str) -> Result<String> {
 // ---------------------------------------------------------------------------
 
 /// Privacy-filtered facts about one work session used to build the prompt.
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq)]
 pub struct SummaryInput {
     pub scope: SummaryScope,
     pub repository_id: Option<String>,
@@ -157,7 +156,7 @@ fn clean_file_path(path: &str) -> Option<String> {
     if p.is_empty() || p.starts_with('/') || p.contains(':') || p.contains('\\') {
         return None;
     }
-    privacy::scrub_text(p, 200).into()
+    Some(privacy::scrub_text(p, 200))
 }
 
 /// Build the summary input for a session (`None` = the most recent session).
@@ -345,7 +344,7 @@ pub fn build_prompt(input: &SummaryInput) -> (String, String) {
 // Provider calls (user's own API key)
 // ---------------------------------------------------------------------------
 
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq)]
 pub struct GeneratedSummary {
     pub provider: String,
     pub model: String,

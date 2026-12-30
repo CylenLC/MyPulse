@@ -131,7 +131,7 @@ impl WorkspaceRuntime {
     }
 
     fn repository_shareable(&self, repository_id: Option<&str>) -> bool {
-        repository_id.map_or(true, |id| self.shares_repository(id))
+        repository_id.is_none_or(|id| self.shares_repository(id))
     }
 
     /// Whether state for this workspace may leave the device.

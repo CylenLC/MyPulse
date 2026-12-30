@@ -17,25 +17,13 @@ use crate::projection::{list_sessions, list_workspaces, parse_ts, SessionDbRow, 
 // ACL visibility
 // ---------------------------------------------------------------------------
 
-pub fn repo_visible(conn: &Connection, viewer: &Viewer, repository_id: &str) -> bool {
-    if viewer.is_admin {
-        return true;
-    }
-    let Some(member_id) = &viewer.member_id else {
-        return false;
-    };
-    // Sharing visibility: a `private` repository is visible only to its owner.
-    if let Some((owner, visibility)) = crate::acl::repository_sharing(conn, repository_id)
-        .ok()
-        .flatten()
-    {
-        if visibility == RepositoryVisibility::Private
-            && owner.as_deref() != Some(member_id.as_str())
-        {
-            return false;
-        }
-    }
-    // Legacy per-project ACL (deprecated, kept for compatibility).
+/// A `private` repository is visible only to its owner; `team` to everyone.
+fn shared_with(member_id: &str, visibility: RepositoryVisibility, owner: Option<&str>) -> bool {
+    visibility != RepositoryVisibility::Private || owner == Some(member_id)
+}
+
+/// Legacy per-project ACL (deprecated, kept for compatibility).
+fn legacy_acl_visible(conn: &Connection, member_id: &str, repository_id: &str) -> bool {
     let restricted: Option<i64> = conn
         .query_row(
             "SELECT restricted FROM project_acl WHERE repository_id=?1",
@@ -57,6 +45,25 @@ pub fn repo_visible(conn: &Connection, viewer: &Viewer, repository_id: &str) -> 
     .ok()
     .flatten()
     .is_some()
+}
+
+pub fn repo_visible(conn: &Connection, viewer: &Viewer, repository_id: &str) -> bool {
+    if viewer.is_admin {
+        return true;
+    }
+    let Some(member_id) = &viewer.member_id else {
+        return false;
+    };
+    // Sharing visibility: a `private` repository is visible only to its owner.
+    if let Some((owner, visibility)) = crate::acl::repository_sharing(conn, repository_id)
+        .ok()
+        .flatten()
+    {
+        if !shared_with(member_id, visibility, owner.as_deref()) {
+            return false;
+        }
+    }
+    legacy_acl_visible(conn, member_id, repository_id)
 }
 
 fn member_names(conn: &Connection) -> HashMap<String, String> {
@@ -326,7 +333,6 @@ pub fn build_worktrees(conn: &Connection, viewer: &Viewer) -> Vec<WorkspaceState
 }
 
 pub fn build_sessions(conn: &Connection, viewer: &Viewer) -> Vec<WorkSession> {
-    let _ = repo_visible;
     list_sessions(conn)
         .unwrap_or_default()
         .into_iter()
@@ -381,7 +387,13 @@ pub fn build_repositories(conn: &Connection, viewer: &Viewer) -> Vec<RepositoryV
             visibility,
             owner_member_id,
         ) = row;
-        if !repo_visible(conn, viewer, &repository_id) {
+        let visibility = RepositoryVisibility::parse(&visibility).unwrap_or_default();
+        let visible = viewer.is_admin
+            || viewer.member_id.as_deref().is_some_and(|member_id| {
+                shared_with(member_id, visibility, owner_member_id.as_deref())
+                    && legacy_acl_visible(conn, member_id, &repository_id)
+            });
+        if !visible {
             continue;
         }
         let active_ws: Vec<&WorkspaceDbRow> = workspaces
@@ -412,7 +424,7 @@ pub fn build_repositories(conn: &Connection, viewer: &Viewer) -> Vec<RepositoryV
             has_remote,
             first_seen_at: parse_ts(&first_seen).unwrap_or_else(Utc::now),
             updated_at: parse_ts(&updated).unwrap_or_else(Utc::now),
-            visibility: RepositoryVisibility::parse(&visibility).unwrap_or_default(),
+            visibility,
             owner_member_id,
             active_members,
             active_workspaces: active_ws.len() as u32,
