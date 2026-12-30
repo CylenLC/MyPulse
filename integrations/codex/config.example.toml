@@ -1,0 +1,6 @@
+# Add this line to ~/.codex/config.toml so Codex notifies MyPulse when an agent
+# turn completes. Codex appends the notification JSON as the last argument;
+# `mypulse hook codex` accepts it positionally (or on stdin for hook-style
+# integrations). The adapter only reads thread-id, event type and cwd — message
+# contents are ignored and never uploaded.
+notify = ["mypulse", "hook", "codex"]

@@ -1,0 +1,17 @@
+{
+  "device_id": "01900000-0000-7000-8000-0000000000aa",
+  "event_id": "01900000-0000-7000-8000-000000000010",
+  "event_type": "test.started",
+  "local_repository_id": "lr_4f1c2a9b",
+  "occurred_at": "2026-12-30T12:00:16Z",
+  "payload": {
+    "framework": "cargo",
+    "target": "workspace"
+  },
+  "repository_id": "repo_7c9d4f2a1b8e6c30",
+  "schema_version": 1,
+  "sequence": 1016,
+  "session_id": "sess_5c2d8e41",
+  "source": "test-reporter",
+  "workspace_id": "ws_9a3e7b21"
+}

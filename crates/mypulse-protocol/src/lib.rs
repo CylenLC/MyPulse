@@ -1,0 +1,39 @@
+//! MyPulse Work Event Protocol v1.
+//!
+//! This crate is the single source of truth for the wire contract shared by the
+//! client daemon, the reference server and third-party integrations.
+
+pub mod api;
+pub mod events;
+pub mod models;
+pub mod remote;
+pub mod time;
+
+pub use api::*;
+pub use events::*;
+pub use models::*;
+pub use remote::*;
+
+/// Current protocol schema version.
+pub const SCHEMA_VERSION: u8 = 1;
+
+/// Maximum number of events accepted in a single batch.
+pub const MAX_BATCH_EVENTS: usize = 100;
+
+/// Maximum accepted serialized size of one event payload (bytes).
+pub const MAX_PAYLOAD_BYTES: usize = 64 * 1024;
+
+/// Protocol-level errors.
+#[derive(Debug, thiserror::Error, PartialEq, Eq)]
+pub enum ProtocolError {
+    #[error("unsupported schema_version {0}")]
+    UnsupportedVersion(u8),
+    #[error("invalid field: {0}")]
+    InvalidField(&'static str),
+    #[error("payload does not match event_type")]
+    EventTypeMismatch,
+    #[error("batch contains too many events: {0} > {1}")]
+    BatchTooLarge(usize, usize),
+    #[error("payload too large: {0} > {1}")]
+    PayloadTooLarge(usize, usize),
+}

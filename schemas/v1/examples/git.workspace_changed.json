@@ -1,0 +1,27 @@
+{
+  "device_id": "01900000-0000-7000-8000-0000000000aa",
+  "event_id": "01900000-0000-7000-8000-00000000000a",
+  "event_type": "git.workspace_changed",
+  "local_repository_id": "lr_4f1c2a9b",
+  "occurred_at": "2026-12-30T12:00:10Z",
+  "payload": {
+    "added_lines": 128,
+    "branch": "feat/example",
+    "changed_files": [
+      "src/lib.rs"
+    ],
+    "deleted_lines": 36,
+    "detached": false,
+    "has_uncommitted_changes": true,
+    "last_activity_at": "2026-12-30T12:00:00Z",
+    "modified_files": 8,
+    "staged_files": 2,
+    "untracked_files": 1
+  },
+  "repository_id": "repo_7c9d4f2a1b8e6c30",
+  "schema_version": 1,
+  "sequence": 1010,
+  "session_id": null,
+  "source": "git-watcher",
+  "workspace_id": "ws_9a3e7b21"
+}

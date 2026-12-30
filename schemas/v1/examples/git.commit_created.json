@@ -1,0 +1,21 @@
+{
+  "device_id": "01900000-0000-7000-8000-0000000000aa",
+  "event_id": "01900000-0000-7000-8000-00000000000b",
+  "event_type": "git.commit_created",
+  "local_repository_id": "lr_4f1c2a9b",
+  "occurred_at": "2026-12-30T12:00:11Z",
+  "payload": {
+    "branch": "feat/example",
+    "commit_hash": "3f9c2a7d1e4b6c8d0f2a4b6c8d0e2f4a6b8c0d2e",
+    "deletions": 36,
+    "files_changed": 3,
+    "insertions": 128,
+    "parent_hash": "1a2b3c4d5e6f708192a3b4c5d6e7f8091a2b3c4d"
+  },
+  "repository_id": "repo_7c9d4f2a1b8e6c30",
+  "schema_version": 1,
+  "sequence": 1011,
+  "session_id": null,
+  "source": "git-watcher",
+  "workspace_id": "ws_9a3e7b21"
+}

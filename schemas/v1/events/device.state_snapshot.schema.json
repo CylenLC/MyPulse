@@ -1,0 +1,533 @@
+{
+  "$id": "https://mypulse.dev/schemas/v1/events/device.state_snapshot.schema.json",
+  "$schema": "http://json-schema.org/draft-07/schema#",
+  "additionalProperties": false,
+  "definitions": {
+    "DeviceDescriptor": {
+      "description": "Device descriptor reported by a client.",
+      "properties": {
+        "agent_version": {
+          "type": "string"
+        },
+        "arch": {
+          "type": "string"
+        },
+        "name": {
+          "type": "string"
+        },
+        "os": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "agent_version",
+        "arch",
+        "name",
+        "os"
+      ],
+      "type": "object"
+    },
+    "EventSource": {
+      "description": "Origin of an event. Distinct values let the dashboard label whether data was automatically observed, actively reported, or received from GitHub.",
+      "enum": [
+        "git-watcher",
+        "repository-discovery",
+        "worktree-discovery",
+        "session-cli",
+        "claude-code",
+        "codex",
+        "daemon",
+        "test-reporter",
+        "generic-ipc",
+        "manual",
+        "github"
+      ],
+      "type": "string"
+    },
+    "RepositoryDescriptor": {
+      "properties": {
+        "canonical_remote": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "has_remote": {
+          "type": "boolean"
+        },
+        "host": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "local_repository_id": {
+          "type": "string"
+        },
+        "name": {
+          "type": "string"
+        },
+        "owner": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "repository_id": {
+          "description": "Stable logical repository id shared across clones and members.",
+          "type": "string"
+        },
+        "worktree_count": {
+          "format": "uint32",
+          "minimum": 0.0,
+          "type": "integer"
+        }
+      },
+      "required": [
+        "has_remote",
+        "local_repository_id",
+        "name",
+        "repository_id",
+        "worktree_count"
+      ],
+      "type": "object"
+    },
+    "SessionStatus": {
+      "description": "Lifecycle status of a work session.",
+      "oneOf": [
+        {
+          "enum": [
+            "active",
+            "blocked",
+            "completed"
+          ],
+          "type": "string"
+        },
+        {
+          "description": "The session stopped reporting and was expired by the daemon (e.g. the agent process crashed without emitting a completion event).",
+          "enum": [
+            "stale"
+          ],
+          "type": "string"
+        }
+      ]
+    },
+    "TestOutcome": {
+      "enum": [
+        "passed",
+        "failed",
+        "unknown"
+      ],
+      "type": "string"
+    },
+    "TestStatus": {
+      "properties": {
+        "duration_ms": {
+          "format": "uint64",
+          "minimum": 0.0,
+          "type": [
+            "integer",
+            "null"
+          ]
+        },
+        "failed": {
+          "format": "uint32",
+          "minimum": 0.0,
+          "type": [
+            "integer",
+            "null"
+          ]
+        },
+        "framework": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "outcome": {
+          "$ref": "#/definitions/TestOutcome"
+        },
+        "passed": {
+          "format": "uint32",
+          "minimum": 0.0,
+          "type": [
+            "integer",
+            "null"
+          ]
+        },
+        "reported_at": {
+          "format": "date-time",
+          "type": "string"
+        },
+        "skipped": {
+          "format": "uint32",
+          "minimum": 0.0,
+          "type": [
+            "integer",
+            "null"
+          ]
+        },
+        "summary": {
+          "type": [
+            "string",
+            "null"
+          ]
+        }
+      },
+      "required": [
+        "outcome",
+        "reported_at"
+      ],
+      "type": "object"
+    },
+    "WorkSession": {
+      "description": "A work session as exposed in API responses and snapshots.",
+      "properties": {
+        "blockers": {
+          "default": [],
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        },
+        "current_step": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "device_id": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "ended_at": {
+          "format": "date-time",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "latest_summary": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "member_id": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "objective": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "related_issue": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "related_pr": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "repository_id": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "session_id": {
+          "type": "string"
+        },
+        "source": {
+          "$ref": "#/definitions/EventSource"
+        },
+        "started_at": {
+          "format": "date-time",
+          "type": "string"
+        },
+        "status": {
+          "$ref": "#/definitions/SessionStatus"
+        },
+        "test_status": {
+          "anyOf": [
+            {
+              "$ref": "#/definitions/TestStatus"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "updated_at": {
+          "format": "date-time",
+          "type": "string"
+        },
+        "workspace_id": {
+          "type": [
+            "string",
+            "null"
+          ]
+        }
+      },
+      "required": [
+        "session_id",
+        "source",
+        "started_at",
+        "status",
+        "updated_at"
+      ],
+      "type": "object"
+    },
+    "WorktreeSnapshot": {
+      "description": "Snapshot of one worktree as reported by a client.",
+      "properties": {
+        "active": {
+          "type": "boolean"
+        },
+        "added_lines": {
+          "format": "uint32",
+          "minimum": 0.0,
+          "type": "integer"
+        },
+        "ahead": {
+          "format": "uint32",
+          "minimum": 0.0,
+          "type": [
+            "integer",
+            "null"
+          ]
+        },
+        "behind": {
+          "format": "uint32",
+          "minimum": 0.0,
+          "type": [
+            "integer",
+            "null"
+          ]
+        },
+        "branch": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "changed_files": {
+          "default": [],
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        },
+        "deleted_lines": {
+          "format": "uint32",
+          "minimum": 0.0,
+          "type": "integer"
+        },
+        "detached": {
+          "type": "boolean"
+        },
+        "has_uncommitted_changes": {
+          "type": "boolean"
+        },
+        "head_commit": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "is_main": {
+          "type": "boolean"
+        },
+        "last_activity_at": {
+          "format": "date-time",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "local_repository_id": {
+          "type": "string"
+        },
+        "modified_files": {
+          "format": "uint32",
+          "minimum": 0.0,
+          "type": "integer"
+        },
+        "outside_authorized_roots": {
+          "type": "boolean"
+        },
+        "staged_files": {
+          "format": "uint32",
+          "minimum": 0.0,
+          "type": "integer"
+        },
+        "untracked_files": {
+          "format": "uint32",
+          "minimum": 0.0,
+          "type": "integer"
+        },
+        "workspace_id": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "active",
+        "added_lines",
+        "deleted_lines",
+        "detached",
+        "has_uncommitted_changes",
+        "is_main",
+        "local_repository_id",
+        "modified_files",
+        "outside_authorized_roots",
+        "staged_files",
+        "untracked_files",
+        "workspace_id"
+      ],
+      "type": "object"
+    }
+  },
+  "properties": {
+    "device_id": {
+      "format": "uuid",
+      "type": "string"
+    },
+    "event_id": {
+      "description": "Globally unique event id (UUID v7)",
+      "format": "uuid",
+      "type": "string"
+    },
+    "event_type": {
+      "const": "device.state_snapshot",
+      "description": "device.state_snapshot"
+    },
+    "local_repository_id": {
+      "description": "Optional local_repository_id context",
+      "type": [
+        "string",
+        "null"
+      ]
+    },
+    "occurred_at": {
+      "description": "Client clock time at which the event occurred",
+      "format": "date-time",
+      "type": "string"
+    },
+    "payload": {
+      "properties": {
+        "device": {
+          "$ref": "#/definitions/DeviceDescriptor"
+        },
+        "generated_at": {
+          "format": "date-time",
+          "type": "string"
+        },
+        "paused": {
+          "type": "boolean"
+        },
+        "repositories": {
+          "items": {
+            "$ref": "#/definitions/RepositoryDescriptor"
+          },
+          "type": "array"
+        },
+        "sessions": {
+          "items": {
+            "$ref": "#/definitions/WorkSession"
+          },
+          "type": "array"
+        },
+        "workspaces": {
+          "items": {
+            "$ref": "#/definitions/WorktreeSnapshot"
+          },
+          "type": "array"
+        }
+      },
+      "required": [
+        "device",
+        "generated_at",
+        "paused",
+        "repositories",
+        "sessions",
+        "workspaces"
+      ],
+      "title": "DeviceStateSnapshotPayload",
+      "type": "object"
+    },
+    "repository_id": {
+      "description": "Optional repository_id context",
+      "type": [
+        "string",
+        "null"
+      ]
+    },
+    "schema_version": {
+      "const": 1
+    },
+    "sequence": {
+      "description": "Device-level monotonically increasing sequence number",
+      "minimum": 1,
+      "type": "integer"
+    },
+    "session_id": {
+      "description": "Optional session_id context",
+      "type": [
+        "string",
+        "null"
+      ]
+    },
+    "source": {
+      "$schema": "http://json-schema.org/draft-07/schema#",
+      "description": "Origin of an event. Distinct values let the dashboard label whether data was automatically observed, actively reported, or received from GitHub.",
+      "enum": [
+        "git-watcher",
+        "repository-discovery",
+        "worktree-discovery",
+        "session-cli",
+        "claude-code",
+        "codex",
+        "daemon",
+        "test-reporter",
+        "generic-ipc",
+        "manual",
+        "github"
+      ],
+      "title": "EventSource",
+      "type": "string"
+    },
+    "workspace_id": {
+      "description": "Optional workspace_id context",
+      "type": [
+        "string",
+        "null"
+      ]
+    }
+  },
+  "required": [
+    "schema_version",
+    "event_id",
+    "device_id",
+    "repository_id",
+    "local_repository_id",
+    "workspace_id",
+    "session_id",
+    "sequence",
+    "occurred_at",
+    "source",
+    "event_type",
+    "payload"
+  ],
+  "title": "ActivityEvent (device.state_snapshot)",
+  "type": "object"
+}

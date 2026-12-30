@@ -1,0 +1,19 @@
+{
+  "device_id": "01900000-0000-7000-8000-0000000000aa",
+  "event_id": "01900000-0000-7000-8000-000000000001",
+  "event_type": "device.heartbeat",
+  "local_repository_id": null,
+  "occurred_at": "2026-12-30T12:00:01Z",
+  "payload": {
+    "agent_version": "0.1.0",
+    "online_since": "2026-12-30T12:00:00Z",
+    "paused": false,
+    "pending_events": 3
+  },
+  "repository_id": null,
+  "schema_version": 1,
+  "sequence": 1001,
+  "session_id": null,
+  "source": "daemon",
+  "workspace_id": null
+}

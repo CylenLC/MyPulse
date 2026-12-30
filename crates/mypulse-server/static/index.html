@@ -1,0 +1,67 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <meta name="color-scheme" content="light dark" />
+    <title>Team Activity · MyPulse</title>
+    <link rel="stylesheet" href="/dashboard/app.css" />
+  </head>
+  <body>
+    <header class="topbar">
+      <div class="topbar-inner">
+        <div class="brand">
+          <svg class="brand-mark" width="26" height="26" viewBox="0 0 30 30" fill="none" stroke="currentColor" stroke-width="3" stroke-linecap="round" aria-hidden="true">
+            <path d="M2 16h5l4-11 7 20 4-11h6" />
+          </svg>
+          <span class="brand-name">MyPulse</span>
+          <span class="brand-sub">Team Activity</span>
+        </div>
+        <nav class="tabs" id="tabs" role="tablist" aria-label="Views">
+          <button class="tab active" data-view="members" role="tab" aria-selected="true">
+            Members <span class="tab-count" id="count-members">0</span>
+          </button>
+          <button class="tab" data-view="projects" role="tab" aria-selected="false">
+            Projects <span class="tab-count" id="count-projects">0</span>
+          </button>
+          <button class="tab" data-view="activity" role="tab" aria-selected="false">
+            Activity <span class="tab-count" id="count-activity">0</span>
+          </button>
+        </nav>
+        <div class="topbar-right">
+          <span id="conn" class="conn connecting" role="status">Connecting…</span>
+          <span id="clock" class="muted"></span>
+          <button id="theme" class="ghost-btn" title="Toggle light/dark theme" aria-label="Toggle theme">◐</button>
+        </div>
+      </div>
+    </header>
+
+    <main>
+      <div id="banner" class="banner" hidden></div>
+      <section id="view-members" class="view" role="tabpanel"></section>
+      <section id="view-projects" class="view" role="tabpanel" hidden></section>
+      <section id="view-activity" class="view" role="tabpanel" hidden></section>
+    </main>
+
+    <footer class="footer">
+      <span><b>AUTO</b> observed from git &amp; filesystem</span>
+      <span><b>REPORTED</b> submitted by sessions, agents or tests</span>
+      <span><b>GITHUB</b> received from GitHub</span>
+      <span>Online devices are not proof of work · Potential overlap is not a merge conflict</span>
+    </footer>
+
+    <div id="auth-overlay" class="overlay" hidden>
+      <form id="auth-form" class="auth-box">
+        <h2>Dashboard token required</h2>
+        <p class="muted">This MyPulse server requires a read token for the dashboard and API.</p>
+        <input id="auth-token" type="password" autocomplete="off" placeholder="Dashboard token" aria-label="Dashboard token" />
+        <div class="auth-actions">
+          <button type="submit" class="primary-btn">Open dashboard</button>
+        </div>
+        <p id="auth-error" class="error-text" hidden></p>
+      </form>
+    </div>
+
+    <script src="/dashboard/app.js"></script>
+  </body>
+</html>

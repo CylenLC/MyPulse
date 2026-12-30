@@ -1,0 +1,1341 @@
+{
+  "$id": "https://mypulse.dev/schemas/v1/models.schema.json",
+  "$schema": "http://json-schema.org/draft-07/schema#",
+  "definitions": {
+    "ActivityItem": {
+      "description": "One entry in the human-facing activity timeline. Merges protocol events and GitHub activity. Raw file saves, heartbeats and tool calls never appear.",
+      "properties": {
+        "cursor": {
+          "description": "Monotonic server-side cursor for SSE resume (`since`).",
+          "format": "int64",
+          "type": "integer"
+        },
+        "detail": {
+          "default": null
+        },
+        "event_type": {
+          "type": "string"
+        },
+        "kind": {
+          "type": "string"
+        },
+        "member_id": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "member_name": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "occurred_at": {
+          "format": "date-time",
+          "type": "string"
+        },
+        "repository_id": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "repository_name": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "session_id": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "source": {
+          "anyOf": [
+            {
+              "$ref": "#/definitions/EventSource"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "summary": {
+          "type": "string"
+        },
+        "workspace_id": {
+          "type": [
+            "string",
+            "null"
+          ]
+        }
+      },
+      "required": [
+        "cursor",
+        "event_type",
+        "kind",
+        "occurred_at",
+        "summary"
+      ],
+      "type": "object"
+    },
+    "CiStatus": {
+      "properties": {
+        "conclusion": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "name": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "status": {
+          "type": "string"
+        },
+        "updated_at": {
+          "format": "date-time",
+          "type": "string"
+        },
+        "url": {
+          "type": [
+            "string",
+            "null"
+          ]
+        }
+      },
+      "required": [
+        "status",
+        "updated_at"
+      ],
+      "type": "object"
+    },
+    "DeviceDescriptor": {
+      "description": "Device descriptor reported by a client.",
+      "properties": {
+        "agent_version": {
+          "type": "string"
+        },
+        "arch": {
+          "type": "string"
+        },
+        "name": {
+          "type": "string"
+        },
+        "os": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "agent_version",
+        "arch",
+        "name",
+        "os"
+      ],
+      "type": "object"
+    },
+    "DeviceView": {
+      "description": "Device as exposed by the server API.",
+      "properties": {
+        "agent_version": {
+          "type": "string"
+        },
+        "arch": {
+          "type": "string"
+        },
+        "device_id": {
+          "type": "string"
+        },
+        "first_seen_at": {
+          "format": "date-time",
+          "type": "string"
+        },
+        "hostname_hash": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "last_seen_at": {
+          "format": "date-time",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "last_sequence": {
+          "format": "uint64",
+          "minimum": 0.0,
+          "type": "integer"
+        },
+        "member_id": {
+          "type": "string"
+        },
+        "name": {
+          "type": "string"
+        },
+        "online": {
+          "type": "boolean"
+        },
+        "online_since": {
+          "format": "date-time",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "os": {
+          "type": "string"
+        },
+        "paused": {
+          "type": "boolean"
+        },
+        "pending_events": {
+          "format": "uint64",
+          "minimum": 0.0,
+          "type": [
+            "integer",
+            "null"
+          ]
+        },
+        "revoked_at": {
+          "format": "date-time",
+          "type": [
+            "string",
+            "null"
+          ]
+        }
+      },
+      "required": [
+        "agent_version",
+        "arch",
+        "device_id",
+        "first_seen_at",
+        "last_sequence",
+        "member_id",
+        "name",
+        "online",
+        "os",
+        "paused"
+      ],
+      "type": "object"
+    },
+    "EventSource": {
+      "description": "Origin of an event. Distinct values let the dashboard label whether data was automatically observed, actively reported, or received from GitHub.",
+      "enum": [
+        "git-watcher",
+        "repository-discovery",
+        "worktree-discovery",
+        "session-cli",
+        "claude-code",
+        "codex",
+        "daemon",
+        "test-reporter",
+        "generic-ipc",
+        "manual",
+        "github"
+      ],
+      "type": "string"
+    },
+    "GitHubIssueRef": {
+      "description": "GitHub issue summary linked to a repository.",
+      "properties": {
+        "author_login": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "number": {
+          "format": "uint64",
+          "minimum": 0.0,
+          "type": "integer"
+        },
+        "state": {
+          "type": "string"
+        },
+        "title": {
+          "type": "string"
+        },
+        "updated_at": {
+          "format": "date-time",
+          "type": "string"
+        },
+        "url": {
+          "type": [
+            "string",
+            "null"
+          ]
+        }
+      },
+      "required": [
+        "number",
+        "state",
+        "title",
+        "updated_at"
+      ],
+      "type": "object"
+    },
+    "GitHubPullRef": {
+      "description": "GitHub pull request summary linked to a repository.",
+      "properties": {
+        "author_login": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "base_ref": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "draft": {
+          "type": "boolean"
+        },
+        "head_ref": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "merged": {
+          "type": "boolean"
+        },
+        "number": {
+          "format": "uint64",
+          "minimum": 0.0,
+          "type": "integer"
+        },
+        "state": {
+          "type": "string"
+        },
+        "title": {
+          "type": "string"
+        },
+        "updated_at": {
+          "format": "date-time",
+          "type": "string"
+        },
+        "url": {
+          "type": [
+            "string",
+            "null"
+          ]
+        }
+      },
+      "required": [
+        "draft",
+        "merged",
+        "number",
+        "state",
+        "title",
+        "updated_at"
+      ],
+      "type": "object"
+    },
+    "MemberSummary": {
+      "properties": {
+        "devices": {
+          "items": {
+            "$ref": "#/definitions/DeviceView"
+          },
+          "type": "array"
+        },
+        "last_updated_at": {
+          "format": "date-time",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "member": {
+          "$ref": "#/definitions/MemberView"
+        },
+        "online": {
+          "type": "boolean"
+        },
+        "recent_activity": {
+          "default": [],
+          "items": {
+            "$ref": "#/definitions/ActivityItem"
+          },
+          "type": "array"
+        },
+        "sessions": {
+          "items": {
+            "$ref": "#/definitions/WorkSession"
+          },
+          "type": "array"
+        },
+        "worktrees": {
+          "items": {
+            "$ref": "#/definitions/WorkspaceState"
+          },
+          "type": "array"
+        }
+      },
+      "required": [
+        "devices",
+        "member",
+        "online",
+        "sessions",
+        "worktrees"
+      ],
+      "type": "object"
+    },
+    "MemberView": {
+      "description": "Member as exposed by the server API. `github_login` links GitHub activity.",
+      "properties": {
+        "avatar_url": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "github_login": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "handle": {
+          "type": "string"
+        },
+        "id": {
+          "type": "string"
+        },
+        "name": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "handle",
+        "id",
+        "name"
+      ],
+      "type": "object"
+    },
+    "OverlapItem": {
+      "description": "Potential (not confirmed) development overlap between two workspaces or sessions working on the same repository.",
+      "properties": {
+        "classification": {
+          "description": "Always `\"potential_overlap\"`; never a confirmed merge conflict.",
+          "type": "string"
+        },
+        "kind": {
+          "type": "string"
+        },
+        "left": {
+          "$ref": "#/definitions/OverlapSide"
+        },
+        "reasons": {
+          "items": {
+            "$ref": "#/definitions/OverlapReason"
+          },
+          "type": "array"
+        },
+        "repository_id": {
+          "type": "string"
+        },
+        "repository_name": {
+          "type": "string"
+        },
+        "right": {
+          "$ref": "#/definitions/OverlapSide"
+        }
+      },
+      "required": [
+        "classification",
+        "kind",
+        "left",
+        "reasons",
+        "repository_id",
+        "repository_name",
+        "right"
+      ],
+      "type": "object"
+    },
+    "OverlapReason": {
+      "properties": {
+        "detail": {
+          "type": "string"
+        },
+        "kind": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "detail",
+        "kind"
+      ],
+      "type": "object"
+    },
+    "OverlapSide": {
+      "properties": {
+        "branch": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "device_id": {
+          "type": "string"
+        },
+        "member_id": {
+          "type": "string"
+        },
+        "member_name": {
+          "type": "string"
+        },
+        "objective": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "session_id": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "workspace_id": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "device_id",
+        "member_id",
+        "member_name",
+        "workspace_id"
+      ],
+      "type": "object"
+    },
+    "RepositoryDescriptor": {
+      "properties": {
+        "canonical_remote": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "has_remote": {
+          "type": "boolean"
+        },
+        "host": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "local_repository_id": {
+          "type": "string"
+        },
+        "name": {
+          "type": "string"
+        },
+        "owner": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "repository_id": {
+          "description": "Stable logical repository id shared across clones and members.",
+          "type": "string"
+        },
+        "worktree_count": {
+          "format": "uint32",
+          "minimum": 0.0,
+          "type": "integer"
+        }
+      },
+      "required": [
+        "has_remote",
+        "local_repository_id",
+        "name",
+        "repository_id",
+        "worktree_count"
+      ],
+      "type": "object"
+    },
+    "RepositoryView": {
+      "description": "A logical repository, shared across members and clones.",
+      "properties": {
+        "active_members": {
+          "default": [],
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        },
+        "active_workspaces": {
+          "default": 0,
+          "format": "uint32",
+          "minimum": 0.0,
+          "type": "integer"
+        },
+        "canonical_remote": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "ci_status": {
+          "anyOf": [
+            {
+              "$ref": "#/definitions/CiStatus"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "first_seen_at": {
+          "format": "date-time",
+          "type": "string"
+        },
+        "has_remote": {
+          "type": "boolean"
+        },
+        "host": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "issues": {
+          "default": [],
+          "items": {
+            "$ref": "#/definitions/GitHubIssueRef"
+          },
+          "type": "array"
+        },
+        "name": {
+          "type": "string"
+        },
+        "open_sessions": {
+          "default": 0,
+          "format": "uint32",
+          "minimum": 0.0,
+          "type": "integer"
+        },
+        "owner": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "pull_requests": {
+          "default": [],
+          "items": {
+            "$ref": "#/definitions/GitHubPullRef"
+          },
+          "type": "array"
+        },
+        "repository_id": {
+          "description": "Canonical repository id (`repo_<hash>` or `local_<uuid>`).",
+          "type": "string"
+        },
+        "updated_at": {
+          "format": "date-time",
+          "type": "string"
+        }
+      },
+      "required": [
+        "first_seen_at",
+        "has_remote",
+        "name",
+        "repository_id",
+        "updated_at"
+      ],
+      "type": "object"
+    },
+    "SessionStatus": {
+      "description": "Lifecycle status of a work session.",
+      "oneOf": [
+        {
+          "enum": [
+            "active",
+            "blocked",
+            "completed"
+          ],
+          "type": "string"
+        },
+        {
+          "description": "The session stopped reporting and was expired by the daemon (e.g. the agent process crashed without emitting a completion event).",
+          "enum": [
+            "stale"
+          ],
+          "type": "string"
+        }
+      ]
+    },
+    "TestOutcome": {
+      "enum": [
+        "passed",
+        "failed",
+        "unknown"
+      ],
+      "type": "string"
+    },
+    "TestStatus": {
+      "properties": {
+        "duration_ms": {
+          "format": "uint64",
+          "minimum": 0.0,
+          "type": [
+            "integer",
+            "null"
+          ]
+        },
+        "failed": {
+          "format": "uint32",
+          "minimum": 0.0,
+          "type": [
+            "integer",
+            "null"
+          ]
+        },
+        "framework": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "outcome": {
+          "$ref": "#/definitions/TestOutcome"
+        },
+        "passed": {
+          "format": "uint32",
+          "minimum": 0.0,
+          "type": [
+            "integer",
+            "null"
+          ]
+        },
+        "reported_at": {
+          "format": "date-time",
+          "type": "string"
+        },
+        "skipped": {
+          "format": "uint32",
+          "minimum": 0.0,
+          "type": [
+            "integer",
+            "null"
+          ]
+        },
+        "summary": {
+          "type": [
+            "string",
+            "null"
+          ]
+        }
+      },
+      "required": [
+        "outcome",
+        "reported_at"
+      ],
+      "type": "object"
+    },
+    "WorkSession": {
+      "description": "A work session as exposed in API responses and snapshots.",
+      "properties": {
+        "blockers": {
+          "default": [],
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        },
+        "current_step": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "device_id": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "ended_at": {
+          "format": "date-time",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "latest_summary": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "member_id": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "objective": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "related_issue": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "related_pr": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "repository_id": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "session_id": {
+          "type": "string"
+        },
+        "source": {
+          "$ref": "#/definitions/EventSource"
+        },
+        "started_at": {
+          "format": "date-time",
+          "type": "string"
+        },
+        "status": {
+          "$ref": "#/definitions/SessionStatus"
+        },
+        "test_status": {
+          "anyOf": [
+            {
+              "$ref": "#/definitions/TestStatus"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "updated_at": {
+          "format": "date-time",
+          "type": "string"
+        },
+        "workspace_id": {
+          "type": [
+            "string",
+            "null"
+          ]
+        }
+      },
+      "required": [
+        "session_id",
+        "source",
+        "started_at",
+        "status",
+        "updated_at"
+      ],
+      "type": "object"
+    },
+    "WorkspaceState": {
+      "description": "Projected state of one worktree on the server.",
+      "properties": {
+        "active": {
+          "type": "boolean"
+        },
+        "added_lines": {
+          "format": "uint32",
+          "minimum": 0.0,
+          "type": "integer"
+        },
+        "ahead": {
+          "format": "uint32",
+          "minimum": 0.0,
+          "type": [
+            "integer",
+            "null"
+          ]
+        },
+        "behind": {
+          "format": "uint32",
+          "minimum": 0.0,
+          "type": [
+            "integer",
+            "null"
+          ]
+        },
+        "branch": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "changed_files": {
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        },
+        "deleted_lines": {
+          "format": "uint32",
+          "minimum": 0.0,
+          "type": "integer"
+        },
+        "detached": {
+          "type": "boolean"
+        },
+        "device_id": {
+          "type": "string"
+        },
+        "has_uncommitted_changes": {
+          "type": "boolean"
+        },
+        "head_commit": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "is_main": {
+          "type": "boolean"
+        },
+        "last_activity_at": {
+          "format": "date-time",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "last_sequence": {
+          "format": "uint64",
+          "minimum": 0.0,
+          "type": "integer"
+        },
+        "local_repository_id": {
+          "type": "string"
+        },
+        "member_id": {
+          "type": "string"
+        },
+        "member_name": {
+          "type": "string"
+        },
+        "modified_files": {
+          "format": "uint32",
+          "minimum": 0.0,
+          "type": "integer"
+        },
+        "open_sessions": {
+          "items": {
+            "$ref": "#/definitions/WorkSession"
+          },
+          "type": "array"
+        },
+        "repository_id": {
+          "type": "string"
+        },
+        "repository_name": {
+          "type": "string"
+        },
+        "staged_files": {
+          "format": "uint32",
+          "minimum": 0.0,
+          "type": "integer"
+        },
+        "untracked_files": {
+          "format": "uint32",
+          "minimum": 0.0,
+          "type": "integer"
+        },
+        "updated_at": {
+          "format": "date-time",
+          "type": "string"
+        },
+        "workspace_id": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "active",
+        "added_lines",
+        "changed_files",
+        "deleted_lines",
+        "detached",
+        "device_id",
+        "has_uncommitted_changes",
+        "is_main",
+        "last_sequence",
+        "local_repository_id",
+        "member_id",
+        "member_name",
+        "modified_files",
+        "open_sessions",
+        "repository_id",
+        "repository_name",
+        "staged_files",
+        "untracked_files",
+        "updated_at",
+        "workspace_id"
+      ],
+      "type": "object"
+    },
+    "WorktreeSnapshot": {
+      "description": "Snapshot of one worktree as reported by a client.",
+      "properties": {
+        "active": {
+          "type": "boolean"
+        },
+        "added_lines": {
+          "format": "uint32",
+          "minimum": 0.0,
+          "type": "integer"
+        },
+        "ahead": {
+          "format": "uint32",
+          "minimum": 0.0,
+          "type": [
+            "integer",
+            "null"
+          ]
+        },
+        "behind": {
+          "format": "uint32",
+          "minimum": 0.0,
+          "type": [
+            "integer",
+            "null"
+          ]
+        },
+        "branch": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "changed_files": {
+          "default": [],
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        },
+        "deleted_lines": {
+          "format": "uint32",
+          "minimum": 0.0,
+          "type": "integer"
+        },
+        "detached": {
+          "type": "boolean"
+        },
+        "has_uncommitted_changes": {
+          "type": "boolean"
+        },
+        "head_commit": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "is_main": {
+          "type": "boolean"
+        },
+        "last_activity_at": {
+          "format": "date-time",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "local_repository_id": {
+          "type": "string"
+        },
+        "modified_files": {
+          "format": "uint32",
+          "minimum": 0.0,
+          "type": "integer"
+        },
+        "outside_authorized_roots": {
+          "type": "boolean"
+        },
+        "staged_files": {
+          "format": "uint32",
+          "minimum": 0.0,
+          "type": "integer"
+        },
+        "untracked_files": {
+          "format": "uint32",
+          "minimum": 0.0,
+          "type": "integer"
+        },
+        "workspace_id": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "active",
+        "added_lines",
+        "deleted_lines",
+        "detached",
+        "has_uncommitted_changes",
+        "is_main",
+        "local_repository_id",
+        "modified_files",
+        "outside_authorized_roots",
+        "staged_files",
+        "untracked_files",
+        "workspace_id"
+      ],
+      "type": "object"
+    }
+  },
+  "properties": {
+    "ActivityResponse": {
+      "properties": {
+        "cursor": {
+          "format": "int64",
+          "type": "integer"
+        },
+        "items": {
+          "items": {
+            "$ref": "#/definitions/ActivityItem"
+          },
+          "type": "array"
+        },
+        "server_time": {
+          "format": "date-time",
+          "type": "string"
+        }
+      },
+      "required": [
+        "cursor",
+        "items",
+        "server_time"
+      ],
+      "title": "ActivityResponse",
+      "type": "object"
+    },
+    "DashboardState": {
+      "description": "Full dashboard state, returned by `GET /api/v1/mypulse/state` and as the first SSE frame.",
+      "properties": {
+        "activity": {
+          "items": {
+            "$ref": "#/definitions/ActivityItem"
+          },
+          "type": "array"
+        },
+        "cursor": {
+          "format": "int64",
+          "type": "integer"
+        },
+        "members": {
+          "items": {
+            "$ref": "#/definitions/MemberSummary"
+          },
+          "type": "array"
+        },
+        "overlaps": {
+          "items": {
+            "$ref": "#/definitions/OverlapItem"
+          },
+          "type": "array"
+        },
+        "repositories": {
+          "items": {
+            "$ref": "#/definitions/RepositoryView"
+          },
+          "type": "array"
+        },
+        "server_time": {
+          "format": "date-time",
+          "type": "string"
+        },
+        "sessions": {
+          "items": {
+            "$ref": "#/definitions/WorkSession"
+          },
+          "type": "array"
+        },
+        "worktrees": {
+          "items": {
+            "$ref": "#/definitions/WorkspaceState"
+          },
+          "type": "array"
+        }
+      },
+      "required": [
+        "activity",
+        "cursor",
+        "members",
+        "overlaps",
+        "repositories",
+        "server_time",
+        "sessions",
+        "worktrees"
+      ],
+      "title": "DashboardState",
+      "type": "object"
+    },
+    "DeviceStateSnapshotPayload": {
+      "properties": {
+        "device": {
+          "$ref": "#/definitions/DeviceDescriptor"
+        },
+        "generated_at": {
+          "format": "date-time",
+          "type": "string"
+        },
+        "paused": {
+          "type": "boolean"
+        },
+        "repositories": {
+          "items": {
+            "$ref": "#/definitions/RepositoryDescriptor"
+          },
+          "type": "array"
+        },
+        "sessions": {
+          "items": {
+            "$ref": "#/definitions/WorkSession"
+          },
+          "type": "array"
+        },
+        "workspaces": {
+          "items": {
+            "$ref": "#/definitions/WorktreeSnapshot"
+          },
+          "type": "array"
+        }
+      },
+      "required": [
+        "device",
+        "generated_at",
+        "paused",
+        "repositories",
+        "sessions",
+        "workspaces"
+      ],
+      "title": "DeviceStateSnapshotPayload",
+      "type": "object"
+    },
+    "MembersResponse": {
+      "properties": {
+        "members": {
+          "items": {
+            "$ref": "#/definitions/MemberSummary"
+          },
+          "type": "array"
+        },
+        "server_time": {
+          "format": "date-time",
+          "type": "string"
+        }
+      },
+      "required": [
+        "members",
+        "server_time"
+      ],
+      "title": "MembersResponse",
+      "type": "object"
+    },
+    "OverlapsResponse": {
+      "properties": {
+        "overlaps": {
+          "items": {
+            "$ref": "#/definitions/OverlapItem"
+          },
+          "type": "array"
+        },
+        "server_time": {
+          "format": "date-time",
+          "type": "string"
+        }
+      },
+      "required": [
+        "overlaps",
+        "server_time"
+      ],
+      "title": "OverlapsResponse",
+      "type": "object"
+    },
+    "RepositoriesResponse": {
+      "properties": {
+        "repositories": {
+          "items": {
+            "$ref": "#/definitions/RepositoryView"
+          },
+          "type": "array"
+        },
+        "server_time": {
+          "format": "date-time",
+          "type": "string"
+        }
+      },
+      "required": [
+        "repositories",
+        "server_time"
+      ],
+      "title": "RepositoriesResponse",
+      "type": "object"
+    },
+    "SessionsResponse": {
+      "properties": {
+        "server_time": {
+          "format": "date-time",
+          "type": "string"
+        },
+        "sessions": {
+          "items": {
+            "$ref": "#/definitions/WorkSession"
+          },
+          "type": "array"
+        }
+      },
+      "required": [
+        "server_time",
+        "sessions"
+      ],
+      "title": "SessionsResponse",
+      "type": "object"
+    },
+    "WorktreesResponse": {
+      "properties": {
+        "server_time": {
+          "format": "date-time",
+          "type": "string"
+        },
+        "worktrees": {
+          "items": {
+            "$ref": "#/definitions/WorkspaceState"
+          },
+          "type": "array"
+        }
+      },
+      "required": [
+        "server_time",
+        "worktrees"
+      ],
+      "title": "WorktreesResponse",
+      "type": "object"
+    }
+  },
+  "title": "MyPulse read models v1",
+  "type": "object"
+}

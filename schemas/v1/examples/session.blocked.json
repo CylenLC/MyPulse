@@ -1,0 +1,21 @@
+{
+  "device_id": "01900000-0000-7000-8000-0000000000aa",
+  "event_id": "01900000-0000-7000-8000-00000000000e",
+  "event_type": "session.blocked",
+  "local_repository_id": "lr_4f1c2a9b",
+  "occurred_at": "2026-12-30T12:00:14Z",
+  "payload": {
+    "blockers": [
+      "Waiting for API changes"
+    ],
+    "source": "claude-code",
+    "status": "blocked",
+    "updated_at": "2026-12-30T12:00:00Z"
+  },
+  "repository_id": "repo_7c9d4f2a1b8e6c30",
+  "schema_version": 1,
+  "sequence": 1014,
+  "session_id": "sess_5c2d8e41",
+  "source": "claude-code",
+  "workspace_id": "ws_9a3e7b21"
+}

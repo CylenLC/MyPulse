@@ -1,0 +1,22 @@
+{
+  "device_id": "01900000-0000-7000-8000-0000000000aa",
+  "event_id": "01900000-0000-7000-8000-000000000003",
+  "event_type": "repository.discovered",
+  "local_repository_id": "lr_4f1c2a9b",
+  "occurred_at": "2026-12-30T12:00:03Z",
+  "payload": {
+    "canonical_remote": "github.com/acme/example",
+    "has_remote": true,
+    "host": "github.com",
+    "local_repository_id": "lr_4f1c2a9b",
+    "name": "example",
+    "owner": "acme",
+    "worktree_count": 2
+  },
+  "repository_id": "repo_7c9d4f2a1b8e6c30",
+  "schema_version": 1,
+  "sequence": 1003,
+  "session_id": null,
+  "source": "repository-discovery",
+  "workspace_id": null
+}
