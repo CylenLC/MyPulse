@@ -1,0 +1,270 @@
+//! SQLite storage and versioned migrations for the reference server.
+
+use std::path::{Path, PathBuf};
+use std::sync::{Mutex, MutexGuard};
+
+use anyhow::{Context, Result};
+use rusqlite::Connection;
+
+pub struct Db {
+    conn: Mutex<Connection>,
+    path: PathBuf,
+}
+
+const MIGRATION_V1: &str = r#"
+CREATE TABLE members (
+    id TEXT PRIMARY KEY,
+    name TEXT NOT NULL,
+    handle TEXT NOT NULL UNIQUE,
+    github_login TEXT UNIQUE,
+    avatar_url TEXT,
+    created_at TEXT NOT NULL
+);
+CREATE TABLE enrollment_tokens (
+    token_hash TEXT PRIMARY KEY,
+    member_id TEXT NOT NULL,
+    label TEXT,
+    created_at TEXT NOT NULL,
+    consumed_at TEXT
+);
+CREATE TABLE devices (
+    device_id TEXT PRIMARY KEY,
+    member_id TEXT NOT NULL,
+    name TEXT NOT NULL,
+    os TEXT NOT NULL,
+    arch TEXT NOT NULL,
+    agent_version TEXT NOT NULL,
+    token_hash TEXT NOT NULL UNIQUE,
+    created_at TEXT NOT NULL,
+    last_seen_at TEXT,
+    last_sequence INTEGER NOT NULL DEFAULT 0,
+    paused INTEGER NOT NULL DEFAULT 0,
+    pending_events INTEGER,
+    online_since TEXT,
+    revoked_at TEXT
+);
+CREATE TABLE events (
+    seq INTEGER PRIMARY KEY AUTOINCREMENT,
+    event_id TEXT UNIQUE NOT NULL,
+    member_id TEXT NOT NULL,
+    device_id TEXT NOT NULL,
+    event_type TEXT NOT NULL,
+    device_sequence INTEGER NOT NULL,
+    occurred_at TEXT NOT NULL,
+    occurred_us INTEGER NOT NULL,
+    received_at TEXT NOT NULL,
+    repository_id TEXT,
+    local_repository_id TEXT,
+    workspace_id TEXT,
+    session_id TEXT,
+    source TEXT NOT NULL,
+    payload_json TEXT NOT NULL,
+    UNIQUE(device_id, device_sequence)
+);
+CREATE INDEX idx_events_type ON events(event_type, seq);
+CREATE INDEX idx_events_repo ON events(repository_id, seq);
+CREATE TABLE repositories (
+    repository_id TEXT PRIMARY KEY,
+    name TEXT NOT NULL,
+    canonical_remote TEXT,
+    host TEXT,
+    owner TEXT,
+    has_remote INTEGER NOT NULL DEFAULT 0,
+    first_seen_at TEXT NOT NULL,
+    updated_at TEXT NOT NULL
+);
+CREATE TABLE repo_local (
+    device_id TEXT NOT NULL,
+    local_repository_id TEXT NOT NULL,
+    repository_id TEXT NOT NULL,
+    member_id TEXT NOT NULL,
+    updated_at TEXT NOT NULL,
+    PRIMARY KEY(device_id, local_repository_id)
+);
+CREATE TABLE workspaces (
+    workspace_id TEXT PRIMARY KEY,
+    repository_id TEXT NOT NULL,
+    local_repository_id TEXT,
+    member_id TEXT NOT NULL,
+    device_id TEXT NOT NULL,
+    is_main INTEGER NOT NULL DEFAULT 0,
+    branch TEXT,
+    head_commit TEXT,
+    detached INTEGER NOT NULL DEFAULT 0,
+    ahead INTEGER,
+    behind INTEGER,
+    modified_files INTEGER NOT NULL DEFAULT 0,
+    staged_files INTEGER NOT NULL DEFAULT 0,
+    untracked_files INTEGER NOT NULL DEFAULT 0,
+    added_lines INTEGER NOT NULL DEFAULT 0,
+    deleted_lines INTEGER NOT NULL DEFAULT 0,
+    has_uncommitted_changes INTEGER NOT NULL DEFAULT 0,
+    changed_files_json TEXT NOT NULL DEFAULT '[]',
+    test_status_json TEXT,
+    last_activity_at TEXT,
+    updated_at TEXT NOT NULL,
+    last_occurred_us INTEGER NOT NULL DEFAULT 0,
+    last_sequence INTEGER NOT NULL DEFAULT 0,
+    active INTEGER NOT NULL DEFAULT 1,
+    outside_authorized_roots INTEGER NOT NULL DEFAULT 0
+);
+CREATE INDEX idx_workspaces_repo ON workspaces(repository_id, active);
+CREATE INDEX idx_workspaces_device ON workspaces(device_id);
+CREATE TABLE sessions (
+    session_id TEXT PRIMARY KEY,
+    workspace_id TEXT,
+    repository_id TEXT,
+    member_id TEXT NOT NULL,
+    device_id TEXT NOT NULL,
+    source TEXT NOT NULL,
+    objective TEXT,
+    current_step TEXT,
+    status TEXT NOT NULL,
+    latest_summary TEXT,
+    blockers_json TEXT NOT NULL DEFAULT '[]',
+    related_issue TEXT,
+    related_pr TEXT,
+    test_status_json TEXT,
+    started_at TEXT NOT NULL,
+    updated_at TEXT NOT NULL,
+    ended_at TEXT,
+    last_occurred_us INTEGER NOT NULL DEFAULT 0,
+    last_sequence INTEGER NOT NULL DEFAULT 0
+);
+CREATE INDEX idx_sessions_member ON sessions(member_id, status);
+CREATE TABLE project_acl (
+    repository_id TEXT PRIMARY KEY,
+    restricted INTEGER NOT NULL DEFAULT 0,
+    updated_at TEXT NOT NULL
+);
+CREATE TABLE project_access (
+    repository_id TEXT NOT NULL,
+    member_id TEXT NOT NULL,
+    granted_at TEXT NOT NULL,
+    PRIMARY KEY(repository_id, member_id)
+);
+CREATE TABLE github_deliveries (
+    delivery_id TEXT PRIMARY KEY,
+    event TEXT NOT NULL,
+    received_at TEXT NOT NULL
+);
+CREATE TABLE github_issues (
+    repository_id TEXT NOT NULL,
+    number INTEGER NOT NULL,
+    title TEXT NOT NULL,
+    state TEXT NOT NULL,
+    url TEXT,
+    author_login TEXT,
+    updated_at TEXT NOT NULL,
+    PRIMARY KEY(repository_id, number)
+);
+CREATE TABLE github_pulls (
+    repository_id TEXT NOT NULL,
+    number INTEGER NOT NULL,
+    title TEXT NOT NULL,
+    state TEXT NOT NULL,
+    draft INTEGER NOT NULL DEFAULT 0,
+    head_ref TEXT,
+    base_ref TEXT,
+    merged INTEGER NOT NULL DEFAULT 0,
+    url TEXT,
+    author_login TEXT,
+    updated_at TEXT NOT NULL,
+    PRIMARY KEY(repository_id, number)
+);
+CREATE TABLE github_ci (
+    repository_id TEXT PRIMARY KEY,
+    status TEXT NOT NULL,
+    conclusion TEXT,
+    name TEXT,
+    url TEXT,
+    updated_at TEXT NOT NULL
+);
+CREATE TABLE activity (
+    cursor INTEGER PRIMARY KEY AUTOINCREMENT,
+    kind TEXT NOT NULL,
+    event_id TEXT,
+    member_id TEXT,
+    repository_id TEXT,
+    workspace_id TEXT,
+    session_id TEXT,
+    event_type TEXT NOT NULL,
+    source TEXT,
+    summary TEXT NOT NULL,
+    detail_json TEXT NOT NULL DEFAULT '{}',
+    occurred_at TEXT NOT NULL,
+    occurred_us INTEGER NOT NULL,
+    created_at TEXT NOT NULL
+);
+CREATE INDEX idx_activity_occurred ON activity(occurred_us, cursor);
+CREATE TABLE stream_log (
+    cursor INTEGER PRIMARY KEY AUTOINCREMENT,
+    member_id TEXT,
+    repository_id TEXT,
+    event_type TEXT NOT NULL,
+    payload_json TEXT NOT NULL,
+    created_at TEXT NOT NULL
+);
+"#;
+
+impl Db {
+    pub fn open(path: &Path) -> Result<Db> {
+        if let Some(parent) = path.parent() {
+            std::fs::create_dir_all(parent)
+                .with_context(|| format!("create database directory {}", parent.display()))?;
+        }
+        let mut conn = Connection::open(path)
+            .with_context(|| format!("open server database {}", path.display()))?;
+        conn.pragma_update(None, "journal_mode", "WAL")?;
+        conn.pragma_update(None, "synchronous", "NORMAL")?;
+        conn.pragma_update(None, "busy_timeout", 5000)?;
+        conn.pragma_update(None, "foreign_keys", "ON")?;
+        migrate(&mut conn)?;
+        Ok(Db {
+            conn: Mutex::new(conn),
+            path: path.to_path_buf(),
+        })
+    }
+
+    pub fn lock(&self) -> MutexGuard<'_, Connection> {
+        self.conn.lock().unwrap_or_else(|e| e.into_inner())
+    }
+
+    pub fn path(&self) -> &Path {
+        &self.path
+    }
+}
+
+fn migrate(conn: &mut Connection) -> Result<()> {
+    conn.execute_batch(
+        "CREATE TABLE IF NOT EXISTS schema_migrations (version INTEGER PRIMARY KEY, applied_at TEXT NOT NULL);",
+    )?;
+    let current: i64 = conn
+        .query_row(
+            "SELECT COALESCE(MAX(version), 0) FROM schema_migrations",
+            [],
+            |r| r.get(0),
+        )
+        .unwrap_or(0);
+    if current < 1 {
+        let tx = conn.transaction()?;
+        tx.execute_batch(MIGRATION_V1)?;
+        tx.execute(
+            "INSERT INTO schema_migrations(version, applied_at) VALUES(1, ?1)",
+            rusqlite::params![crate::projection::fmt_ts(chrono::Utc::now())],
+        )?;
+        tx.commit()?;
+    }
+    Ok(())
+}
+
+/// Insert a helper row for tests: raw connection access is intentionally
+/// limited to the crate.
+pub fn open_in_memory_for_tests() -> Result<Db> {
+    let conn = Connection::open_in_memory()?;
+    // Use a temp file instead: WAL is not available for in-memory DBs and the
+    // server always runs against a file.
+    drop(conn);
+    let tmp = std::env::temp_dir().join(format!("mypulse-test-{}.db", uuid::Uuid::new_v4()));
+    Db::open(&tmp)
+}

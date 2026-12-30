@@ -1,0 +1,17 @@
+{
+  "device_id": "01900000-0000-7000-8000-0000000000aa",
+  "event_id": "01900000-0000-7000-8000-000000000004",
+  "event_type": "repository.removed",
+  "local_repository_id": "lr_4f1c2a9b",
+  "occurred_at": "2026-12-30T12:00:04Z",
+  "payload": {
+    "local_repository_id": "lr_4f1c2a9b",
+    "reason": "excluded"
+  },
+  "repository_id": "repo_7c9d4f2a1b8e6c30",
+  "schema_version": 1,
+  "sequence": 1004,
+  "session_id": null,
+  "source": "repository-discovery",
+  "workspace_id": null
+}

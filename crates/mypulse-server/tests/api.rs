@@ -1,0 +1,1883 @@
+//! Server API integration tests: auth, idempotent ingestion, late-event
+//! protection, snapshots, ACL filtering, SSE, GitHub webhooks and overlaps.
+
+use std::time::Duration;
+
+use chrono::{DateTime, Utc};
+use hmac::{Hmac, Mac};
+use mypulse_protocol::api::*;
+use mypulse_protocol::events::*;
+use mypulse_protocol::models::*;
+use mypulse_protocol::{EventContext, SCHEMA_VERSION};
+use mypulse_server::config::ServerConfig;
+use mypulse_server::RunningServer;
+use reqwest::StatusCode;
+use serde_json::{json, Value};
+use sha2::Sha256;
+use tempfile::TempDir;
+use uuid::Uuid;
+
+struct TestServer {
+    _tmp: TempDir,
+    server: RunningServer,
+    http: reqwest::Client,
+    admin_token: String,
+    webhook_secret: String,
+}
+
+impl TestServer {
+    fn url(&self, path: &str) -> String {
+        format!("{}{}", self.server.base_url(), path)
+    }
+}
+
+async fn start_server() -> TestServer {
+    start_server_with(None).await
+}
+
+async fn start_server_with(dashboard_token: Option<&str>) -> TestServer {
+    let tmp = tempfile::tempdir().unwrap();
+    let admin_token = "admin-secret-token".to_string();
+    let webhook_secret = "webhook-secret".to_string();
+    let config = ServerConfig {
+        bind: "127.0.0.1:0".to_string(),
+        db_path: tmp.path().join("server.db"),
+        admin_token: Some(admin_token.clone()),
+        dashboard_token: dashboard_token.map(String::from),
+        github_webhook_secret: Some(webhook_secret.clone()),
+        github_token: None,
+        github_repos: Vec::new(),
+        github_poll_seconds: 900,
+        offline_timeout_seconds: 180,
+        public_url: None,
+    };
+    let server = mypulse_server::start(config).await.unwrap();
+    TestServer {
+        _tmp: tmp,
+        server,
+        http: reqwest::Client::new(),
+        admin_token,
+        webhook_secret,
+    }
+}
+
+struct MemberDevice {
+    member_id: String,
+    device_id: Uuid,
+    token: String,
+}
+
+async fn create_member(
+    s: &TestServer,
+    name: &str,
+    handle: &str,
+    github: Option<&str>,
+) -> (String, String) {
+    let mut body = json!({"name": name, "handle": handle});
+    if let Some(g) = github {
+        body["github_login"] = json!(g);
+    }
+    let resp = s
+        .http
+        .post(s.url("/api/v1/mypulse/admin/members"))
+        .bearer_auth(&s.admin_token)
+        .json(&body)
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(
+        resp.status(),
+        StatusCode::CREATED,
+        "{}",
+        resp.text().await.unwrap()
+    );
+    let v: Value = resp.json().await.unwrap();
+    (
+        v["member_id"].as_str().unwrap().to_string(),
+        v["enrollment_token"].as_str().unwrap().to_string(),
+    )
+}
+
+async fn register_device(
+    s: &TestServer,
+    enrollment_token: &str,
+    device_name: &str,
+) -> RegisterDeviceResponse {
+    let resp = s
+        .http
+        .post(s.url("/api/v1/mypulse/devices/register"))
+        .bearer_auth(enrollment_token)
+        .json(&RegisterDeviceRequest {
+            device_id: Uuid::now_v7(),
+            device_name: device_name.to_string(),
+            os: "macos".into(),
+            arch: "aarch64".into(),
+            agent_version: "0.1.0".into(),
+        })
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(
+        resp.status(),
+        StatusCode::OK,
+        "{}",
+        resp.text().await.unwrap()
+    );
+    resp.json().await.unwrap()
+}
+
+async fn new_member_device(
+    s: &TestServer,
+    name: &str,
+    handle: &str,
+    github: Option<&str>,
+    device: &str,
+) -> MemberDevice {
+    let (member_id, token) = create_member(s, name, handle, github).await;
+    let reg = register_device(s, &token, device).await;
+    let _ = name;
+    MemberDevice {
+        member_id,
+        device_id: reg.device_id,
+        token: reg.access_token,
+    }
+}
+
+async fn post_batch(s: &TestServer, token: &str, events: &[ActivityEvent]) -> (StatusCode, Value) {
+    let resp = s
+        .http
+        .post(s.url("/api/v1/mypulse/events/batch"))
+        .bearer_auth(token)
+        .json(&EventBatchRequest {
+            events: events.to_vec(),
+        })
+        .send()
+        .await
+        .unwrap();
+    let status = resp.status();
+    let body: Value = resp.json().await.unwrap_or(Value::Null);
+    (status, body)
+}
+
+fn at(secs: i64) -> DateTime<Utc> {
+    DateTime::from_timestamp(1_800_000_000 + secs, 0).unwrap()
+}
+
+fn ctx(repo: Option<&str>, ws: Option<&str>, session: Option<&str>) -> EventContext {
+    EventContext {
+        repository_id: repo.map(String::from),
+        local_repository_id: Some("lr_local".into()),
+        workspace_id: ws.map(String::from),
+        session_id: session.map(String::from),
+    }
+}
+
+fn make_event(
+    device: Uuid,
+    seq: u64,
+    occurred: DateTime<Utc>,
+    source: EventSource,
+    context: EventContext,
+    body: EventBody,
+) -> ActivityEvent {
+    let mut e = ActivityEvent::new(device, seq, source, occurred, context, body);
+    e.event_id = Uuid::now_v7();
+    e
+}
+
+fn repo_discovered(
+    device: Uuid,
+    seq: u64,
+    occurred: DateTime<Utc>,
+    repo: &str,
+    local: &str,
+    name: &str,
+) -> ActivityEvent {
+    make_event(
+        device,
+        seq,
+        occurred,
+        EventSource::RepositoryDiscovery,
+        EventContext {
+            repository_id: Some(repo.into()),
+            local_repository_id: Some(local.into()),
+            workspace_id: None,
+            session_id: None,
+        },
+        EventBody::RepositoryDiscovered(RepositoryDiscoveredPayload {
+            local_repository_id: local.into(),
+            name: name.into(),
+            canonical_remote: Some(format!("github.com/acme/{name}")),
+            host: Some("github.com".into()),
+            owner: Some("acme".into()),
+            has_remote: true,
+            worktree_count: 1,
+        }),
+    )
+}
+
+fn worktree_discovered(
+    device: Uuid,
+    seq: u64,
+    occurred: DateTime<Utc>,
+    repo: &str,
+    ws: &str,
+    branch: &str,
+) -> ActivityEvent {
+    make_event(
+        device,
+        seq,
+        occurred,
+        EventSource::WorktreeDiscovery,
+        ctx(Some(repo), Some(ws), None),
+        EventBody::WorktreeDiscovered(WorktreeDiscoveredPayload {
+            local_repository_id: "lr_local".into(),
+            branch: Some(branch.into()),
+            head_commit: Some("1111111111111111111111111111111111111111".into()),
+            detached: false,
+            is_main: true,
+            outside_authorized_roots: false,
+        }),
+    )
+}
+
+fn workspace_changed(
+    device: Uuid,
+    seq: u64,
+    occurred: DateTime<Utc>,
+    repo: &str,
+    ws: &str,
+    modified: u32,
+    files: &[&str],
+) -> ActivityEvent {
+    make_event(
+        device,
+        seq,
+        occurred,
+        EventSource::GitWatcher,
+        ctx(Some(repo), Some(ws), None),
+        EventBody::GitWorkspaceChanged(GitWorkspaceChangedPayload {
+            branch: Some(
+                match ws {
+                    "ws_a" => "feat/auth",
+                    "ws_b" => "feat/auth-v2",
+                    _ => "feat/x",
+                }
+                .into(),
+            ),
+            detached: false,
+            modified_files: modified,
+            staged_files: 1,
+            untracked_files: 0,
+            added_lines: 10,
+            deleted_lines: 2,
+            has_uncommitted_changes: true,
+            changed_files: files.iter().map(|s| s.to_string()).collect(),
+            last_activity_at: Some(occurred),
+        }),
+    )
+}
+
+fn session_payload(
+    objective: Option<&str>,
+    step: Option<&str>,
+    status: Option<SessionStatus>,
+) -> SessionPayload {
+    SessionPayload {
+        source: EventSource::ClaudeCode,
+        objective: objective.map(String::from),
+        current_step: step.map(String::from),
+        status,
+        latest_summary: None,
+        blockers: None,
+        related_issue: None,
+        related_pr: None,
+        updated_at: None,
+        ended_at: None,
+    }
+}
+
+fn session_started(
+    device: Uuid,
+    seq: u64,
+    occurred: DateTime<Utc>,
+    repo: &str,
+    ws: &str,
+    session: &str,
+    objective: Option<&str>,
+) -> ActivityEvent {
+    make_event(
+        device,
+        seq,
+        occurred,
+        EventSource::ClaudeCode,
+        ctx(Some(repo), Some(ws), Some(session)),
+        EventBody::SessionStarted(session_payload(
+            objective,
+            None,
+            Some(SessionStatus::Active),
+        )),
+    )
+}
+
+async fn get_json(s: &TestServer, path: &str, token: Option<&str>) -> (StatusCode, Value) {
+    let mut req = s.http.get(s.url(path));
+    if let Some(t) = token {
+        req = req.bearer_auth(t);
+    }
+    let resp = req.send().await.unwrap();
+    let status = resp.status();
+    let body: Value = resp.json().await.unwrap_or(Value::Null);
+    (status, body)
+}
+
+// ---------------------------------------------------------------------------
+// Registration & auth
+// ---------------------------------------------------------------------------
+
+#[tokio::test]
+async fn registration_auth_and_revocation() {
+    let s = start_server().await;
+    let (status, body) = get_json(&s, "/healthz", None).await;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(body["status"], "ok");
+    assert_eq!(body["github_webhook_configured"], true);
+
+    let (_, token) = create_member(&s, "Alice", "alice", Some("alice-gh")).await;
+    // Enrollment token works exactly once.
+    let reg = register_device(&s, &token, "alice-mbp").await;
+    assert!(reg.access_token.starts_with("mpd_"));
+    assert_eq!(reg.member.handle, "alice");
+    let resp = s
+        .http
+        .post(s.url("/api/v1/mypulse/devices/register"))
+        .bearer_auth(&token)
+        .json(&RegisterDeviceRequest {
+            device_id: Uuid::now_v7(),
+            device_name: "x".into(),
+            os: "linux".into(),
+            arch: "x86_64".into(),
+            agent_version: "0.1.0".into(),
+        })
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(resp.status(), StatusCode::UNAUTHORIZED);
+
+    // A second device for the same member needs a fresh token.
+    let resp = s
+        .http
+        .post(s.url("/api/v1/mypulse/admin/members/alice/tokens"))
+        .bearer_auth(&s.admin_token)
+        .json(&json!({"label": "second"}))
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(resp.status(), StatusCode::OK);
+    let v: Value = resp.json().await.unwrap();
+    let reg2 = register_device(&s, v["enrollment_token"].as_str().unwrap(), "alice-linux").await;
+    assert_ne!(reg2.device_id, reg.device_id);
+
+    // Admin API rejects missing/incorrect admin token.
+    let resp = s
+        .http
+        .post(s.url("/api/v1/mypulse/admin/members"))
+        .json(&json!({"name": "Eve", "handle": "eve"}))
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(resp.status(), StatusCode::UNAUTHORIZED);
+
+    // Batch requires a valid device credential.
+    let (status, _) = post_batch(&s, "mpd_bogus", &[]).await;
+    assert_eq!(status, StatusCode::UNAUTHORIZED);
+    let (status, body) = post_batch(&s, &reg.access_token, &[]).await;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(body["results"].as_array().unwrap().len(), 0);
+
+    // Devices endpoint lists both devices.
+    let (status, devices) = get_json(&s, "/api/v1/mypulse/devices", None).await;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(devices["devices"].as_array().unwrap().len(), 2);
+
+    // Revoke the first device with its own token (logout-style).
+    let resp = s
+        .http
+        .delete(s.url(&format!("/api/v1/mypulse/devices/{}", reg.device_id)))
+        .bearer_auth(&reg.access_token)
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(resp.status(), StatusCode::OK);
+    let (status, _) = post_batch(&s, &reg.access_token, &[]).await;
+    assert_eq!(
+        status,
+        StatusCode::UNAUTHORIZED,
+        "revoked device token must be rejected"
+    );
+
+    // Another member cannot revoke Alice's second device.
+    let bob = new_member_device(&s, "Bob", "bob", None, "bob-dev").await;
+    let resp = s
+        .http
+        .delete(s.url(&format!("/api/v1/mypulse/devices/{}", reg2.device_id)))
+        .bearer_auth(&bob.token)
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(resp.status(), StatusCode::FORBIDDEN);
+    // Admin can.
+    let resp = s
+        .http
+        .delete(s.url(&format!("/api/v1/mypulse/devices/{}", reg2.device_id)))
+        .bearer_auth(&s.admin_token)
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(resp.status(), StatusCode::OK);
+}
+
+#[tokio::test]
+async fn dashboard_token_protects_reads() {
+    let s = start_server_with(Some("read-token")).await;
+    let (status, _) = get_json(&s, "/api/v1/mypulse/state", None).await;
+    assert_eq!(status, StatusCode::UNAUTHORIZED);
+    let (status, _) = get_json(&s, "/api/v1/mypulse/members", Some("wrong")).await;
+    assert_eq!(status, StatusCode::UNAUTHORIZED);
+    let (status, _) = get_json(&s, "/api/v1/mypulse/members", Some("read-token")).await;
+    assert_eq!(status, StatusCode::OK);
+    let (status, _) = get_json(&s, "/api/v1/mypulse/state?token=read-token", None).await;
+    assert_eq!(status, StatusCode::OK);
+    // Dashboard assets themselves stay reachable so the token prompt can render.
+    let resp = s.http.get(s.url("/dashboard")).send().await.unwrap();
+    assert_eq!(resp.status(), StatusCode::OK);
+}
+
+// ---------------------------------------------------------------------------
+// Ingestion semantics
+// ---------------------------------------------------------------------------
+
+#[tokio::test]
+async fn batch_ingestion_is_idempotent_and_validates() {
+    let s = start_server().await;
+    let m = new_member_device(&s, "Alice", "alice", None, "dev").await;
+    let dev = m.device_id;
+    let e1 = repo_discovered(dev, 1, at(1), "repo_a", "lr_local", "alpha");
+    let e2 = worktree_discovered(dev, 2, at(2), "repo_a", "ws_1", "main");
+    let (status, body) = post_batch(&s, &m.token, &[e1.clone(), e2.clone()]).await;
+    assert_eq!(status, StatusCode::OK);
+    let results = body["results"].as_array().unwrap();
+    assert_eq!(results[0]["status"], "accepted");
+    assert_eq!(results[1]["status"], "accepted");
+    assert_eq!(body["ack_sequence"], 2);
+
+    // Exact redelivery is acknowledged as duplicate and changes nothing.
+    let (_, body) = post_batch(&s, &m.token, &[e1.clone(), e2.clone()]).await;
+    let results = body["results"].as_array().unwrap();
+    assert_eq!(results[0]["status"], "duplicate");
+    assert_eq!(results[1]["status"], "duplicate");
+
+    // Same sequence with a different event id is rejected (conflict).
+    let mut conflicting = workspace_changed(dev, 2, at(3), "repo_a", "ws_1", 1, &[]);
+    conflicting.event_id = Uuid::now_v7();
+    let (_, body) = post_batch(&s, &m.token, &[conflicting]).await;
+    assert_eq!(body["results"][0]["status"], "rejected");
+    assert!(body["results"][0]["reason"]
+        .as_str()
+        .unwrap()
+        .contains("sequence_conflict"));
+
+    // Event claiming another device id is rejected.
+    let mut foreign = workspace_changed(Uuid::now_v7(), 3, at(4), "repo_a", "ws_1", 1, &[]);
+    foreign.event_id = Uuid::now_v7();
+    let (_, body) = post_batch(&s, &m.token, &[foreign]).await;
+    assert_eq!(body["results"][0]["status"], "rejected");
+    assert!(body["results"][0]["reason"]
+        .as_str()
+        .unwrap()
+        .contains("device_mismatch"));
+
+    // Malformed event in a batch yields a per-item rejection, not a batch failure.
+    let resp = s
+        .http
+        .post(s.url("/api/v1/mypulse/events/batch"))
+        .bearer_auth(&m.token)
+        .json(&json!({"events": [{"event_id": "01900000-0000-7000-8000-000000000001", "event_type": "git.unknown", "payload": {}}]}))
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(resp.status(), StatusCode::OK);
+    let body: Value = resp.json().await.unwrap();
+    assert_eq!(body["results"][0]["status"], "rejected");
+
+    // Batch size limit.
+    let many: Vec<Value> = (0..101)
+        .map(|i| {
+            serde_json::to_value(workspace_changed(
+                dev,
+                100 + i,
+                at(10 + i as i64),
+                "repo_a",
+                "ws_1",
+                1,
+                &[],
+            ))
+            .unwrap()
+        })
+        .collect();
+    let resp = s
+        .http
+        .post(s.url("/api/v1/mypulse/events/batch"))
+        .bearer_auth(&m.token)
+        .json(&json!({"events": many}))
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(resp.status(), StatusCode::BAD_REQUEST);
+
+    // Exactly one workspace state row exists despite duplicates/conflicts.
+    let (_, wt) = get_json(&s, "/api/v1/mypulse/worktrees", None).await;
+    assert_eq!(wt["worktrees"].as_array().unwrap().len(), 1);
+    assert_eq!(wt["worktrees"][0]["branch"], "main");
+}
+
+#[tokio::test]
+async fn late_events_do_not_overwrite_current_state() {
+    let s = start_server().await;
+    let m = new_member_device(&s, "Alice", "alice", None, "dev").await;
+    let dev = m.device_id;
+    let newer = workspace_changed(dev, 5, at(100), "repo_a", "ws_1", 7, &["src/new.rs"]);
+    let older = workspace_changed(dev, 2, at(50), "repo_a", "ws_1", 1, &["src/old.rs"]);
+    // Deliver the newer event first (e.g. the older one was delayed in transit).
+    let (_, body) = post_batch(&s, &m.token, std::slice::from_ref(&newer)).await;
+    assert_eq!(body["results"][0]["status"], "accepted");
+    let (_, body) = post_batch(&s, &m.token, std::slice::from_ref(&older)).await;
+    assert_eq!(
+        body["results"][0]["status"], "accepted",
+        "late event is still stored historically"
+    );
+
+    let (_, wt) = get_json(&s, "/api/v1/mypulse/worktrees", None).await;
+    let w = &wt["worktrees"][0];
+    assert_eq!(
+        w["modified_files"], 7,
+        "late event must not overwrite newer state"
+    );
+    assert_eq!(w["changed_files"], json!(["src/new.rs"]));
+
+    // Session transition: completed (newer) then a late update (older) is ignored.
+    let started = session_started(
+        dev,
+        6,
+        at(101),
+        "repo_a",
+        "ws_1",
+        "sess_1",
+        Some("Implement storage"),
+    );
+    let completed = make_event(
+        dev,
+        7,
+        at(120),
+        EventSource::SessionCli,
+        ctx(Some("repo_a"), Some("ws_1"), Some("sess_1")),
+        EventBody::SessionCompleted(SessionPayload {
+            source: EventSource::SessionCli,
+            objective: None,
+            current_step: None,
+            status: Some(SessionStatus::Completed),
+            latest_summary: Some("Done".into()),
+            blockers: None,
+            related_issue: None,
+            related_pr: None,
+            updated_at: None,
+            ended_at: Some(at(120)),
+        }),
+    );
+    let late_update = make_event(
+        dev,
+        8,
+        at(110),
+        EventSource::SessionCli,
+        ctx(Some("repo_a"), Some("ws_1"), Some("sess_1")),
+        EventBody::SessionUpdated(session_payload(
+            None,
+            Some("stale step"),
+            Some(SessionStatus::Active),
+        )),
+    );
+    let (_, body) = post_batch(&s, &m.token, &[started, completed]).await;
+    assert!(body["results"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .all(|r| r["status"] == "accepted"));
+    let (_, body) = post_batch(&s, &m.token, &[late_update]).await;
+    assert_eq!(body["results"][0]["status"], "accepted");
+    let (_, sessions) = get_json(&s, "/api/v1/mypulse/sessions", None).await;
+    let sess = &sessions["sessions"][0];
+    assert_eq!(sess["status"], "completed");
+    assert_eq!(sess["current_step"], Value::Null);
+    assert_eq!(sess["latest_summary"], "Done");
+
+    // History is still complete: all events are persisted.
+    let db = s.server.state.db.lock();
+    let count: i64 = db
+        .query_row("SELECT COUNT(*) FROM events", [], |r| r.get(0))
+        .unwrap();
+    assert_eq!(count, 5);
+}
+
+#[tokio::test]
+async fn test_results_and_activity_timeline_filtering() {
+    let s = start_server().await;
+    let m = new_member_device(&s, "Alice", "alice", None, "dev").await;
+    let dev = m.device_id;
+    let mut events = vec![
+        repo_discovered(dev, 1, at(1), "repo_a", "lr_local", "alpha"),
+        worktree_discovered(dev, 2, at(2), "repo_a", "ws_1", "main"),
+        session_started(
+            dev,
+            3,
+            at(3),
+            "repo_a",
+            "ws_1",
+            "sess_1",
+            Some("Implement execution records"),
+        ),
+        workspace_changed(dev, 4, at(4), "repo_a", "ws_1", 3, &["src/lib.rs"]),
+    ];
+    let mut heartbeat = make_event(
+        dev,
+        5,
+        at(5),
+        EventSource::Daemon,
+        EventContext::default(),
+        EventBody::DeviceHeartbeat(DeviceHeartbeatPayload {
+            agent_version: "0.1.0".into(),
+            paused: false,
+            pending_events: 0,
+            online_since: at(0),
+        }),
+    );
+    heartbeat.event_id = Uuid::now_v7();
+    events.push(heartbeat);
+    events.push(make_event(
+        dev,
+        6,
+        at(6),
+        EventSource::SessionCli,
+        ctx(Some("repo_a"), Some("ws_1"), Some("sess_1")),
+        EventBody::SessionUpdated(session_payload(
+            None,
+            Some("Implement storage API"),
+            Some(SessionStatus::Active),
+        )),
+    ));
+    events.push(make_event(
+        dev,
+        7,
+        at(7),
+        EventSource::SessionCli,
+        ctx(Some("repo_a"), Some("ws_1"), Some("sess_1")),
+        EventBody::SessionBlocked(SessionPayload {
+            source: EventSource::SessionCli,
+            objective: None,
+            current_step: None,
+            status: Some(SessionStatus::Blocked),
+            latest_summary: None,
+            blockers: Some(vec!["Waiting for API changes".into()]),
+            related_issue: None,
+            related_pr: None,
+            updated_at: None,
+            ended_at: None,
+        }),
+    ));
+    events.push(make_event(
+        dev,
+        8,
+        at(8),
+        EventSource::TestReporter,
+        ctx(Some("repo_a"), Some("ws_1"), Some("sess_1")),
+        EventBody::TestCompleted(TestCompletedPayload {
+            framework: Some("cargo".into()),
+            target: Some("workspace".into()),
+            outcome: TestOutcome::Passed,
+            passed: Some(42),
+            failed: Some(0),
+            skipped: Some(1),
+            duration_ms: Some(1200),
+            summary: None,
+        }),
+    ));
+    events.push(make_event(
+        dev,
+        9,
+        at(9),
+        EventSource::GitWatcher,
+        ctx(Some("repo_a"), Some("ws_1"), None),
+        EventBody::GitCommitCreated(GitCommitCreatedPayload {
+            commit_hash: "abcdef1234567890abcdef1234567890abcdef12".into(),
+            parent_hash: None,
+            branch: Some("main".into()),
+            files_changed: 3,
+            insertions: 40,
+            deletions: 5,
+        }),
+    ));
+    let (_, body) = post_batch(&s, &m.token, &events).await;
+    assert!(
+        body["results"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .all(|r| r["status"] == "accepted"),
+        "{body}"
+    );
+
+    let (status, activity) = get_json(&s, "/api/v1/mypulse/activity", None).await;
+    assert_eq!(status, StatusCode::OK);
+    let items = activity["items"].as_array().unwrap();
+    let types: Vec<&str> = items
+        .iter()
+        .map(|i| i["event_type"].as_str().unwrap())
+        .collect();
+    // Timeline-worthy events only: no workspace_changed, no heartbeat, no raw state.
+    assert!(!types.contains(&"git.workspace_changed"));
+    assert!(!types.contains(&"device.heartbeat"));
+    assert!(types.contains(&"session.started"));
+    assert!(types.contains(&"session.updated"));
+    assert!(types.contains(&"session.blocked"));
+    assert!(types.contains(&"test.completed"));
+    assert!(types.contains(&"git.commit_created"));
+    assert!(types.contains(&"worktree.discovered"));
+    let started = items
+        .iter()
+        .find(|i| i["event_type"] == "session.started")
+        .unwrap();
+    assert_eq!(
+        started["summary"],
+        "Started work: Implement execution records"
+    );
+    assert_eq!(started["source"], "claude-code");
+    assert_eq!(started["member_name"], "Alice");
+    let blocked = items
+        .iter()
+        .find(|i| i["event_type"] == "session.blocked")
+        .unwrap();
+    assert!(blocked["summary"]
+        .as_str()
+        .unwrap()
+        .contains("Waiting for API changes"));
+    let test = items
+        .iter()
+        .find(|i| i["event_type"] == "test.completed")
+        .unwrap();
+    assert_eq!(
+        test["summary"],
+        "Tests passed: 42 passed, 0 failed, 1 skipped"
+    );
+
+    // Test status projected onto the session.
+    let (_, sessions) = get_json(&s, "/api/v1/mypulse/sessions", None).await;
+    assert_eq!(sessions["sessions"][0]["test_status"]["outcome"], "passed");
+
+    // Cursor pagination only returns newer items.
+    let last_cursor = activity["items"].as_array().unwrap().last().unwrap()["cursor"]
+        .as_i64()
+        .unwrap();
+    let (_, page) = get_json(
+        &s,
+        &format!("/api/v1/mypulse/activity?after={last_cursor}"),
+        None,
+    )
+    .await;
+    assert!(page["items"].as_array().unwrap().is_empty());
+
+    // Non-paused heartbeat marks the device online; a stale last_seen does not.
+    let (_, members) = get_json(&s, "/api/v1/mypulse/members", None).await;
+    let member = &members["members"][0];
+    assert_eq!(member["online"], true);
+    assert_eq!(member["devices"][0]["online"], true);
+    assert_eq!(member["worktrees"].as_array().unwrap().len(), 1);
+    assert_eq!(member["sessions"].as_array().unwrap().len(), 1);
+}
+
+// ---------------------------------------------------------------------------
+// Snapshots
+// ---------------------------------------------------------------------------
+
+#[tokio::test]
+async fn snapshot_sets_authoritative_device_state() {
+    let s = start_server().await;
+    let m = new_member_device(&s, "Alice", "alice", None, "dev").await;
+    let dev = m.device_id;
+    let snapshot = DeviceStateSnapshotPayload {
+        device: DeviceDescriptor {
+            name: "alice-mbp".into(),
+            os: "macos".into(),
+            arch: "aarch64".into(),
+            agent_version: "0.1.0".into(),
+        },
+        paused: false,
+        repositories: vec![RepositoryDescriptor {
+            local_repository_id: "lr_1".into(),
+            repository_id: "repo_snap".into(),
+            name: "alpha".into(),
+            canonical_remote: Some("github.com/acme/alpha".into()),
+            host: Some("github.com".into()),
+            owner: Some("acme".into()),
+            has_remote: true,
+            worktree_count: 2,
+        }],
+        workspaces: vec![WorktreeSnapshot {
+            workspace_id: "ws_1".into(),
+            local_repository_id: "lr_1".into(),
+            branch: Some("main".into()),
+            head_commit: Some("2222222222222222222222222222222222222222".into()),
+            detached: false,
+            is_main: true,
+            ahead: Some(2),
+            behind: Some(0),
+            modified_files: 2,
+            staged_files: 0,
+            untracked_files: 1,
+            added_lines: 12,
+            deleted_lines: 1,
+            has_uncommitted_changes: true,
+            changed_files: vec!["src/a.rs".into()],
+            last_activity_at: Some(at(200)),
+            outside_authorized_roots: false,
+            active: true,
+        }],
+        sessions: vec![WorkSession {
+            session_id: "sess_1".into(),
+            workspace_id: Some("ws_1".into()),
+            repository_id: Some("repo_snap".into()),
+            member_id: None,
+            device_id: None,
+            source: EventSource::SessionCli,
+            objective: Some("Snapshot objective".into()),
+            current_step: Some("Step 1".into()),
+            status: SessionStatus::Active,
+            latest_summary: None,
+            blockers: vec![],
+            related_issue: None,
+            related_pr: None,
+            test_status: None,
+            started_at: at(150),
+            updated_at: at(200),
+            ended_at: None,
+        }],
+        generated_at: at(300),
+    };
+    let resp = s
+        .http
+        .post(s.url("/api/v1/mypulse/snapshots"))
+        .bearer_auth(&m.token)
+        .json(&SnapshotRequest {
+            schema_version: SCHEMA_VERSION,
+            snapshot: snapshot.clone(),
+        })
+        .send()
+        .await
+        .unwrap();
+    let status = resp.status();
+    let text = resp.text().await.unwrap();
+    assert_eq!(status, StatusCode::OK, "{text}");
+    let (_, state) = get_json(&s, "/api/v1/mypulse/state", None).await;
+    assert_eq!(state["worktrees"].as_array().unwrap().len(), 1);
+    assert_eq!(state["worktrees"][0]["workspace_id"], "ws_1");
+    assert_eq!(state["worktrees"][0]["modified_files"], 2);
+    assert_eq!(state["worktrees"][0]["member_name"], "Alice");
+    assert_eq!(state["repositories"][0]["name"], "alpha");
+    assert_eq!(state["sessions"][0]["objective"], "Snapshot objective");
+
+    // Events newer than the snapshot still apply after it.
+    let newer = workspace_changed(dev, 1, at(400), "repo_snap", "ws_1", 9, &["src/b.rs"]);
+    let (_, body) = post_batch(&s, &m.token, &[newer]).await;
+    assert_eq!(body["results"][0]["status"], "accepted");
+    let (_, wt) = get_json(&s, "/api/v1/mypulse/worktrees", None).await;
+    assert_eq!(wt["worktrees"][0]["modified_files"], 9);
+
+    // A later snapshot missing the workspace/session deactivates and expires them.
+    let mut snap2 = snapshot.clone();
+    snap2.workspaces.clear();
+    snap2.sessions.clear();
+    snap2.generated_at = at(500);
+    let resp = s
+        .http
+        .post(s.url("/api/v1/mypulse/snapshots"))
+        .bearer_auth(&m.token)
+        .json(&SnapshotRequest {
+            schema_version: SCHEMA_VERSION,
+            snapshot: snap2,
+        })
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(resp.status(), StatusCode::OK);
+    let (_, state) = get_json(&s, "/api/v1/mypulse/state", None).await;
+    assert!(
+        state["worktrees"].as_array().unwrap().is_empty(),
+        "workspace should be inactive after authoritative snapshot"
+    );
+    assert_eq!(state["sessions"][0]["status"], "stale");
+    // The snapshot endpoint counts as recent contact, so the device is online.
+    assert_eq!(state["members"][0]["online"], true);
+}
+
+// ---------------------------------------------------------------------------
+// Project access control
+// ---------------------------------------------------------------------------
+
+#[tokio::test]
+async fn project_acl_filters_device_reads() {
+    let s = start_server().await;
+    let alice = new_member_device(&s, "Alice", "alice", None, "alice-dev").await;
+    let bob = new_member_device(&s, "Bob", "bob", None, "bob-dev").await;
+    let bd = bob.device_id;
+    let events = vec![
+        repo_discovered(bd, 1, at(1), "repo_public", "lr_local", "public-repo"),
+        worktree_discovered(bd, 2, at(2), "repo_public", "ws_pub", "main"),
+        repo_discovered(bd, 3, at(3), "repo_secret", "lr_local", "secret-repo"),
+        worktree_discovered(bd, 4, at(4), "repo_secret", "ws_sec", "feat/secret"),
+        workspace_changed(
+            bd,
+            5,
+            at(5),
+            "repo_secret",
+            "ws_sec",
+            4,
+            &["secret/file.rs"],
+        ),
+        session_started(
+            bd,
+            6,
+            at(6),
+            "repo_secret",
+            "ws_sec",
+            "sess_sec",
+            Some("Secret objective"),
+        ),
+    ];
+    let (_, body) = post_batch(&s, &bob.token, &events).await;
+    assert!(body["results"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .all(|r| r["status"] == "accepted"));
+
+    // Restrict repo_secret and grant only Alice.
+    let resp = s
+        .http
+        .post(s.url("/api/v1/mypulse/admin/projects/repo_secret/access"))
+        .bearer_auth(&s.admin_token)
+        .json(&json!({"action": "restrict"}))
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(resp.status(), StatusCode::OK);
+    let resp = s
+        .http
+        .post(s.url("/api/v1/mypulse/admin/projects/repo_secret/access"))
+        .bearer_auth(&s.admin_token)
+        .json(&json!({"action": "grant", "member": "alice"}))
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(resp.status(), StatusCode::OK);
+    let v: Value = resp.json().await.unwrap();
+    assert_eq!(v["restricted"], true);
+    assert_eq!(v["members"][0], alice.member_id);
+
+    // Bob's device token: no secret repo in any read endpoint.
+    for path in [
+        "/api/v1/mypulse/repositories",
+        "/api/v1/mypulse/worktrees",
+        "/api/v1/mypulse/sessions",
+        "/api/v1/mypulse/activity",
+        "/api/v1/mypulse/overlaps",
+        "/api/v1/mypulse/state",
+    ] {
+        let (status, body) = get_json(&s, path, Some(&bob.token)).await;
+        assert_eq!(status, StatusCode::OK, "{path}");
+        let text = body.to_string();
+        assert!(
+            !text.contains("secret-repo")
+                && !text.contains("repo_secret")
+                && !text.contains("Secret objective"),
+            "leak in {path}: {text}"
+        );
+    }
+    let (_, bob_repos) = get_json(&s, "/api/v1/mypulse/repositories", Some(&bob.token)).await;
+    assert_eq!(bob_repos["repositories"].as_array().unwrap().len(), 1);
+    assert_eq!(bob_repos["repositories"][0]["repository_id"], "repo_public");
+
+    // Alice (granted) sees it; admin/dashboard token/open mode sees everything.
+    let (_, alice_repos) = get_json(&s, "/api/v1/mypulse/repositories", Some(&alice.token)).await;
+    assert_eq!(alice_repos["repositories"].as_array().unwrap().len(), 2);
+    let (_, admin_state) = get_json(&s, "/api/v1/mypulse/state", Some(&s.admin_token)).await;
+    assert_eq!(admin_state["repositories"].as_array().unwrap().len(), 2);
+    assert_eq!(admin_state["sessions"].as_array().unwrap().len(), 1);
+
+    // Revoking Alice's access hides it again.
+    let resp = s
+        .http
+        .post(s.url("/api/v1/mypulse/admin/projects/repo_secret/access"))
+        .bearer_auth(&s.admin_token)
+        .json(&json!({"action": "revoke", "member": "alice"}))
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(resp.status(), StatusCode::OK);
+    let (_, alice_repos) = get_json(&s, "/api/v1/mypulse/repositories", Some(&alice.token)).await;
+    assert_eq!(alice_repos["repositories"].as_array().unwrap().len(), 1);
+
+    // Opening the project restores visibility for everyone.
+    let resp = s
+        .http
+        .post(s.url("/api/v1/mypulse/admin/projects/repo_secret/access"))
+        .bearer_auth(&s.admin_token)
+        .json(&json!({"action": "open"}))
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(resp.status(), StatusCode::OK);
+    let (_, bob_repos) = get_json(&s, "/api/v1/mypulse/repositories", Some(&bob.token)).await;
+    assert_eq!(bob_repos["repositories"].as_array().unwrap().len(), 2);
+}
+
+// ---------------------------------------------------------------------------
+// Potential overlap detection
+// ---------------------------------------------------------------------------
+
+#[tokio::test]
+async fn potential_overlap_detection_flags_real_signals_only() {
+    let s = start_server().await;
+    let alice = new_member_device(&s, "Alice", "alice", None, "alice-dev").await;
+    let bob = new_member_device(&s, "Bob", "bob", None, "bob-dev").await;
+    let ad = alice.device_id;
+    let bd = bob.device_id;
+
+    let mut alice_events = vec![
+        repo_discovered(ad, 1, at(1), "repo_shared", "lr_local", "shared"),
+        worktree_discovered(ad, 2, at(2), "repo_shared", "ws_a", "feat/auth"),
+        workspace_changed(
+            ad,
+            3,
+            at(3),
+            "repo_shared",
+            "ws_a",
+            2,
+            &["src/auth/login.rs", "src/lib.rs"],
+        ),
+        session_started(
+            ad,
+            4,
+            at(4),
+            "repo_shared",
+            "ws_a",
+            "sess_a",
+            Some("Implement login"),
+        ),
+    ];
+    alice_events.push(make_event(
+        ad,
+        5,
+        at(5),
+        EventSource::SessionCli,
+        ctx(Some("repo_shared"), Some("ws_a"), Some("sess_a")),
+        EventBody::SessionUpdated(SessionPayload {
+            source: EventSource::SessionCli,
+            objective: None,
+            current_step: None,
+            status: Some(SessionStatus::Active),
+            latest_summary: None,
+            blockers: None,
+            related_issue: Some("#42".into()),
+            related_pr: None,
+            updated_at: None,
+            ended_at: None,
+        }),
+    ));
+    let mut bob_events = vec![
+        repo_discovered(bd, 1, at(1), "repo_shared", "lr_local", "shared"),
+        worktree_discovered(bd, 2, at(2), "repo_shared", "ws_b", "feat/auth-v2"),
+        workspace_changed(
+            bd,
+            3,
+            at(3),
+            "repo_shared",
+            "ws_b",
+            1,
+            &["src/auth/login.rs", "src/other.rs"],
+        ),
+        session_started(
+            bd,
+            4,
+            at(4),
+            "repo_shared",
+            "ws_b",
+            "sess_b",
+            Some("Refactor login"),
+        ),
+    ];
+    bob_events.push(make_event(
+        bd,
+        5,
+        at(5),
+        EventSource::SessionCli,
+        ctx(Some("repo_shared"), Some("ws_b"), Some("sess_b")),
+        EventBody::SessionUpdated(SessionPayload {
+            source: EventSource::SessionCli,
+            objective: None,
+            current_step: None,
+            status: Some(SessionStatus::Active),
+            latest_summary: None,
+            blockers: None,
+            related_issue: Some("#042".into()),
+            related_pr: None,
+            updated_at: None,
+            ended_at: None,
+        }),
+    ));
+    let (_, body) = post_batch(&s, &alice.token, &alice_events).await;
+    assert!(body["results"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .all(|r| r["status"] == "accepted"));
+    let (_, body) = post_batch(&s, &bob.token, &bob_events).await;
+    assert!(body["results"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .all(|r| r["status"] == "accepted"));
+
+    let (status, overlaps) = get_json(&s, "/api/v1/mypulse/overlaps", None).await;
+    assert_eq!(status, StatusCode::OK);
+    let items = overlaps["overlaps"].as_array().unwrap();
+    assert_eq!(items.len(), 1, "{overlaps}");
+    let o = &items[0];
+    assert_eq!(o["classification"], "potential_overlap");
+    assert_eq!(o["kind"], "cross_member");
+    assert_eq!(o["repository_id"], "repo_shared");
+    let reason_kinds: Vec<&str> = o["reasons"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|r| r["kind"].as_str().unwrap())
+        .collect();
+    assert!(reason_kinds.contains(&"changed_files"));
+    assert!(reason_kinds.contains(&"related_issue"));
+    assert!(reason_kinds.contains(&"related_branch"));
+    assert!(!reason_kinds.contains(&"same_branch"));
+    let files_reason = o["reasons"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|r| r["kind"] == "changed_files")
+        .unwrap();
+    assert_eq!(files_reason["detail"], "src/auth/login.rs");
+
+    // Identical work on the default branch is not flagged; same branch on
+    // different worktrees is flagged as same_branch.
+    let carol = new_member_device(&s, "Carol", "carol", None, "carol-dev").await;
+    let dave = new_member_device(&s, "Dave", "dave", None, "dave-dev").await;
+    let (_, body) = post_batch(
+        &s,
+        &carol.token,
+        &[
+            repo_discovered(carol.device_id, 1, at(10), "repo_two", "lr_local", "two"),
+            worktree_discovered(carol.device_id, 2, at(11), "repo_two", "ws_c", "main"),
+        ],
+    )
+    .await;
+    assert!(body["results"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .all(|r| r["status"] == "accepted"));
+    let (_, body) = post_batch(
+        &s,
+        &dave.token,
+        &[
+            repo_discovered(dave.device_id, 1, at(10), "repo_two", "lr_local", "two"),
+            worktree_discovered(dave.device_id, 2, at(11), "repo_two", "ws_d", "main"),
+        ],
+    )
+    .await;
+    assert!(body["results"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .all(|r| r["status"] == "accepted"));
+    let (_, overlaps2) = get_json(&s, "/api/v1/mypulse/overlaps", None).await;
+    assert!(!overlaps2["overlaps"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .any(|o| o["repository_id"] == "repo_two"));
+
+    let (_, body) = post_batch(
+        &s,
+        &dave.token,
+        &[worktree_discovered(
+            dave.device_id,
+            3,
+            at(12),
+            "repo_two",
+            "ws_d",
+            "feat/same",
+        )],
+    )
+    .await;
+    assert_eq!(body["results"][0]["status"], "accepted");
+    let (_, body) = post_batch(
+        &s,
+        &carol.token,
+        &[worktree_discovered(
+            carol.device_id,
+            3,
+            at(13),
+            "repo_two",
+            "ws_c",
+            "feat/same",
+        )],
+    )
+    .await;
+    assert_eq!(body["results"][0]["status"], "accepted");
+    let (_, overlaps3) = get_json(&s, "/api/v1/mypulse/overlaps", None).await;
+    let same = overlaps3["overlaps"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|o| o["repository_id"] == "repo_two")
+        .expect("same branch overlap");
+    assert!(same["reasons"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .any(|r| r["kind"] == "same_branch"));
+}
+
+// ---------------------------------------------------------------------------
+// GitHub webhooks
+// ---------------------------------------------------------------------------
+
+fn sign(secret: &str, body: &[u8]) -> String {
+    let mut mac = Hmac::<Sha256>::new_from_slice(secret.as_bytes()).unwrap();
+    mac.update(body);
+    format!("sha256={}", hex::encode(mac.finalize().into_bytes()))
+}
+
+async fn post_webhook(
+    s: &TestServer,
+    event: &str,
+    delivery: &str,
+    payload: &Value,
+) -> (StatusCode, Value) {
+    let body = serde_json::to_vec(payload).unwrap();
+    let resp = s
+        .http
+        .post(s.url("/api/v1/mypulse/github/webhook"))
+        .header("x-github-event", event)
+        .header("x-github-delivery", delivery)
+        .header("x-hub-signature-256", sign(&s.webhook_secret, &body))
+        .header("content-type", "application/json")
+        .body(body)
+        .send()
+        .await
+        .unwrap();
+    let status = resp.status();
+    let v: Value = resp.json().await.unwrap_or(Value::Null);
+    (status, v)
+}
+
+#[tokio::test]
+async fn github_webhook_verification_mapping_and_dedupe() {
+    let s = start_server().await;
+    let alice = new_member_device(&s, "Alice", "alice", Some("alice-gh"), "alice-dev").await;
+    let _ = &alice;
+
+    // Bad signature rejected.
+    let payload = json!({"zen": "hello"});
+    let body = serde_json::to_vec(&payload).unwrap();
+    let resp = s
+        .http
+        .post(s.url("/api/v1/mypulse/github/webhook"))
+        .header("x-github-event", "ping")
+        .header("x-hub-signature-256", "sha256=deadbeef")
+        .body(body)
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(resp.status(), StatusCode::UNAUTHORIZED);
+
+    let repo = json!({"full_name": "Acme/Alpha", "name": "Alpha", "owner": {"login": "Acme"}});
+
+    // push
+    let (status, v) = post_webhook(
+        &s,
+        "push",
+        "delivery-1",
+        &json!({
+            "ref": "refs/heads/feat/x",
+            "before": "0000000000000000000000000000000000000000",
+            "after": "1111111111111111111111111111111111111111",
+            "commits": [{"id": "111", "timestamp": "2026-12-30T10:00:00Z"}],
+            "repository": repo,
+            "sender": {"login": "alice-gh"}
+        }),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(v["handled"], true);
+    assert_eq!(v["duplicate"], false);
+
+    // Duplicate delivery id is ignored.
+    let (status, v) = post_webhook(&s, "push", "delivery-1", &json!({"repository": repo})).await;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(v["duplicate"], true);
+
+    // pull_request opened then merged
+    let pr_payload = |action: &str, merged: bool| {
+        json!({
+            "action": action,
+            "number": 7,
+            "pull_request": {
+                "number": 7, "title": "Add auth", "state": if action == "closed" { "closed" } else { "open" },
+                "merged": merged, "draft": false, "head": {"ref": "feat/x"}, "base": {"ref": "main"},
+                "html_url": "https://github.com/acme/alpha/pull/7", "user": {"login": "alice-gh"},
+                "updated_at": "2026-12-30T10:05:00Z"
+            },
+            "repository": repo,
+            "sender": {"login": "alice-gh"}
+        })
+    };
+    let (_, v) = post_webhook(
+        &s,
+        "pull_request",
+        "delivery-2",
+        &pr_payload("opened", false),
+    )
+    .await;
+    assert_eq!(v["handled"], true);
+    let (_, v) = post_webhook(
+        &s,
+        "pull_request",
+        "delivery-3",
+        &pr_payload("closed", true),
+    )
+    .await;
+    assert_eq!(v["handled"], true);
+
+    // issues opened
+    let (_, v) = post_webhook(
+        &s,
+        "issues",
+        "delivery-4",
+        &json!({
+            "action": "opened",
+            "issue": {"number": 12, "title": "Login fails", "state": "open", "html_url": "https://github.com/acme/alpha/issues/12", "user": {"login": "alice-gh"}, "updated_at": "2026-12-30T10:06:00Z"},
+            "repository": repo
+        }),
+    )
+    .await;
+    assert_eq!(v["handled"], true);
+
+    // pull_request_review submitted
+    let (_, v) = post_webhook(
+        &s,
+        "pull_request_review",
+        "delivery-5",
+        &json!({
+            "action": "submitted",
+            "review": {"state": "approved", "user": {"login": "alice-gh"}, "submitted_at": "2026-12-30T10:07:00Z", "html_url": "https://github.com/acme/alpha/pull/7#review"},
+            "pull_request": {"number": 7, "title": "Add auth"},
+            "repository": repo
+        }),
+    )
+    .await;
+    assert_eq!(v["handled"], true);
+
+    // check_run failure then workflow_run success (newer wins)
+    let (_, _) = post_webhook(
+        &s,
+        "check_run",
+        "delivery-6",
+        &json!({
+            "action": "completed",
+            "check_run": {"name": "unit-tests", "status": "completed", "conclusion": "failure", "html_url": "https://github.com/acme/alpha/runs/1", "completed_at": "2026-12-30T10:08:00Z", "started_at": "2026-12-30T10:07:30Z"},
+            "repository": repo
+        }),
+    )
+    .await;
+    let (_, _) = post_webhook(
+        &s,
+        "workflow_run",
+        "delivery-7",
+        &json!({
+            "action": "completed",
+            "workflow_run": {"name": "CI", "status": "completed", "conclusion": "success", "html_url": "https://github.com/acme/alpha/actions/runs/2", "updated_at": "2026-12-30T10:09:00Z", "run_started_at": "2026-12-30T10:08:30Z"},
+            "repository": repo
+        }),
+    )
+    .await;
+
+    // Unknown delivery for a payload without repository is ignored.
+    let (status, v) = post_webhook(&s, "ping", "delivery-8", &json!({"zen": "keep it"})).await;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(v["handled"], false);
+
+    let (status, repos) = get_json(&s, "/api/v1/mypulse/repositories", None).await;
+    assert_eq!(status, StatusCode::OK);
+    let list = repos["repositories"].as_array().unwrap();
+    assert_eq!(list.len(), 1);
+    let r = &list[0];
+    assert_eq!(r["canonical_remote"], "github.com/acme/alpha");
+    assert_eq!(r["name"], "alpha");
+    assert_eq!(r["pull_requests"].as_array().unwrap().len(), 1);
+    assert_eq!(r["pull_requests"][0]["merged"], true);
+    assert_eq!(r["pull_requests"][0]["head_ref"], "feat/x");
+    assert_eq!(r["issues"].as_array().unwrap().len(), 1);
+    assert_eq!(r["issues"][0]["number"], 12);
+    assert_eq!(r["ci_status"]["conclusion"], "success");
+    assert_eq!(r["ci_status"]["name"], "CI");
+
+    // Activity timeline contains GitHub-sourced entries attributed to the linked member.
+    let (_, activity) = get_json(&s, "/api/v1/mypulse/activity", None).await;
+    let items = activity["items"].as_array().unwrap();
+    let summaries: Vec<&str> = items
+        .iter()
+        .map(|i| i["summary"].as_str().unwrap())
+        .collect();
+    assert!(summaries.iter().any(|s| s.contains("Merged PR #7")));
+    assert!(summaries
+        .iter()
+        .any(|s| s.contains("Pushed 1 commit to feat/x")));
+    assert!(summaries.iter().any(|s| s.contains("Opened issue #12")));
+    assert!(summaries.iter().any(|s| s.contains("Reviewed PR #7")));
+    let pushed = items
+        .iter()
+        .find(|i| i["summary"].as_str().unwrap().contains("Pushed"))
+        .unwrap();
+    assert_eq!(pushed["source"], "github");
+    assert_eq!(pushed["member_name"], "Alice");
+    let merged = items
+        .iter()
+        .find(|i| i["summary"].as_str().unwrap().contains("Merged PR"))
+        .unwrap();
+    assert_eq!(merged["member_name"], "Alice");
+}
+
+// ---------------------------------------------------------------------------
+// SSE stream
+// ---------------------------------------------------------------------------
+
+struct SseReader {
+    resp: reqwest::Response,
+    buffer: String,
+}
+
+impl SseReader {
+    fn new(resp: reqwest::Response) -> SseReader {
+        SseReader {
+            resp,
+            buffer: String::new(),
+        }
+    }
+
+    async fn next_frame(&mut self, timeout: Duration) -> Option<(String, String)> {
+        let deadline = tokio::time::Instant::now() + timeout;
+        loop {
+            if let Some(idx) = self.buffer.find("\n\n") {
+                let frame: String = self.buffer.drain(..idx + 2).collect();
+                let mut event = String::new();
+                let mut data = String::new();
+                for line in frame.lines() {
+                    if let Some(v) = line.strip_prefix("event:") {
+                        event = v.trim().to_string();
+                    } else if let Some(v) = line.strip_prefix("data:") {
+                        data.push_str(v.trim());
+                    }
+                }
+                if !event.is_empty() || !data.is_empty() {
+                    return Some((event, data));
+                }
+                continue;
+            }
+            let remaining = deadline.saturating_duration_since(tokio::time::Instant::now());
+            if remaining.is_zero() {
+                return None;
+            }
+            match tokio::time::timeout(remaining, self.resp.chunk()).await {
+                Ok(Ok(Some(bytes))) => self.buffer.push_str(&String::from_utf8_lossy(&bytes)),
+                _ => return None,
+            }
+        }
+    }
+}
+
+#[tokio::test]
+async fn sse_initial_state_incremental_and_resume() {
+    let s = start_server().await;
+    let m = new_member_device(&s, "Alice", "alice", None, "dev").await;
+    let dev = m.device_id;
+
+    let resp = s
+        .http
+        .get(s.url("/api/v1/mypulse/stream"))
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(resp.status(), StatusCode::OK);
+    let ctype = resp
+        .headers()
+        .get("content-type")
+        .unwrap()
+        .to_str()
+        .unwrap()
+        .to_string();
+    assert!(ctype.starts_with("text/event-stream"), "{ctype}");
+    let mut reader = SseReader::new(resp);
+
+    // 1. Initial full state frame.
+    let (event, data) = reader
+        .next_frame(Duration::from_secs(5))
+        .await
+        .expect("initial state frame");
+    assert_eq!(event, "state");
+    let state: DashboardState = serde_json::from_str(&data).unwrap();
+    let initial_cursor = state.cursor;
+
+    // 2. Incremental update frame after an event batch.
+    let (_, body) = post_batch(
+        &s,
+        &m.token,
+        &[
+            repo_discovered(dev, 1, at(1), "repo_a", "lr_local", "alpha"),
+            session_started(dev, 2, at(2), "repo_a", "ws_1", "sess_1", Some("Live work")),
+        ],
+    )
+    .await;
+    assert!(body["results"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .all(|r| r["status"] == "accepted"));
+    let mut saw_update = false;
+    let mut last_cursor = initial_cursor;
+    for _ in 0..4 {
+        let Some((event, data)) = reader.next_frame(Duration::from_secs(5)).await else {
+            break;
+        };
+        if event == "update" {
+            let u: StreamUpdate = serde_json::from_str(&data).unwrap();
+            assert!(u.cursor > last_cursor);
+            last_cursor = u.cursor;
+            if u.event_type == "session.started" {
+                let activity = u
+                    .activity
+                    .expect("activity attached to timeline-worthy update");
+                assert_eq!(activity.summary, "Started work: Live work");
+                saw_update = true;
+                break;
+            }
+        }
+    }
+    assert!(saw_update, "expected incremental session.started update");
+    drop(reader);
+
+    // 3. An event that arrives while disconnected...
+    let (_, _) = post_batch(
+        &s,
+        &m.token,
+        &[workspace_changed(dev, 3, at(3), "repo_a", "ws_1", 4, &[])],
+    )
+    .await;
+
+    // 4. ...is replayed when reconnecting with ?since=<last cursor>.
+    let resp = s
+        .http
+        .get(s.url(&format!("/api/v1/mypulse/stream?since={last_cursor}")))
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(resp.status(), StatusCode::OK);
+    let mut reader = SseReader::new(resp);
+    let (event, data) = reader
+        .next_frame(Duration::from_secs(5))
+        .await
+        .expect("replayed frame");
+    assert_eq!(
+        event, "update",
+        "since should replay missed updates without resending state"
+    );
+    let replayed: StreamUpdate = serde_json::from_str(&data).unwrap();
+    assert_eq!(replayed.event_type, "git.workspace_changed");
+    assert!(replayed.cursor > last_cursor);
+    drop(reader);
+
+    // 5. Reconnect with old cursor via Last-Event-ID header (EventSource behavior).
+    let resp = s
+        .http
+        .get(s.url("/api/v1/mypulse/stream"))
+        .header("last-event-id", initial_cursor.to_string())
+        .send()
+        .await
+        .unwrap();
+    let mut reader = SseReader::new(resp);
+    let (event, _) = reader
+        .next_frame(Duration::from_secs(5))
+        .await
+        .expect("replay via Last-Event-ID");
+    assert_eq!(event, "update");
+    drop(reader);
+
+    // 6. since=0 behaves like a fresh connection (full state).
+    let resp = s
+        .http
+        .get(s.url("/api/v1/mypulse/stream?since=0"))
+        .send()
+        .await
+        .unwrap();
+    let mut reader = SseReader::new(resp);
+    let (event, data) = reader
+        .next_frame(Duration::from_secs(5))
+        .await
+        .expect("state for since=0");
+    assert_eq!(event, "state");
+    let st: DashboardState = serde_json::from_str(&data).unwrap();
+    assert_eq!(st.worktrees.len(), 1);
+    drop(reader);
+
+    // 7. Member with restricted project must not receive hidden updates on the stream.
+    let bob = new_member_device(&s, "Bob", "bob", None, "bob-dev").await;
+    let resp = s
+        .http
+        .post(s.url("/api/v1/mypulse/admin/projects/repo_a/access"))
+        .bearer_auth(&s.admin_token)
+        .json(&json!({"action": "restrict"}))
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(resp.status(), StatusCode::OK);
+    let resp = s
+        .http
+        .get(s.url(&format!("/api/v1/mypulse/stream?token={}", bob.token)))
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(resp.status(), StatusCode::OK);
+    let mut reader = SseReader::new(resp);
+    let (event, data) = reader.next_frame(Duration::from_secs(5)).await.unwrap();
+    assert_eq!(event, "state");
+    let bob_state: DashboardState = serde_json::from_str(&data).unwrap();
+    assert!(
+        bob_state.repositories.is_empty()
+            && bob_state.worktrees.is_empty()
+            && bob_state.activity.is_empty()
+    );
+    // An update for the hidden repo must not be delivered.
+    let (_, _) = post_batch(
+        &s,
+        &m.token,
+        &[workspace_changed(dev, 4, at(4), "repo_a", "ws_1", 5, &[])],
+    )
+    .await;
+    let leaked = reader.next_frame(Duration::from_millis(600)).await;
+    assert!(
+        leaked.is_none() || !leaked.unwrap().1.contains("repo_a"),
+        "hidden project update leaked to Bob"
+    );
+}
+
+// ---------------------------------------------------------------------------
+// Dashboard assets
+// ---------------------------------------------------------------------------
+
+#[tokio::test]
+async fn dashboard_assets_and_health() {
+    let s = start_server().await;
+    let resp = s.http.get(s.url("/dashboard")).send().await.unwrap();
+    assert_eq!(resp.status(), StatusCode::OK);
+    let csp = resp
+        .headers()
+        .get("content-security-policy")
+        .unwrap()
+        .to_str()
+        .unwrap()
+        .to_string();
+    assert!(csp.contains("default-src 'none'"));
+    assert!(csp.contains("script-src 'self'"));
+    let html = resp.text().await.unwrap();
+    assert!(html.contains("Team Activity"));
+    assert!(html.contains("/dashboard/app.js"));
+    assert!(
+        !html.contains("<script>"),
+        "no inline scripts allowed by CSP"
+    );
+
+    let resp = s.http.get(s.url("/dashboard/app.js")).send().await.unwrap();
+    assert_eq!(resp.status(), StatusCode::OK);
+    assert!(resp
+        .headers()
+        .get("content-type")
+        .unwrap()
+        .to_str()
+        .unwrap()
+        .contains("javascript"));
+    let js = resp.text().await.unwrap();
+    assert!(js.contains("EventSource"));
+    assert!(js.contains("/api/v1/mypulse/stream"));
+
+    let resp = s
+        .http
+        .get(s.url("/dashboard/app.css"))
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(resp.status(), StatusCode::OK);
+    assert!(resp
+        .headers()
+        .get("content-type")
+        .unwrap()
+        .to_str()
+        .unwrap()
+        .contains("text/css"));
+
+    let resp = s
+        .http
+        .get(s.url("/api/v1/mypulse/nope"))
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(resp.status(), StatusCode::NOT_FOUND);
+    assert_eq!(resp.json::<Value>().await.unwrap()["error"], "not_found");
+}
+
+// ---------------------------------------------------------------------------
+// Multi-member projection sanity
+// ---------------------------------------------------------------------------
+
+#[tokio::test]
+async fn two_members_same_repo_aggregate_in_members_view() {
+    let s = start_server().await;
+    let alice = new_member_device(&s, "Alice", "alice", None, "alice-mbp").await;
+    let alice2 = {
+        let resp = s
+            .http
+            .post(s.url("/api/v1/mypulse/admin/members/alice/tokens"))
+            .bearer_auth(&s.admin_token)
+            .json(&json!({}))
+            .send()
+            .await
+            .unwrap();
+        let v: Value = resp.json().await.unwrap();
+        register_device(&s, v["enrollment_token"].as_str().unwrap(), "alice-linux").await
+    };
+    let bob = new_member_device(&s, "Bob", "bob", None, "bob-mbp").await;
+
+    let (_, body) = post_batch(
+        &s,
+        &alice.token,
+        &[
+            repo_discovered(alice.device_id, 1, at(1), "repo_shared", "lr_a1", "shared"),
+            worktree_discovered(
+                alice.device_id,
+                2,
+                at(2),
+                "repo_shared",
+                "ws_a1",
+                "feat/one",
+            ),
+            session_started(
+                alice.device_id,
+                3,
+                at(3),
+                "repo_shared",
+                "ws_a1",
+                "sess_a1",
+                Some("Task A"),
+            ),
+        ],
+    )
+    .await;
+    assert!(body["results"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .all(|r| r["status"] == "accepted"));
+    let (_, body) = post_batch(
+        &s,
+        &alice2.access_token,
+        &[
+            repo_discovered(alice2.device_id, 1, at(1), "repo_shared", "lr_a2", "shared"),
+            worktree_discovered(
+                alice2.device_id,
+                2,
+                at(2),
+                "repo_shared",
+                "ws_a2",
+                "feat/two",
+            ),
+        ],
+    )
+    .await;
+    assert!(body["results"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .all(|r| r["status"] == "accepted"));
+    let (_, body) = post_batch(
+        &s,
+        &bob.token,
+        &[
+            repo_discovered(bob.device_id, 1, at(1), "repo_shared", "lr_b", "shared"),
+            worktree_discovered(bob.device_id, 2, at(2), "repo_shared", "ws_b", "feat/three"),
+        ],
+    )
+    .await;
+    assert!(body["results"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .all(|r| r["status"] == "accepted"));
+
+    let (_, state) = get_json(&s, "/api/v1/mypulse/state", None).await;
+    // One logical repository, three worktrees (one member has two devices), two members.
+    assert_eq!(state["repositories"].as_array().unwrap().len(), 1);
+    let repo = &state["repositories"][0];
+    assert_eq!(repo["active_workspaces"], 3);
+    assert_eq!(repo["active_members"], json!(["Alice", "Bob"]));
+    assert_eq!(repo["open_sessions"], 1);
+    assert_eq!(state["worktrees"].as_array().unwrap().len(), 3);
+    assert_eq!(state["members"].as_array().unwrap().len(), 2);
+    let alice_summary = state["members"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|m| m["member"]["handle"] == "alice")
+        .unwrap();
+    assert_eq!(alice_summary["devices"].as_array().unwrap().len(), 2);
+    assert_eq!(alice_summary["worktrees"].as_array().unwrap().len(), 2);
+    assert_eq!(alice_summary["sessions"].as_array().unwrap().len(), 1);
+    // Three distinct worktree branches => related_branch overlaps only (feat/*),
+    // never merged into a single member's state.
+    let bob_summary = state["members"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|m| m["member"]["handle"] == "bob")
+        .unwrap();
+    assert_eq!(bob_summary["worktrees"].as_array().unwrap().len(), 1);
+    let offsets: Vec<i64> = state["worktrees"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|w| w["last_sequence"].as_i64().unwrap())
+        .collect();
+    assert!(offsets.iter().all(|s| *s > 0));
+}

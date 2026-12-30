@@ -1,0 +1,30 @@
+{
+  "device_id": "01900000-0000-7000-8000-0000000000aa",
+  "event_id": "01900000-0000-7000-8000-000000000007",
+  "event_type": "worktree.state_changed",
+  "local_repository_id": "lr_4f1c2a9b",
+  "occurred_at": "2026-12-30T12:00:07Z",
+  "payload": {
+    "added_lines": 128,
+    "ahead": 1,
+    "behind": 0,
+    "branch": "feat/example",
+    "changed_files": [
+      "src/lib.rs"
+    ],
+    "deleted_lines": 36,
+    "detached": false,
+    "has_uncommitted_changes": true,
+    "head_commit": "3f9c2a7d1e4b6c8d0f2a4b6c8d0e2f4a6b8c0d2e",
+    "last_activity_at": "2026-12-30T12:00:00Z",
+    "modified_files": 8,
+    "staged_files": 2,
+    "untracked_files": 1
+  },
+  "repository_id": "repo_7c9d4f2a1b8e6c30",
+  "schema_version": 1,
+  "sequence": 1007,
+  "session_id": null,
+  "source": "git-watcher",
+  "workspace_id": "ws_9a3e7b21"
+}

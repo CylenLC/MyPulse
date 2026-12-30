@@ -1,0 +1,19 @@
+{
+  "device_id": "01900000-0000-7000-8000-0000000000aa",
+  "event_id": "01900000-0000-7000-8000-000000000009",
+  "event_type": "git.head_changed",
+  "local_repository_id": "lr_4f1c2a9b",
+  "occurred_at": "2026-12-30T12:00:09Z",
+  "payload": {
+    "branch": "feat/example",
+    "detached": false,
+    "head_commit": "3f9c2a7d1e4b6c8d0f2a4b6c8d0e2f4a6b8c0d2e",
+    "previous_head": "1a2b3c4d5e6f708192a3b4c5d6e7f8091a2b3c4d"
+  },
+  "repository_id": "repo_7c9d4f2a1b8e6c30",
+  "schema_version": 1,
+  "sequence": 1009,
+  "session_id": null,
+  "source": "git-watcher",
+  "workspace_id": "ws_9a3e7b21"
+}

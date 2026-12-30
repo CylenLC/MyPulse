@@ -1,0 +1,19 @@
+{
+  "device_id": "01900000-0000-7000-8000-0000000000aa",
+  "event_id": "01900000-0000-7000-8000-00000000000d",
+  "event_type": "session.updated",
+  "local_repository_id": "lr_4f1c2a9b",
+  "occurred_at": "2026-12-30T12:00:13Z",
+  "payload": {
+    "current_step": "Implement storage API",
+    "source": "claude-code",
+    "status": "active",
+    "updated_at": "2026-12-30T12:00:00Z"
+  },
+  "repository_id": "repo_7c9d4f2a1b8e6c30",
+  "schema_version": 1,
+  "sequence": 1013,
+  "session_id": "sess_5c2d8e41",
+  "source": "claude-code",
+  "workspace_id": "ws_9a3e7b21"
+}

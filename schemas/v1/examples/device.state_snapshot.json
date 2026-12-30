@@ -1,0 +1,74 @@
+{
+  "device_id": "01900000-0000-7000-8000-0000000000aa",
+  "event_id": "01900000-0000-7000-8000-000000000002",
+  "event_type": "device.state_snapshot",
+  "local_repository_id": null,
+  "occurred_at": "2026-12-30T12:00:02Z",
+  "payload": {
+    "device": {
+      "agent_version": "0.1.0",
+      "arch": "aarch64",
+      "name": "alice-macbook",
+      "os": "macos"
+    },
+    "generated_at": "2026-12-30T12:00:00Z",
+    "paused": false,
+    "repositories": [
+      {
+        "canonical_remote": "github.com/acme/example",
+        "has_remote": true,
+        "host": "github.com",
+        "local_repository_id": "lr_4f1c2a9b",
+        "name": "example",
+        "owner": "acme",
+        "repository_id": "repo_7c9d4f2a1b8e6c30",
+        "worktree_count": 1
+      }
+    ],
+    "sessions": [
+      {
+        "blockers": [],
+        "current_step": "Implement storage API",
+        "objective": "Implement execution records",
+        "related_issue": "#42",
+        "repository_id": "repo_7c9d4f2a1b8e6c30",
+        "session_id": "sess_5c2d8e41",
+        "source": "claude-code",
+        "started_at": "2026-12-30T12:00:00Z",
+        "status": "active",
+        "updated_at": "2026-12-30T12:00:00Z",
+        "workspace_id": "ws_9a3e7b21"
+      }
+    ],
+    "workspaces": [
+      {
+        "active": true,
+        "added_lines": 128,
+        "ahead": 1,
+        "behind": 0,
+        "branch": "feat/example",
+        "changed_files": [
+          "src/lib.rs"
+        ],
+        "deleted_lines": 36,
+        "detached": false,
+        "has_uncommitted_changes": true,
+        "head_commit": "3f9c2a7d1e4b6c8d0f2a4b6c8d0e2f4a6b8c0d2e",
+        "is_main": true,
+        "last_activity_at": "2026-12-30T12:00:00Z",
+        "local_repository_id": "lr_4f1c2a9b",
+        "modified_files": 8,
+        "outside_authorized_roots": false,
+        "staged_files": 2,
+        "untracked_files": 1,
+        "workspace_id": "ws_9a3e7b21"
+      }
+    ]
+  },
+  "repository_id": null,
+  "schema_version": 1,
+  "sequence": 1002,
+  "session_id": null,
+  "source": "daemon",
+  "workspace_id": null
+}

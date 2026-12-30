@@ -1,0 +1,210 @@
+{
+  "$id": "https://mypulse.dev/schemas/v1/events/session.updated.schema.json",
+  "$schema": "http://json-schema.org/draft-07/schema#",
+  "additionalProperties": false,
+  "definitions": {
+    "EventSource": {
+      "description": "Origin of an event. Distinct values let the dashboard label whether data was automatically observed, actively reported, or received from GitHub.",
+      "enum": [
+        "git-watcher",
+        "repository-discovery",
+        "worktree-discovery",
+        "session-cli",
+        "claude-code",
+        "codex",
+        "daemon",
+        "test-reporter",
+        "generic-ipc",
+        "manual",
+        "github"
+      ],
+      "type": "string"
+    },
+    "SessionStatus": {
+      "description": "Lifecycle status of a work session.",
+      "oneOf": [
+        {
+          "enum": [
+            "active",
+            "blocked",
+            "completed"
+          ],
+          "type": "string"
+        },
+        {
+          "description": "The session stopped reporting and was expired by the daemon (e.g. the agent process crashed without emitting a completion event).",
+          "enum": [
+            "stale"
+          ],
+          "type": "string"
+        }
+      ]
+    }
+  },
+  "properties": {
+    "device_id": {
+      "format": "uuid",
+      "type": "string"
+    },
+    "event_id": {
+      "description": "Globally unique event id (UUID v7)",
+      "format": "uuid",
+      "type": "string"
+    },
+    "event_type": {
+      "const": "session.updated",
+      "description": "session.updated"
+    },
+    "local_repository_id": {
+      "description": "Optional local_repository_id context",
+      "type": [
+        "string",
+        "null"
+      ]
+    },
+    "occurred_at": {
+      "description": "Client clock time at which the event occurred",
+      "format": "date-time",
+      "type": "string"
+    },
+    "payload": {
+      "properties": {
+        "blockers": {
+          "items": {
+            "type": "string"
+          },
+          "type": [
+            "array",
+            "null"
+          ]
+        },
+        "current_step": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "ended_at": {
+          "format": "date-time",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "latest_summary": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "objective": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "related_issue": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "related_pr": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "source": {
+          "$ref": "#/definitions/EventSource"
+        },
+        "status": {
+          "anyOf": [
+            {
+              "$ref": "#/definitions/SessionStatus"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "updated_at": {
+          "format": "date-time",
+          "type": [
+            "string",
+            "null"
+          ]
+        }
+      },
+      "required": [
+        "source"
+      ],
+      "title": "SessionPayload",
+      "type": "object"
+    },
+    "repository_id": {
+      "description": "Optional repository_id context",
+      "type": [
+        "string",
+        "null"
+      ]
+    },
+    "schema_version": {
+      "const": 1
+    },
+    "sequence": {
+      "description": "Device-level monotonically increasing sequence number",
+      "minimum": 1,
+      "type": "integer"
+    },
+    "session_id": {
+      "description": "Optional session_id context",
+      "type": [
+        "string",
+        "null"
+      ]
+    },
+    "source": {
+      "$schema": "http://json-schema.org/draft-07/schema#",
+      "description": "Origin of an event. Distinct values let the dashboard label whether data was automatically observed, actively reported, or received from GitHub.",
+      "enum": [
+        "git-watcher",
+        "repository-discovery",
+        "worktree-discovery",
+        "session-cli",
+        "claude-code",
+        "codex",
+        "daemon",
+        "test-reporter",
+        "generic-ipc",
+        "manual",
+        "github"
+      ],
+      "title": "EventSource",
+      "type": "string"
+    },
+    "workspace_id": {
+      "description": "Optional workspace_id context",
+      "type": [
+        "string",
+        "null"
+      ]
+    }
+  },
+  "required": [
+    "schema_version",
+    "event_id",
+    "device_id",
+    "repository_id",
+    "local_repository_id",
+    "workspace_id",
+    "session_id",
+    "sequence",
+    "occurred_at",
+    "source",
+    "event_type",
+    "payload"
+  ],
+  "title": "ActivityEvent (session.updated)",
+  "type": "object"
+}

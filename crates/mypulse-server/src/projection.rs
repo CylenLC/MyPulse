@@ -1,0 +1,1659 @@
+//! Event ingestion, idempotency, state projection and activity/stream records.
+
+use chrono::{DateTime, SecondsFormat, Utc};
+use mypulse_protocol::api::{ActivityItem, IngestStatus, StreamUpdate};
+use mypulse_protocol::events::*;
+use mypulse_protocol::models::{TestStatus, WorkSession};
+use mypulse_protocol::{parse_event, WorktreeSnapshot};
+use rusqlite::{params, Connection, OptionalExtension, Transaction};
+use serde_json::{json, Value};
+use uuid::Uuid;
+
+use crate::error::ApiError;
+
+pub fn fmt_ts(dt: DateTime<Utc>) -> String {
+    dt.to_rfc3339_opts(SecondsFormat::Micros, true)
+}
+
+pub fn parse_ts(value: &str) -> Option<DateTime<Utc>> {
+    DateTime::parse_from_rfc3339(value)
+        .ok()
+        .map(|d| d.with_timezone(&Utc))
+}
+
+pub fn ts_us(dt: DateTime<Utc>) -> i64 {
+    dt.timestamp_micros()
+}
+
+pub fn short_hash(hash: &str) -> String {
+    hash.chars().take(7).collect()
+}
+
+// ---------------------------------------------------------------------------
+// Row types
+// ---------------------------------------------------------------------------
+
+#[derive(Debug, Clone, Default)]
+pub struct WorkspaceDbRow {
+    pub workspace_id: String,
+    pub repository_id: String,
+    pub local_repository_id: Option<String>,
+    pub member_id: String,
+    pub device_id: String,
+    pub is_main: bool,
+    pub branch: Option<String>,
+    pub head_commit: Option<String>,
+    pub detached: bool,
+    pub ahead: Option<u32>,
+    pub behind: Option<u32>,
+    pub modified_files: u32,
+    pub staged_files: u32,
+    pub untracked_files: u32,
+    pub added_lines: u32,
+    pub deleted_lines: u32,
+    pub has_uncommitted_changes: bool,
+    pub changed_files: Vec<String>,
+    pub test_status: Option<TestStatus>,
+    pub last_activity_at: Option<DateTime<Utc>>,
+    pub updated_at: DateTime<Utc>,
+    pub last_occurred_us: i64,
+    pub last_sequence: i64,
+    pub active: bool,
+    pub outside_authorized_roots: bool,
+}
+
+#[derive(Debug, Clone)]
+pub struct SessionDbRow {
+    pub session_id: String,
+    pub workspace_id: Option<String>,
+    pub repository_id: Option<String>,
+    pub member_id: String,
+    pub device_id: String,
+    pub source: EventSource,
+    pub objective: Option<String>,
+    pub current_step: Option<String>,
+    pub status: SessionStatus,
+    pub latest_summary: Option<String>,
+    pub blockers: Vec<String>,
+    pub related_issue: Option<String>,
+    pub related_pr: Option<String>,
+    pub test_status: Option<TestStatus>,
+    pub started_at: DateTime<Utc>,
+    pub updated_at: DateTime<Utc>,
+    pub ended_at: Option<DateTime<Utc>>,
+    pub last_occurred_us: i64,
+    pub last_sequence: i64,
+}
+
+impl SessionDbRow {
+    pub fn to_work_session(&self, _member_name: Option<&str>) -> WorkSession {
+        WorkSession {
+            session_id: self.session_id.clone(),
+            workspace_id: self.workspace_id.clone(),
+            repository_id: self.repository_id.clone(),
+            member_id: Some(self.member_id.clone()),
+            device_id: Some(self.device_id.clone()),
+            source: self.source,
+            objective: self.objective.clone(),
+            current_step: self.current_step.clone(),
+            status: self.status,
+            latest_summary: self.latest_summary.clone(),
+            blockers: self.blockers.clone(),
+            related_issue: self.related_issue.clone(),
+            related_pr: self.related_pr.clone(),
+            test_status: self.test_status.clone(),
+            started_at: self.started_at,
+            updated_at: self.updated_at,
+            ended_at: self.ended_at,
+        }
+    }
+}
+
+fn parse_source(value: &str) -> EventSource {
+    match value {
+        "git-watcher" => EventSource::GitWatcher,
+        "repository-discovery" => EventSource::RepositoryDiscovery,
+        "worktree-discovery" => EventSource::WorktreeDiscovery,
+        "session-cli" => EventSource::SessionCli,
+        "claude-code" => EventSource::ClaudeCode,
+        "codex" => EventSource::Codex,
+        "test-reporter" => EventSource::TestReporter,
+        "generic-ipc" => EventSource::GenericIpc,
+        "manual" => EventSource::Manual,
+        "github" => EventSource::GitHub,
+        _ => EventSource::Daemon,
+    }
+}
+
+fn parse_session_status(value: &str) -> SessionStatus {
+    match value {
+        "blocked" => SessionStatus::Blocked,
+        "completed" => SessionStatus::Completed,
+        "stale" => SessionStatus::Stale,
+        _ => SessionStatus::Active,
+    }
+}
+
+pub fn get_workspace(
+    conn: &Connection,
+    workspace_id: &str,
+) -> Result<Option<WorkspaceDbRow>, rusqlite::Error> {
+    conn.query_row(
+        "SELECT workspace_id, repository_id, local_repository_id, member_id, device_id, is_main, branch, head_commit, detached,
+                ahead, behind, modified_files, staged_files, untracked_files, added_lines, deleted_lines, has_uncommitted_changes,
+                changed_files_json, test_status_json, last_activity_at, updated_at, last_occurred_us, last_sequence, active, outside_authorized_roots
+         FROM workspaces WHERE workspace_id=?1",
+        params![workspace_id],
+        row_to_workspace,
+    )
+    .optional()
+}
+
+pub fn list_workspaces(conn: &Connection) -> Result<Vec<WorkspaceDbRow>, rusqlite::Error> {
+    let mut stmt = conn.prepare(
+        "SELECT workspace_id, repository_id, local_repository_id, member_id, device_id, is_main, branch, head_commit, detached,
+                ahead, behind, modified_files, staged_files, untracked_files, added_lines, deleted_lines, has_uncommitted_changes,
+                changed_files_json, test_status_json, last_activity_at, updated_at, last_occurred_us, last_sequence, active, outside_authorized_roots
+         FROM workspaces ORDER BY workspace_id",
+    )?;
+    let rows = stmt
+        .query_map([], row_to_workspace)?
+        .collect::<Result<Vec<_>, _>>()?;
+    Ok(rows)
+}
+
+fn row_to_workspace(r: &rusqlite::Row<'_>) -> rusqlite::Result<WorkspaceDbRow> {
+    let changed_json: String = r.get(17)?;
+    let test_json: Option<String> = r.get(18)?;
+    let last_activity: Option<String> = r.get(19)?;
+    let updated: String = r.get(20)?;
+    Ok(WorkspaceDbRow {
+        workspace_id: r.get(0)?,
+        repository_id: r.get(1)?,
+        local_repository_id: r.get(2)?,
+        member_id: r.get(3)?,
+        device_id: r.get(4)?,
+        is_main: r.get::<_, i64>(5)? != 0,
+        branch: r.get(6)?,
+        head_commit: r.get(7)?,
+        detached: r.get::<_, i64>(8)? != 0,
+        ahead: r.get::<_, Option<i64>>(9)?.map(|v| v as u32),
+        behind: r.get::<_, Option<i64>>(10)?.map(|v| v as u32),
+        modified_files: r.get::<_, i64>(11)? as u32,
+        staged_files: r.get::<_, i64>(12)? as u32,
+        untracked_files: r.get::<_, i64>(13)? as u32,
+        added_lines: r.get::<_, i64>(14)? as u32,
+        deleted_lines: r.get::<_, i64>(15)? as u32,
+        has_uncommitted_changes: r.get::<_, i64>(16)? != 0,
+        changed_files: serde_json::from_str(&changed_json).unwrap_or_default(),
+        test_status: test_json.and_then(|j| serde_json::from_str(&j).ok()),
+        last_activity_at: last_activity.and_then(|s| parse_ts(&s)),
+        updated_at: parse_ts(&updated).unwrap_or_else(Utc::now),
+        last_occurred_us: r.get(21)?,
+        last_sequence: r.get(22)?,
+        active: r.get::<_, i64>(23)? != 0,
+        outside_authorized_roots: r.get::<_, i64>(24)? != 0,
+    })
+}
+
+fn save_workspace(conn: &Connection, w: &WorkspaceDbRow) -> Result<(), rusqlite::Error> {
+    let exists: Option<String> = conn
+        .query_row(
+            "SELECT workspace_id FROM workspaces WHERE workspace_id=?1",
+            params![w.workspace_id],
+            |r| r.get(0),
+        )
+        .optional()?;
+    let params_vec: [&dyn rusqlite::ToSql; 25] = [
+        &w.workspace_id,
+        &w.repository_id,
+        &w.local_repository_id,
+        &w.member_id,
+        &w.device_id,
+        &(w.is_main as i64),
+        &w.branch,
+        &w.head_commit,
+        &(w.detached as i64),
+        &w.ahead,
+        &w.behind,
+        &(w.modified_files as i64),
+        &(w.staged_files as i64),
+        &(w.untracked_files as i64),
+        &(w.added_lines as i64),
+        &(w.deleted_lines as i64),
+        &(w.has_uncommitted_changes as i64),
+        &serde_json::to_string(&w.changed_files).unwrap_or_else(|_| "[]".into()),
+        &w.test_status
+            .as_ref()
+            .and_then(|t| serde_json::to_string(t).ok()),
+        &w.last_activity_at.map(fmt_ts),
+        &fmt_ts(w.updated_at),
+        &w.last_occurred_us,
+        &w.last_sequence,
+        &(w.active as i64),
+        &(w.outside_authorized_roots as i64),
+    ];
+    if exists.is_some() {
+        conn.execute(
+            "UPDATE workspaces SET repository_id=?2, local_repository_id=?3, member_id=?4, device_id=?5, is_main=?6, branch=?7,
+                head_commit=?8, detached=?9, ahead=?10, behind=?11, modified_files=?12, staged_files=?13, untracked_files=?14,
+                added_lines=?15, deleted_lines=?16, has_uncommitted_changes=?17, changed_files_json=?18, test_status_json=?19,
+                last_activity_at=?20, updated_at=?21, last_occurred_us=?22, last_sequence=?23, active=?24, outside_authorized_roots=?25
+             WHERE workspace_id=?1",
+            &params_vec[..],
+        )?;
+    } else {
+        conn.execute(
+            "INSERT INTO workspaces(workspace_id, repository_id, local_repository_id, member_id, device_id, is_main, branch, head_commit,
+                detached, ahead, behind, modified_files, staged_files, untracked_files, added_lines, deleted_lines, has_uncommitted_changes,
+                changed_files_json, test_status_json, last_activity_at, updated_at, last_occurred_us, last_sequence, active, outside_authorized_roots)
+             VALUES(?1,?2,?3,?4,?5,?6,?7,?8,?9,?10,?11,?12,?13,?14,?15,?16,?17,?18,?19,?20,?21,?22,?23,?24,?25)",
+            &params_vec[..],
+        )?;
+    }
+    Ok(())
+}
+
+pub fn get_session(
+    conn: &Connection,
+    session_id: &str,
+) -> Result<Option<SessionDbRow>, rusqlite::Error> {
+    conn.query_row(
+        "SELECT session_id, workspace_id, repository_id, member_id, device_id, source, objective, current_step, status, latest_summary,
+                blockers_json, related_issue, related_pr, test_status_json, started_at, updated_at, ended_at, last_occurred_us, last_sequence
+         FROM sessions WHERE session_id=?1",
+        params![session_id],
+        row_to_session,
+    )
+    .optional()
+}
+
+pub fn list_sessions(conn: &Connection) -> Result<Vec<SessionDbRow>, rusqlite::Error> {
+    let mut stmt = conn.prepare(
+        "SELECT session_id, workspace_id, repository_id, member_id, device_id, source, objective, current_step, status, latest_summary,
+                blockers_json, related_issue, related_pr, test_status_json, started_at, updated_at, ended_at, last_occurred_us, last_sequence
+         FROM sessions ORDER BY updated_at DESC, session_id",
+    )?;
+    let rows = stmt
+        .query_map([], row_to_session)?
+        .collect::<Result<Vec<_>, _>>()?;
+    Ok(rows)
+}
+
+fn row_to_session(r: &rusqlite::Row<'_>) -> rusqlite::Result<SessionDbRow> {
+    let source: String = r.get(5)?;
+    let status: String = r.get(8)?;
+    let blockers_json: String = r.get(10)?;
+    let test_json: Option<String> = r.get(13)?;
+    let started: String = r.get(14)?;
+    let updated: String = r.get(15)?;
+    let ended: Option<String> = r.get(16)?;
+    Ok(SessionDbRow {
+        session_id: r.get(0)?,
+        workspace_id: r.get(1)?,
+        repository_id: r.get(2)?,
+        member_id: r.get(3)?,
+        device_id: r.get(4)?,
+        source: parse_source(&source),
+        objective: r.get(6)?,
+        current_step: r.get(7)?,
+        status: parse_session_status(&status),
+        latest_summary: r.get(9)?,
+        blockers: serde_json::from_str(&blockers_json).unwrap_or_default(),
+        related_issue: r.get(11)?,
+        related_pr: r.get(12)?,
+        test_status: test_json.and_then(|j| serde_json::from_str(&j).ok()),
+        started_at: parse_ts(&started).unwrap_or_else(Utc::now),
+        updated_at: parse_ts(&updated).unwrap_or_else(Utc::now),
+        ended_at: ended.and_then(|s| parse_ts(&s)),
+        last_occurred_us: r.get(17)?,
+        last_sequence: r.get(18)?,
+    })
+}
+
+fn save_session(conn: &Connection, s: &SessionDbRow) -> Result<(), rusqlite::Error> {
+    let exists: Option<String> = conn
+        .query_row(
+            "SELECT session_id FROM sessions WHERE session_id=?1",
+            params![s.session_id],
+            |r| r.get(0),
+        )
+        .optional()?;
+    let args: [&dyn rusqlite::ToSql; 19] = [
+        &s.session_id,
+        &s.workspace_id,
+        &s.repository_id,
+        &s.member_id,
+        &s.device_id,
+        &s.source.as_str(),
+        &s.objective,
+        &s.current_step,
+        &s.status.as_str(),
+        &s.latest_summary,
+        &serde_json::to_string(&s.blockers).unwrap_or_else(|_| "[]".into()),
+        &s.related_issue,
+        &s.related_pr,
+        &s.test_status
+            .as_ref()
+            .and_then(|t| serde_json::to_string(t).ok()),
+        &fmt_ts(s.started_at),
+        &fmt_ts(s.updated_at),
+        &s.ended_at.map(fmt_ts),
+        &s.last_occurred_us,
+        &s.last_sequence,
+    ];
+    if exists.is_some() {
+        conn.execute(
+            "UPDATE sessions SET workspace_id=?2, repository_id=?3, member_id=?4, device_id=?5, source=?6, objective=?7, current_step=?8,
+                status=?9, latest_summary=?10, blockers_json=?11, related_issue=?12, related_pr=?13, test_status_json=?14, started_at=?15,
+                updated_at=?16, ended_at=?17, last_occurred_us=?18, last_sequence=?19
+             WHERE session_id=?1",
+            &args[..],
+        )?;
+    } else {
+        conn.execute(
+            "INSERT INTO sessions(session_id, workspace_id, repository_id, member_id, device_id, source, objective, current_step, status,
+                latest_summary, blockers_json, related_issue, related_pr, test_status_json, started_at, updated_at, ended_at, last_occurred_us, last_sequence)
+             VALUES(?1,?2,?3,?4,?5,?6,?7,?8,?9,?10,?11,?12,?13,?14,?15,?16,?17,?18,?19)",
+            &args[..],
+        )?;
+    }
+    Ok(())
+}
+
+fn ensure_repository(
+    conn: &Connection,
+    repository_id: &str,
+    name: Option<&str>,
+    now: DateTime<Utc>,
+) -> Result<String, rusqlite::Error> {
+    let existing: Option<String> = conn
+        .query_row(
+            "SELECT name FROM repositories WHERE repository_id=?1",
+            params![repository_id],
+            |r| r.get(0),
+        )
+        .optional()?;
+    if let Some(existing_name) = existing {
+        if let Some(n) = name {
+            if !n.is_empty() && n != existing_name {
+                conn.execute(
+                    "UPDATE repositories SET name=?1, updated_at=?2 WHERE repository_id=?3",
+                    params![n, fmt_ts(now), repository_id],
+                )?;
+            }
+        }
+    } else {
+        conn.execute(
+            "INSERT INTO repositories(repository_id, name, canonical_remote, host, owner, has_remote, first_seen_at, updated_at)
+             VALUES(?1, ?2, NULL, NULL, NULL, 0, ?3, ?3)",
+            params![repository_id, name.unwrap_or(repository_id), fmt_ts(now)],
+        )?;
+    }
+    Ok(repository_id.to_string())
+}
+
+// ---------------------------------------------------------------------------
+// Ordering helpers (late events never overwrite newer projected state)
+// ---------------------------------------------------------------------------
+
+#[derive(Debug, Clone, Copy)]
+struct Order {
+    us: i64,
+    seq: i64,
+}
+
+impl Order {
+    fn of(event: &ActivityEvent) -> Order {
+        Order {
+            us: ts_us(event.occurred_at),
+            seq: event.sequence as i64,
+        }
+    }
+    fn newer_than(self, us: i64, seq: i64) -> bool {
+        (self.us, self.seq) >= (us, seq)
+    }
+}
+
+// ---------------------------------------------------------------------------
+// Activity / stream helpers
+// ---------------------------------------------------------------------------
+
+pub struct ActivityDraft {
+    pub kind: &'static str,
+    pub summary: String,
+    pub detail: Value,
+}
+
+/// `(kind, summary, detail, member_id, occurred_at)` for an activity entry.
+pub type ActivitySummary<'a> = (
+    &'static str,
+    String,
+    Value,
+    Option<&'a str>,
+    Option<DateTime<Utc>>,
+);
+
+#[allow(clippy::too_many_arguments)]
+pub fn record_activity(
+    conn: &Connection,
+    draft: &ActivityDraft,
+    event_id: Option<&str>,
+    member_id: Option<&str>,
+    repository_id: Option<&str>,
+    workspace_id: Option<&str>,
+    session_id: Option<&str>,
+    event_type: &str,
+    source: Option<&str>,
+    occurred_at: DateTime<Utc>,
+    created_at: DateTime<Utc>,
+) -> Result<ActivityItem, rusqlite::Error> {
+    conn.execute(
+        "INSERT INTO activity(kind, event_id, member_id, repository_id, workspace_id, session_id, event_type, source, summary, detail_json, occurred_at, occurred_us, created_at)
+         VALUES(?1,?2,?3,?4,?5,?6,?7,?8,?9,?10,?11,?12,?13)",
+        params![
+            draft.kind,
+            event_id,
+            member_id,
+            repository_id,
+            workspace_id,
+            session_id,
+            event_type,
+            source,
+            draft.summary,
+            draft.detail.to_string(),
+            fmt_ts(occurred_at),
+            ts_us(occurred_at),
+            fmt_ts(created_at),
+        ],
+    )?;
+    let cursor = conn.last_insert_rowid();
+    Ok(ActivityItem {
+        cursor,
+        kind: draft.kind.to_string(),
+        event_type: event_type.to_string(),
+        member_id: member_id.map(String::from),
+        member_name: None,
+        repository_id: repository_id.map(String::from),
+        repository_name: None,
+        workspace_id: workspace_id.map(String::from),
+        session_id: session_id.map(String::from),
+        source: source.map(parse_source),
+        occurred_at,
+        summary: draft.summary.clone(),
+        detail: draft.detail.clone(),
+    })
+}
+
+pub fn record_stream(
+    conn: &Connection,
+    member_id: Option<&str>,
+    repository_id: Option<&str>,
+    mut update: StreamUpdate,
+    now: DateTime<Utc>,
+) -> Result<StreamUpdate, rusqlite::Error> {
+    conn.execute(
+        "INSERT INTO stream_log(member_id, repository_id, event_type, payload_json, created_at) VALUES(?1,?2,?3,'{}',?4)",
+        params![member_id, repository_id, update.event_type, fmt_ts(now)],
+    )?;
+    let cursor = conn.last_insert_rowid();
+    update.cursor = cursor;
+    conn.execute(
+        "UPDATE stream_log SET payload_json=?1 WHERE cursor=?2",
+        params![
+            serde_json::to_string(&update).unwrap_or_else(|_| "{}".into()),
+            cursor
+        ],
+    )?;
+    Ok(update)
+}
+
+pub fn latest_stream_cursor(conn: &Connection) -> Result<i64, rusqlite::Error> {
+    conn.query_row("SELECT COALESCE(MAX(cursor), 0) FROM stream_log", [], |r| {
+        r.get(0)
+    })
+}
+
+fn event_kind(event_type: EventType) -> &'static str {
+    match event_type {
+        EventType::DeviceHeartbeat | EventType::DeviceStateSnapshot => "device",
+        EventType::RepositoryDiscovered | EventType::RepositoryRemoved => "repository",
+        EventType::WorktreeDiscovered
+        | EventType::WorktreeRemoved
+        | EventType::WorktreeStateChanged => "worktree",
+        EventType::GitBranchChanged
+        | EventType::GitHeadChanged
+        | EventType::GitWorkspaceChanged
+        | EventType::GitCommitCreated => "git",
+        EventType::SessionStarted
+        | EventType::SessionUpdated
+        | EventType::SessionCompleted
+        | EventType::SessionBlocked => "session",
+        EventType::TestStarted | EventType::TestCompleted => "test",
+    }
+}
+
+fn describe_session_activity(
+    event_type: EventType,
+    p: &SessionPayload,
+    occurred_at: DateTime<Utc>,
+) -> Option<ActivityDraft> {
+    match event_type {
+        EventType::SessionStarted => {
+            let summary = match &p.objective {
+                Some(obj) => format!("Started work: {obj}"),
+                None => "Started work (objective not reported)".to_string(),
+            };
+            Some(ActivityDraft {
+                kind: "session",
+                summary,
+                detail: json!({"objective": p.objective, "status": p.status, "source": p.source.as_str()}),
+            })
+        }
+        EventType::SessionUpdated => {
+            if p.status == Some(SessionStatus::Stale) {
+                return Some(ActivityDraft {
+                    kind: "session",
+                    summary: "Session expired (no recent activity)".to_string(),
+                    detail: json!({"status": "stale"}),
+                });
+            }
+            let summary = if let Some(step) = &p.current_step {
+                format!("Step: {step}")
+            } else if let Some(summary) = &p.latest_summary {
+                format!("Summary: {summary}")
+            } else if let Some(obj) = &p.objective {
+                format!("Objective: {obj}")
+            } else {
+                return None;
+            };
+            Some(ActivityDraft {
+                kind: "session",
+                summary,
+                detail: json!({"objective": p.objective, "current_step": p.current_step, "latest_summary": p.latest_summary}),
+            })
+        }
+        EventType::SessionBlocked => {
+            let reasons = p.blockers.clone().unwrap_or_default();
+            let summary = if reasons.is_empty() {
+                "Blocked".to_string()
+            } else {
+                format!("Blocked: {}", reasons.join("; "))
+            };
+            Some(ActivityDraft {
+                kind: "session",
+                summary,
+                detail: json!({"blockers": reasons}),
+            })
+        }
+        EventType::SessionCompleted => {
+            let summary = match &p.latest_summary {
+                Some(s) => format!("Completed: {s}"),
+                None => "Completed work".to_string(),
+            };
+            Some(ActivityDraft {
+                kind: "session",
+                summary,
+                detail: json!({"latest_summary": p.latest_summary}),
+            })
+        }
+        _ => {
+            let _ = occurred_at;
+            None
+        }
+    }
+}
+
+fn describe_activity(event: &ActivityEvent) -> Option<ActivityDraft> {
+    match &event.body {
+        EventBody::WorktreeDiscovered(p) => Some(ActivityDraft {
+            kind: "worktree",
+            summary: match &p.branch {
+                Some(b) => format!("Created worktree on branch {b}"),
+                None => "Created worktree (detached HEAD)".to_string(),
+            },
+            detail: json!({"branch": p.branch, "detached": p.detached, "is_main": p.is_main}),
+        }),
+        EventBody::WorktreeRemoved(_) => Some(ActivityDraft {
+            kind: "worktree",
+            summary: "Removed worktree".to_string(),
+            detail: json!({}),
+        }),
+        EventBody::GitBranchChanged(p) => {
+            let summary = if p.detached {
+                format!(
+                    "Detached HEAD at {}",
+                    p.head_commit
+                        .as_deref()
+                        .map(short_hash)
+                        .unwrap_or_else(|| "?".into())
+                )
+            } else if let Some(branch) = &p.branch {
+                match &p.previous_branch {
+                    Some(prev) if prev != branch => format!("Switched branch: {prev} → {branch}"),
+                    _ => format!("Switched to branch {branch}"),
+                }
+            } else {
+                return None;
+            };
+            Some(ActivityDraft {
+                kind: "branch",
+                summary,
+                detail: json!({"previous_branch": p.previous_branch, "branch": p.branch, "detached": p.detached}),
+            })
+        }
+        EventBody::GitCommitCreated(p) => Some(ActivityDraft {
+            kind: "commit",
+            summary: format!(
+                "Committed {} ({} files, +{} -{})",
+                short_hash(&p.commit_hash),
+                p.files_changed,
+                p.insertions,
+                p.deletions
+            ),
+            detail: json!({"commit_hash": p.commit_hash, "branch": p.branch, "files_changed": p.files_changed, "insertions": p.insertions, "deletions": p.deletions}),
+        }),
+        EventBody::SessionStarted(p) => {
+            describe_session_activity(EventType::SessionStarted, p, event.occurred_at)
+        }
+        EventBody::SessionUpdated(p) => {
+            describe_session_activity(EventType::SessionUpdated, p, event.occurred_at)
+        }
+        EventBody::SessionBlocked(p) => {
+            describe_session_activity(EventType::SessionBlocked, p, event.occurred_at)
+        }
+        EventBody::SessionCompleted(p) => {
+            describe_session_activity(EventType::SessionCompleted, p, event.occurred_at)
+        }
+        EventBody::TestCompleted(p) => {
+            let outcome_label = match p.outcome {
+                TestOutcome::Passed => "passed",
+                TestOutcome::Failed => "failed",
+                TestOutcome::Unknown => "completed (outcome unknown)",
+            };
+            let mut parts: Vec<String> = Vec::new();
+            if let Some(n) = p.passed {
+                parts.push(format!("{n} passed"));
+            }
+            if let Some(n) = p.failed {
+                parts.push(format!("{n} failed"));
+            }
+            if let Some(n) = p.skipped {
+                parts.push(format!("{n} skipped"));
+            }
+            let counts = if parts.is_empty() {
+                String::new()
+            } else {
+                format!(": {}", parts.join(", "))
+            };
+            Some(ActivityDraft {
+                kind: "test",
+                summary: format!("Tests {outcome_label}{counts}"),
+                detail: json!({"outcome": p.outcome, "framework": p.framework, "passed": p.passed, "failed": p.failed, "skipped": p.skipped, "duration_ms": p.duration_ms}),
+            })
+        }
+        _ => None,
+    }
+}
+
+// ---------------------------------------------------------------------------
+// Event ingestion
+// ---------------------------------------------------------------------------
+
+pub struct IngestOutcome {
+    pub status: IngestStatus,
+    pub reason: Option<String>,
+}
+
+pub fn ingest_event(
+    conn: &mut Connection,
+    member_id: &str,
+    device_id: &str,
+    event: &ActivityEvent,
+) -> Result<(IngestOutcome, Option<StreamUpdate>), ApiError> {
+    let now = Utc::now();
+    let tx = conn.transaction()?;
+
+    // Idempotency by event_id.
+    let existing: Option<(String, String)> = tx
+        .query_row(
+            "SELECT device_id, event_type FROM events WHERE event_id=?1",
+            params![event.event_id.to_string()],
+            |r| Ok((r.get(0)?, r.get(1)?)),
+        )
+        .optional()?;
+    if let Some((existing_device, _)) = existing {
+        if existing_device == device_id {
+            return Ok((
+                IngestOutcome {
+                    status: IngestStatus::Duplicate,
+                    reason: None,
+                },
+                None,
+            ));
+        }
+        return Ok((
+            IngestOutcome {
+                status: IngestStatus::Rejected,
+                reason: Some("event_id belongs to another device".into()),
+            },
+            None,
+        ));
+    }
+    // Device sequence uniqueness: a different event must not reuse a sequence.
+    let seq_taken: Option<String> = tx
+        .query_row(
+            "SELECT event_id FROM events WHERE device_id=?1 AND device_sequence=?2",
+            params![device_id, event.sequence as i64],
+            |r| r.get(0),
+        )
+        .optional()?;
+    if seq_taken.is_some() {
+        return Ok((
+            IngestOutcome {
+                status: IngestStatus::Rejected,
+                reason: Some("sequence_conflict".into()),
+            },
+            None,
+        ));
+    }
+    if event.device_id.to_string() != device_id {
+        return Ok((
+            IngestOutcome {
+                status: IngestStatus::Rejected,
+                reason: Some("device_mismatch".into()),
+            },
+            None,
+        ));
+    }
+    let event_type = event.event_type();
+    let payload_json = serde_json::to_string(&event.body).unwrap_or_else(|_| "{}".into());
+    tx.execute(
+        "INSERT INTO events(event_id, member_id, device_id, event_type, device_sequence, occurred_at, occurred_us, received_at, repository_id, local_repository_id, workspace_id, session_id, source, payload_json)
+         VALUES(?1,?2,?3,?4,?5,?6,?7,?8,?9,?10,?11,?12,?13,?14)",
+        params![
+            event.event_id.to_string(),
+            member_id,
+            device_id,
+            event_type.as_str(),
+            event.sequence as i64,
+            fmt_ts(event.occurred_at),
+            ts_us(event.occurred_at),
+            fmt_ts(now),
+            event.repository_id,
+            event.local_repository_id,
+            event.workspace_id,
+            event.session_id,
+            event.source.as_str(),
+            payload_json,
+        ],
+    )?;
+    tx.execute(
+        "UPDATE devices SET last_seen_at=?1, last_sequence=MAX(last_sequence, ?2) WHERE device_id=?3",
+        params![fmt_ts(now), event.sequence as i64, device_id],
+    )?;
+
+    let draft = apply_event_tx(&tx, member_id, device_id, event, now)?;
+
+    let mut activity: Option<ActivityItem> = None;
+    if let Some(d) = &draft {
+        activity = Some(record_activity(
+            &tx,
+            d,
+            Some(&event.event_id.to_string()),
+            Some(member_id),
+            event.repository_id.as_deref(),
+            event.workspace_id.as_deref(),
+            event.session_id.as_deref(),
+            event_type.as_str(),
+            Some(event.source.as_str()),
+            event.occurred_at,
+            now,
+        )?);
+    }
+    let update = record_stream(
+        &tx,
+        Some(member_id),
+        event.repository_id.as_deref(),
+        StreamUpdate {
+            cursor: 0,
+            kind: event_kind(event_type).to_string(),
+            event_type: event_type.as_str().to_string(),
+            repository_id: event.repository_id.clone(),
+            workspace_id: event.workspace_id.clone(),
+            session_id: event.session_id.clone(),
+            member_id: Some(member_id.to_string()),
+            activity,
+        },
+        now,
+    )?;
+    tx.commit()?;
+    Ok((
+        IngestOutcome {
+            status: IngestStatus::Accepted,
+            reason: None,
+        },
+        Some(update),
+    ))
+}
+
+/// Parse and ingest a raw JSON event value (used by the batch endpoint so a
+/// single malformed event does not fail the whole batch).
+pub fn ingest_raw_value(
+    conn: &mut Connection,
+    member_id: &str,
+    device_id: &str,
+    raw: Value,
+) -> (Uuid, IngestOutcome, Option<StreamUpdate>) {
+    let fallback_id = raw
+        .get("event_id")
+        .and_then(|v| v.as_str())
+        .and_then(|s| Uuid::parse_str(s).ok())
+        .unwrap_or_else(Uuid::nil);
+    let event = match parse_event(raw) {
+        Ok(e) => e,
+        Err(e) => {
+            return (
+                fallback_id,
+                IngestOutcome {
+                    status: IngestStatus::Rejected,
+                    reason: Some(e),
+                },
+                None,
+            )
+        }
+    };
+    let id = event.event_id;
+    match ingest_event(conn, member_id, device_id, &event) {
+        Ok((outcome, update)) => (id, outcome, update),
+        Err(e) => (
+            id,
+            IngestOutcome {
+                status: IngestStatus::Rejected,
+                reason: Some(format!("ingest error: {}", e.message())),
+            },
+            None,
+        ),
+    }
+}
+
+fn apply_event_tx(
+    tx: &Transaction<'_>,
+    member_id: &str,
+    device_id: &str,
+    event: &ActivityEvent,
+    now: DateTime<Utc>,
+) -> Result<Option<ActivityDraft>, rusqlite::Error> {
+    let ord = Order::of(event);
+    let now_s = fmt_ts(now);
+    let draft = describe_activity(event);
+    match &event.body {
+        EventBody::DeviceHeartbeat(p) => {
+            tx.execute(
+                "UPDATE devices SET paused=?1, pending_events=?2, online_since=?3, last_seen_at=?4 WHERE device_id=?5",
+                params![p.paused as i64, p.pending_events as i64, fmt_ts(p.online_since), now_s, device_id],
+            )?;
+            Ok(None)
+        }
+        EventBody::DeviceStateSnapshot(p) => {
+            apply_snapshot_tx(tx, member_id, device_id, p, ord, now)?;
+            Ok(None)
+        }
+        EventBody::RepositoryDiscovered(p) => {
+            let repo_id = event.repository_id.clone().unwrap_or_else(|| {
+                p.canonical_remote
+                    .clone()
+                    .unwrap_or_else(|| format!("local_{}", p.local_repository_id))
+            });
+            let existing: Option<(String, String)> = tx
+                .query_row(
+                    "SELECT name, first_seen_at FROM repositories WHERE repository_id=?1",
+                    params![repo_id],
+                    |r| Ok((r.get(0)?, r.get(1)?)),
+                )
+                .optional()?;
+            if existing.is_none() {
+                tx.execute(
+                    "INSERT INTO repositories(repository_id, name, canonical_remote, host, owner, has_remote, first_seen_at, updated_at)
+                     VALUES(?1,?2,?3,?4,?5,?6,?7,?8)",
+                    params![
+                        repo_id,
+                        p.name,
+                        p.canonical_remote,
+                        p.host,
+                        p.owner,
+                        p.has_remote as i64,
+                        fmt_ts(event.occurred_at),
+                        now_s,
+                    ],
+                )?;
+            } else {
+                tx.execute(
+                    "UPDATE repositories SET name=?1, canonical_remote=COALESCE(?2, canonical_remote), host=COALESCE(?3, host),
+                        owner=COALESCE(?4, owner), has_remote=?5, updated_at=?6 WHERE repository_id=?7",
+                    params![p.name, p.canonical_remote, p.host, p.owner, p.has_remote as i64, now_s, repo_id],
+                )?;
+            }
+            // Re-point workspaces if the canonical repository id changed.
+            tx.execute(
+                "UPDATE repo_local SET repository_id=?1, member_id=?2, updated_at=?3 WHERE device_id=?4 AND local_repository_id=?5",
+                params![repo_id, member_id, now_s, device_id, p.local_repository_id],
+            )?;
+            let changed = tx.execute(
+                "INSERT INTO repo_local(device_id, local_repository_id, repository_id, member_id, updated_at) VALUES(?1,?2,?3,?4,?5)
+                 ON CONFLICT(device_id, local_repository_id) DO UPDATE SET repository_id=excluded.repository_id, member_id=excluded.member_id, updated_at=excluded.updated_at",
+                params![device_id, p.local_repository_id, repo_id, member_id, now_s],
+            )?;
+            let _ = changed;
+            Ok(draft)
+        }
+        EventBody::RepositoryRemoved(p) => {
+            let repo_id: Option<String> = tx
+                .query_row(
+                    "SELECT repository_id FROM repo_local WHERE device_id=?1 AND local_repository_id=?2",
+                    params![device_id, p.local_repository_id],
+                    |r| r.get(0),
+                )
+                .optional()?;
+            tx.execute(
+                "DELETE FROM repo_local WHERE device_id=?1 AND local_repository_id=?2",
+                params![device_id, p.local_repository_id],
+            )?;
+            for mut w in list_workspaces(tx)? {
+                if w.device_id == device_id
+                    && w.local_repository_id.as_deref() == Some(p.local_repository_id.as_str())
+                    && ord.newer_than(w.last_occurred_us, w.last_sequence)
+                {
+                    w.active = false;
+                    w.updated_at = now;
+                    w.last_occurred_us = ord.us;
+                    w.last_sequence = ord.seq;
+                    save_workspace(tx, &w)?;
+                }
+            }
+            let _ = repo_id;
+            Ok(draft)
+        }
+        EventBody::WorktreeDiscovered(p) => {
+            let Some(ws_id) = event.workspace_id.clone() else {
+                return Ok(None);
+            };
+            let repo_id = event
+                .repository_id
+                .clone()
+                .unwrap_or_else(|| "local_unknown".into());
+            ensure_repository(tx, &repo_id, None, now)?;
+            let existed = get_workspace(tx, &ws_id)?;
+            let was_active = existed.as_ref().map(|w| w.active).unwrap_or(false);
+            let mut row = load_or_placeholder_workspace(
+                tx, &ws_id, &repo_id, event, member_id, device_id, now,
+            )?;
+            if ord.newer_than(row.last_occurred_us, row.last_sequence) {
+                row.repository_id = repo_id;
+                if let Some(lr) = &event.local_repository_id {
+                    row.local_repository_id = Some(lr.clone());
+                }
+                row.branch = p.branch.clone();
+                row.head_commit = p.head_commit.clone();
+                row.detached = p.detached;
+                row.is_main = p.is_main;
+                row.outside_authorized_roots = p.outside_authorized_roots;
+                row.active = true;
+                row.updated_at = now;
+                row.last_occurred_us = ord.us;
+                row.last_sequence = ord.seq;
+                save_workspace(tx, &row)?;
+            }
+            if was_active {
+                Ok(None)
+            } else {
+                Ok(draft)
+            }
+        }
+        EventBody::WorktreeRemoved(p) => {
+            let _ = p;
+            let Some(ws_id) = event.workspace_id.clone() else {
+                return Ok(None);
+            };
+            let Some(mut row) = get_workspace(tx, &ws_id)? else {
+                return Ok(None);
+            };
+            if !ord.newer_than(row.last_occurred_us, row.last_sequence) {
+                return Ok(None);
+            }
+            if !row.active {
+                return Ok(None);
+            }
+            row.active = false;
+            row.updated_at = now;
+            row.last_occurred_us = ord.us;
+            row.last_sequence = ord.seq;
+            save_workspace(tx, &row)?;
+            Ok(draft)
+        }
+        EventBody::WorktreeStateChanged(p) => {
+            let Some(ws_id) = event.workspace_id.clone() else {
+                return Ok(None);
+            };
+            let repo_id = event
+                .repository_id
+                .clone()
+                .unwrap_or_else(|| "local_unknown".into());
+            ensure_repository(tx, &repo_id, None, now)?;
+            let mut row = load_or_placeholder_workspace(
+                tx, &ws_id, &repo_id, event, member_id, device_id, now,
+            )?;
+            if !ord.newer_than(row.last_occurred_us, row.last_sequence) {
+                return Ok(None);
+            }
+            if let Some(lr) = &event.local_repository_id {
+                row.local_repository_id = Some(lr.clone());
+            }
+            row.repository_id = repo_id;
+            row.branch = p.branch.clone();
+            row.head_commit = p.head_commit.clone();
+            row.detached = p.detached;
+            row.ahead = p.ahead;
+            row.behind = p.behind;
+            row.modified_files = p.modified_files;
+            row.staged_files = p.staged_files;
+            row.untracked_files = p.untracked_files;
+            row.added_lines = p.added_lines;
+            row.deleted_lines = p.deleted_lines;
+            row.has_uncommitted_changes = p.has_uncommitted_changes;
+            row.changed_files = p.changed_files.clone();
+            row.last_activity_at = p.last_activity_at.or(Some(event.occurred_at));
+            row.active = true;
+            row.updated_at = now;
+            row.last_occurred_us = ord.us;
+            row.last_sequence = ord.seq;
+            save_workspace(tx, &row)?;
+            Ok(None)
+        }
+        EventBody::GitWorkspaceChanged(p) => {
+            let Some(ws_id) = event.workspace_id.clone() else {
+                return Ok(None);
+            };
+            let repo_id = event
+                .repository_id
+                .clone()
+                .unwrap_or_else(|| "local_unknown".into());
+            ensure_repository(tx, &repo_id, None, now)?;
+            let mut row = load_or_placeholder_workspace(
+                tx, &ws_id, &repo_id, event, member_id, device_id, now,
+            )?;
+            if !ord.newer_than(row.last_occurred_us, row.last_sequence) {
+                return Ok(None);
+            }
+            if let Some(lr) = &event.local_repository_id {
+                row.local_repository_id = Some(lr.clone());
+            }
+            row.repository_id = repo_id;
+            row.branch = p.branch.clone();
+            row.detached = p.detached;
+            row.modified_files = p.modified_files;
+            row.staged_files = p.staged_files;
+            row.untracked_files = p.untracked_files;
+            row.added_lines = p.added_lines;
+            row.deleted_lines = p.deleted_lines;
+            row.has_uncommitted_changes = p.has_uncommitted_changes;
+            row.changed_files = p.changed_files.clone();
+            row.last_activity_at = p.last_activity_at.or(Some(event.occurred_at));
+            row.active = true;
+            row.updated_at = now;
+            row.last_occurred_us = ord.us;
+            row.last_sequence = ord.seq;
+            save_workspace(tx, &row)?;
+            Ok(None)
+        }
+        EventBody::GitBranchChanged(p) => {
+            let Some(ws_id) = event.workspace_id.clone() else {
+                return Ok(None);
+            };
+            let repo_id = event
+                .repository_id
+                .clone()
+                .unwrap_or_else(|| "local_unknown".into());
+            ensure_repository(tx, &repo_id, None, now)?;
+            let mut row = load_or_placeholder_workspace(
+                tx, &ws_id, &repo_id, event, member_id, device_id, now,
+            )?;
+            if !ord.newer_than(row.last_occurred_us, row.last_sequence) {
+                return Ok(None);
+            }
+            row.repository_id = repo_id;
+            row.branch = p.branch.clone();
+            row.detached = p.detached;
+            if p.head_commit.is_some() {
+                row.head_commit = p.head_commit.clone();
+            }
+            row.active = true;
+            row.updated_at = now;
+            row.last_occurred_us = ord.us;
+            row.last_sequence = ord.seq;
+            save_workspace(tx, &row)?;
+            Ok(draft)
+        }
+        EventBody::GitHeadChanged(p) => {
+            let Some(ws_id) = event.workspace_id.clone() else {
+                return Ok(None);
+            };
+            let repo_id = event
+                .repository_id
+                .clone()
+                .unwrap_or_else(|| "local_unknown".into());
+            ensure_repository(tx, &repo_id, None, now)?;
+            let mut row = load_or_placeholder_workspace(
+                tx, &ws_id, &repo_id, event, member_id, device_id, now,
+            )?;
+            if !ord.newer_than(row.last_occurred_us, row.last_sequence) {
+                return Ok(None);
+            }
+            row.repository_id = repo_id;
+            row.head_commit = p.head_commit.clone();
+            row.branch = p.branch.clone();
+            row.detached = p.detached;
+            row.active = true;
+            row.updated_at = now;
+            row.last_occurred_us = ord.us;
+            row.last_sequence = ord.seq;
+            save_workspace(tx, &row)?;
+            Ok(None)
+        }
+        EventBody::GitCommitCreated(p) => {
+            let Some(ws_id) = event.workspace_id.clone() else {
+                return Ok(None);
+            };
+            let repo_id = event
+                .repository_id
+                .clone()
+                .unwrap_or_else(|| "local_unknown".into());
+            ensure_repository(tx, &repo_id, None, now)?;
+            let mut row = load_or_placeholder_workspace(
+                tx, &ws_id, &repo_id, event, member_id, device_id, now,
+            )?;
+            if !ord.newer_than(row.last_occurred_us, row.last_sequence) {
+                return Ok(None);
+            }
+            row.repository_id = repo_id;
+            row.head_commit = Some(p.commit_hash.clone());
+            if p.branch.is_some() {
+                row.branch = p.branch.clone();
+                row.detached = false;
+            }
+            row.active = true;
+            row.updated_at = now;
+            row.last_occurred_us = ord.us;
+            row.last_sequence = ord.seq;
+            save_workspace(tx, &row)?;
+            Ok(draft)
+        }
+        EventBody::SessionStarted(p)
+        | EventBody::SessionUpdated(p)
+        | EventBody::SessionBlocked(p)
+        | EventBody::SessionCompleted(p) => {
+            let Some(sid) = event.session_id.clone() else {
+                return Ok(None);
+            };
+            let existing = get_session(tx, &sid)?;
+            let mut row = match existing {
+                Some(r) => r,
+                None => SessionDbRow {
+                    session_id: sid.clone(),
+                    workspace_id: event.workspace_id.clone(),
+                    repository_id: event.repository_id.clone(),
+                    member_id: member_id.to_string(),
+                    device_id: device_id.to_string(),
+                    source: p.source,
+                    objective: None,
+                    current_step: None,
+                    status: SessionStatus::Active,
+                    latest_summary: None,
+                    blockers: Vec::new(),
+                    related_issue: None,
+                    related_pr: None,
+                    test_status: None,
+                    started_at: event.occurred_at,
+                    updated_at: event.occurred_at,
+                    ended_at: None,
+                    last_occurred_us: 0,
+                    last_sequence: 0,
+                },
+            };
+            if !ord.newer_than(row.last_occurred_us, row.last_sequence) {
+                return Ok(None);
+            }
+            row.workspace_id = row.workspace_id.or_else(|| event.workspace_id.clone());
+            row.repository_id = row.repository_id.or_else(|| event.repository_id.clone());
+            row.source = p.source;
+            if p.objective.is_some() {
+                row.objective = p.objective.clone();
+            }
+            if p.current_step.is_some() {
+                row.current_step = p.current_step.clone();
+            }
+            if p.latest_summary.is_some() {
+                row.latest_summary = p.latest_summary.clone();
+            }
+            if let Some(b) = &p.blockers {
+                row.blockers = b.clone();
+            }
+            if p.related_issue.is_some() {
+                row.related_issue = p.related_issue.clone();
+            }
+            if p.related_pr.is_some() {
+                row.related_pr = p.related_pr.clone();
+            }
+            match &event.body {
+                EventBody::SessionStarted(_) => {
+                    row.status = p.status.unwrap_or(SessionStatus::Active);
+                    row.started_at = event.occurred_at;
+                    row.updated_at = p.updated_at.unwrap_or(event.occurred_at);
+                    if let Some(e) = p.ended_at {
+                        row.ended_at = Some(e);
+                    }
+                }
+                EventBody::SessionUpdated(_) => {
+                    row.status = p.status.unwrap_or(SessionStatus::Active);
+                    row.updated_at = p.updated_at.unwrap_or(event.occurred_at);
+                    if let Some(e) = p.ended_at {
+                        row.ended_at = Some(e);
+                    }
+                }
+                EventBody::SessionBlocked(_) => {
+                    row.status = SessionStatus::Blocked;
+                    row.updated_at = p.updated_at.unwrap_or(event.occurred_at);
+                }
+                EventBody::SessionCompleted(_) => {
+                    row.status = SessionStatus::Completed;
+                    row.ended_at = Some(p.ended_at.unwrap_or(event.occurred_at));
+                    row.updated_at = p.updated_at.unwrap_or(event.occurred_at);
+                }
+                _ => {}
+            }
+            row.last_occurred_us = ord.us;
+            row.last_sequence = ord.seq;
+            save_session(tx, &row)?;
+            Ok(draft)
+        }
+        EventBody::TestStarted(_) => Ok(None),
+        EventBody::TestCompleted(p) => {
+            let status = TestStatus {
+                outcome: p.outcome,
+                framework: p.framework.clone(),
+                passed: p.passed,
+                failed: p.failed,
+                skipped: p.skipped,
+                duration_ms: p.duration_ms,
+                summary: p.summary.clone(),
+                reported_at: event.occurred_at,
+            };
+            if let Some(sid) = &event.session_id {
+                if let Some(mut s) = get_session(tx, sid)? {
+                    if ord.newer_than(s.last_occurred_us, s.last_sequence) {
+                        s.test_status = Some(status.clone());
+                        s.last_occurred_us = ord.us;
+                        s.last_sequence = ord.seq;
+                        save_session(tx, &s)?;
+                    }
+                }
+            }
+            if let Some(wid) = &event.workspace_id {
+                if let Some(mut w) = get_workspace(tx, wid)? {
+                    if ord.newer_than(w.last_occurred_us, w.last_sequence) {
+                        w.test_status = Some(status);
+                        w.last_occurred_us = ord.us;
+                        w.last_sequence = ord.seq;
+                        save_workspace(tx, &w)?;
+                    }
+                }
+            }
+            Ok(draft)
+        }
+    }
+}
+
+fn load_or_placeholder_workspace(
+    tx: &Connection,
+    ws_id: &str,
+    repo_id: &str,
+    event: &ActivityEvent,
+    member_id: &str,
+    device_id: &str,
+    now: DateTime<Utc>,
+) -> Result<WorkspaceDbRow, rusqlite::Error> {
+    if let Some(row) = get_workspace(tx, ws_id)? {
+        return Ok(row);
+    }
+    Ok(WorkspaceDbRow {
+        workspace_id: ws_id.to_string(),
+        repository_id: repo_id.to_string(),
+        local_repository_id: event.local_repository_id.clone(),
+        member_id: member_id.to_string(),
+        device_id: device_id.to_string(),
+        is_main: false,
+        branch: None,
+        head_commit: None,
+        detached: false,
+        ahead: None,
+        behind: None,
+        modified_files: 0,
+        staged_files: 0,
+        untracked_files: 0,
+        added_lines: 0,
+        deleted_lines: 0,
+        has_uncommitted_changes: false,
+        changed_files: Vec::new(),
+        test_status: None,
+        last_activity_at: None,
+        updated_at: now,
+        last_occurred_us: 0,
+        last_sequence: 0,
+        active: true,
+        outside_authorized_roots: false,
+    })
+}
+
+// ---------------------------------------------------------------------------
+// Snapshot projection
+// ---------------------------------------------------------------------------
+
+fn apply_snapshot_tx(
+    tx: &Connection,
+    member_id: &str,
+    device_id: &str,
+    snap: &DeviceStateSnapshotPayload,
+    ord: Order,
+    now: DateTime<Utc>,
+) -> Result<(), rusqlite::Error> {
+    let now_s = fmt_ts(now);
+    tx.execute(
+        "UPDATE devices SET name=?1, os=?2, arch=?3, agent_version=?4, paused=?5, last_seen_at=?6, online_since=COALESCE(?7, online_since) WHERE device_id=?8",
+        params![
+            snap.device.name,
+            snap.device.os,
+            snap.device.arch,
+            snap.device.agent_version,
+            snap.paused as i64,
+            now_s,
+            fmt_ts(snap.generated_at),
+            device_id,
+        ],
+    )?;
+    let mut local_to_repo: std::collections::HashMap<String, String> =
+        std::collections::HashMap::new();
+    for repo in &snap.repositories {
+        local_to_repo.insert(repo.local_repository_id.clone(), repo.repository_id.clone());
+        let existing: Option<String> = tx
+            .query_row(
+                "SELECT name FROM repositories WHERE repository_id=?1",
+                params![repo.repository_id],
+                |r| r.get(0),
+            )
+            .optional()?;
+        if existing.is_none() {
+            tx.execute(
+                "INSERT INTO repositories(repository_id, name, canonical_remote, host, owner, has_remote, first_seen_at, updated_at)
+                 VALUES(?1,?2,?3,?4,?5,?6,?7,?8)",
+                params![
+                    repo.repository_id,
+                    repo.name,
+                    repo.canonical_remote,
+                    repo.host,
+                    repo.owner,
+                    repo.has_remote as i64,
+                    fmt_ts(snap.generated_at),
+                    now_s,
+                ],
+            )?;
+        } else {
+            tx.execute(
+                "UPDATE repositories SET name=?1, canonical_remote=COALESCE(?2, canonical_remote), host=COALESCE(?3, host),
+                    owner=COALESCE(?4, owner), has_remote=?5, updated_at=?6 WHERE repository_id=?7",
+                params![repo.name, repo.canonical_remote, repo.host, repo.owner, repo.has_remote as i64, now_s, repo.repository_id],
+            )?;
+        }
+        tx.execute(
+            "INSERT INTO repo_local(device_id, local_repository_id, repository_id, member_id, updated_at) VALUES(?1,?2,?3,?4,?5)
+             ON CONFLICT(device_id, local_repository_id) DO UPDATE SET repository_id=excluded.repository_id, member_id=excluded.member_id, updated_at=excluded.updated_at",
+            params![device_id, repo.local_repository_id, repo.repository_id, member_id, now_s],
+        )?;
+    }
+
+    let mut seen_ws: std::collections::HashSet<String> = std::collections::HashSet::new();
+    for ws in &snap.workspaces {
+        let Some(repo_id) = local_to_repo.get(&ws.local_repository_id).cloned().or_else(|| {
+            tx.query_row(
+                "SELECT repository_id FROM repo_local WHERE device_id=?1 AND local_repository_id=?2",
+                params![device_id, ws.local_repository_id],
+                |r| r.get::<_, String>(0),
+            )
+            .optional()
+            .ok()
+            .flatten()
+        }) else {
+            continue;
+        };
+        ensure_repository(tx, &repo_id, None, now)?;
+        seen_ws.insert(ws.workspace_id.clone());
+        let mut row = match get_workspace(tx, &ws.workspace_id)? {
+            Some(r) => r,
+            None => WorkspaceDbRow {
+                workspace_id: ws.workspace_id.clone(),
+                repository_id: repo_id.clone(),
+                local_repository_id: Some(ws.local_repository_id.clone()),
+                member_id: member_id.to_string(),
+                device_id: device_id.to_string(),
+                active: true,
+                updated_at: now,
+                ..Default::default()
+            },
+        };
+        if !ord.newer_than(row.last_occurred_us, row.last_sequence) {
+            continue;
+        }
+        row.repository_id = repo_id;
+        row.local_repository_id = Some(ws.local_repository_id.clone());
+        row.member_id = member_id.to_string();
+        row.device_id = device_id.to_string();
+        row.is_main = ws.is_main;
+        row.branch = ws.branch.clone();
+        row.head_commit = ws.head_commit.clone();
+        row.detached = ws.detached;
+        row.ahead = ws.ahead;
+        row.behind = ws.behind;
+        row.modified_files = ws.modified_files;
+        row.staged_files = ws.staged_files;
+        row.untracked_files = ws.untracked_files;
+        row.added_lines = ws.added_lines;
+        row.deleted_lines = ws.deleted_lines;
+        row.has_uncommitted_changes = ws.has_uncommitted_changes;
+        row.changed_files = ws.changed_files.clone();
+        row.last_activity_at = ws.last_activity_at;
+        row.outside_authorized_roots = ws.outside_authorized_roots;
+        row.active = ws.active;
+        row.updated_at = now;
+        row.last_occurred_us = ord.us;
+        row.last_sequence = ord.seq;
+        save_workspace(tx, &row)?;
+    }
+    // The snapshot is authoritative for this device: workspaces not listed are
+    // inactive, unless a newer event has already been applied.
+    for mut w in list_workspaces(tx)? {
+        if w.device_id == device_id
+            && w.active
+            && !seen_ws.contains(&w.workspace_id)
+            && ord.newer_than(w.last_occurred_us, w.last_sequence)
+        {
+            w.active = false;
+            w.updated_at = now;
+            w.last_occurred_us = ord.us;
+            w.last_sequence = ord.seq;
+            save_workspace(tx, &w)?;
+        }
+    }
+
+    let mut seen_sessions: std::collections::HashSet<String> = std::collections::HashSet::new();
+    for s in &snap.sessions {
+        seen_sessions.insert(s.session_id.clone());
+        let mut row = match get_session(tx, &s.session_id)? {
+            Some(r) => r,
+            None => SessionDbRow {
+                session_id: s.session_id.clone(),
+                workspace_id: s.workspace_id.clone(),
+                repository_id: s.repository_id.clone(),
+                member_id: member_id.to_string(),
+                device_id: device_id.to_string(),
+                source: s.source,
+                objective: None,
+                current_step: None,
+                status: s.status,
+                latest_summary: None,
+                blockers: Vec::new(),
+                related_issue: None,
+                related_pr: None,
+                test_status: None,
+                started_at: s.started_at,
+                updated_at: s.updated_at,
+                ended_at: None,
+                last_occurred_us: 0,
+                last_sequence: 0,
+            },
+        };
+        if !ord.newer_than(row.last_occurred_us, row.last_sequence) {
+            continue;
+        }
+        row.workspace_id = s.workspace_id.clone();
+        row.repository_id = s.repository_id.clone();
+        row.member_id = member_id.to_string();
+        row.device_id = device_id.to_string();
+        row.source = s.source;
+        row.objective = s.objective.clone();
+        row.current_step = s.current_step.clone();
+        row.status = s.status;
+        row.latest_summary = s.latest_summary.clone();
+        row.blockers = s.blockers.clone();
+        row.related_issue = s.related_issue.clone();
+        row.related_pr = s.related_pr.clone();
+        if s.test_status.is_some() {
+            row.test_status = s.test_status.clone();
+        }
+        row.started_at = s.started_at;
+        row.updated_at = s.updated_at;
+        row.ended_at = s.ended_at;
+        row.last_occurred_us = ord.us;
+        row.last_sequence = ord.seq;
+        save_session(tx, &row)?;
+    }
+    // Open sessions of this device that are missing from the snapshot expired
+    // while the client was offline or paused.
+    for mut s in list_sessions(tx)? {
+        if s.device_id == device_id
+            && s.status.is_open()
+            && !seen_sessions.contains(&s.session_id)
+            && ord.newer_than(s.last_occurred_us, s.last_sequence)
+        {
+            s.status = SessionStatus::Stale;
+            s.ended_at = Some(now);
+            s.updated_at = now;
+            s.last_occurred_us = ord.us;
+            s.last_sequence = ord.seq;
+            save_session(tx, &s)?;
+        }
+    }
+    Ok(())
+}
+
+/// Ingest a full device snapshot posted to `/api/v1/mypulse/snapshots`.
+pub fn ingest_snapshot(
+    conn: &mut Connection,
+    member_id: &str,
+    device_id: &str,
+    snap: &DeviceStateSnapshotPayload,
+) -> Result<StreamUpdate, ApiError> {
+    let now = Utc::now();
+    let tx = conn.transaction()?;
+    // Snapshot ordering key uses its generation time and the maximum sequence
+    // so it acts as the device's authoritative view at that instant.
+    let ord = Order {
+        us: ts_us(snap.generated_at),
+        seq: i64::MAX,
+    };
+    tx.execute(
+        "UPDATE devices SET last_seen_at=?1 WHERE device_id=?2",
+        params![fmt_ts(now), device_id],
+    )?;
+    apply_snapshot_tx(&tx, member_id, device_id, snap, ord, now)?;
+    let update = record_stream(
+        &tx,
+        Some(member_id),
+        None,
+        StreamUpdate {
+            cursor: 0,
+            kind: "snapshot".to_string(),
+            event_type: "device.state_snapshot".to_string(),
+            repository_id: None,
+            workspace_id: None,
+            session_id: None,
+            member_id: Some(member_id.to_string()),
+            activity: None,
+        },
+        now,
+    )?;
+    tx.commit()?;
+    Ok(update)
+}
+
+/// Record a GitHub-sourced state change and optional activity entry in one
+/// transaction, returning the stream update to broadcast.
+pub fn record_github_change(
+    conn: &mut Connection,
+    repository_id: &str,
+    event_type: &str,
+    summary: Option<ActivitySummary<'_>>,
+) -> Result<StreamUpdate, ApiError> {
+    let now = Utc::now();
+    let tx = conn.transaction()?;
+    let mut activity = None;
+    if let Some((kind, summary_text, detail, member_id, occurred_at)) = summary {
+        let occurred = occurred_at.unwrap_or(now);
+        activity = Some(record_activity(
+            &tx,
+            &ActivityDraft {
+                kind,
+                summary: summary_text,
+                detail,
+            },
+            None,
+            member_id,
+            Some(repository_id),
+            None,
+            None,
+            event_type,
+            Some("github"),
+            occurred,
+            now,
+        )?);
+    }
+    let update = record_stream(
+        &tx,
+        None,
+        Some(repository_id),
+        StreamUpdate {
+            cursor: 0,
+            kind: "github".to_string(),
+            event_type: event_type.to_string(),
+            repository_id: Some(repository_id.to_string()),
+            workspace_id: None,
+            session_id: None,
+            member_id: activity.as_ref().and_then(|a| a.member_id.clone()),
+            activity,
+        },
+        now,
+    )?;
+    tx.commit()?;
+    Ok(update)
+}
+
+#[allow(dead_code)]
+fn _unused(_: WorktreeSnapshot, _: WorkSession) {}

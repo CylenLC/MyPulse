@@ -1,0 +1,25 @@
+{
+  "base": "http://127.0.0.1:18788",
+  "members": 20,
+  "devices": 50,
+  "duration_seconds": 24.64,
+  "batch_size": 10,
+  "requests": 1950,
+  "requests_per_second": 79.2,
+  "events_accepted": 19100,
+  "events_duplicate": 39,
+  "events_rejected": 0,
+  "events_accepted_per_second": 775.3,
+  "client_errors": 0,
+  "upload_bytes": 12225646,
+  "request_latency_ms": {
+    "p50": 18.76,
+    "p95": 39.51,
+    "p99": 54.47,
+    "max": 61.89
+  },
+  "sse_clients": 5,
+  "sse_connections": 5,
+  "sse_frames_received_total": 95505,
+  "sse_errors": 0
+}

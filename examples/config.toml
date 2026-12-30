@@ -1,0 +1,75 @@
+# MyPulse configuration example.
+# Copy to the MyPulse home directory (`mypulse config path` prints the exact
+# location) or edit values with `mypulse config set <key> <value>`.
+# Credentials are NEVER stored here; see `mypulse login`.
+
+[server]
+# Base URL of the MyPulse server. Use https:// outside loopback/private networks.
+url = "https://pulse.example.com"
+
+[device]
+# Display name shown in the dashboard. Defaults to <hostname>-<random>.
+name = "alice-macbook"
+
+[discovery]
+# Directories you explicitly authorize MyPulse to scan and watch.
+# `mypulse init` proposes detected defaults (~/Projects, ~/Developer, ~/code, ...).
+roots = ["/Users/alice/Projects", "/Users/alice/code"]
+# Directory names skipped during scanning and watching (relative entries with
+# "/" are handled implicitly: .git/objects is never watched).
+exclude = [
+  "node_modules",
+  ".venv",
+  "venv",
+  "__pycache__",
+  ".cache",
+  "datasets",
+  "checkpoints",
+  "outputs",
+  ".git/objects",
+  "target",
+  ".tox",
+]
+# Linked worktrees outside authorized roots are recognized locally but only
+# shared (and watched) when this is true.
+share_outside_roots = false
+max_depth = 6
+max_repositories = 500
+# Reconciliation timers (seconds / minutes).
+worktree_reconcile_seconds = 60
+repository_reconcile_minutes = 15
+# Per-command git timeout and global concurrent git subprocess budget.
+git_timeout_seconds = 5
+max_concurrent_git = 3
+
+[privacy]
+# Share relative paths of changed files (absolute paths are never shared).
+share_file_paths = true
+# Share session objectives (scrubbed).
+share_objectives = true
+# Share step/summary/blocker text (scrubbed for secrets, emails, absolute paths).
+share_summaries = true
+max_changed_files = 50
+max_summary_chars = 500
+
+[sync]
+# Maximum time an event waits for batch aggregation. With the 2 s debounce,
+# the spec-suggested 3 s gives ~5.2 s P95 update latency; use 2 for < 5 s P95
+# (see docs/performance-report.md).
+flush_window_seconds = 3
+max_batch_size = 100
+heartbeat_seconds = 60
+offline_timeout_seconds = 180
+offline_retention_days = 7
+max_outbox_events = 50000
+backoff_base_ms = 1000
+backoff_max_ms = 60000
+request_timeout_seconds = 15
+
+[watcher]
+debounce_seconds = 2
+max_watched_workspaces = 200
+
+[session]
+# Open sessions with no report for this long are marked stale.
+stale_seconds = 1800

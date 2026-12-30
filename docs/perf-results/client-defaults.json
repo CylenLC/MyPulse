@@ -1,0 +1,59 @@
+{
+  "environment": {
+    "platform": "macOS-27.3.1-arm64-arm-64bit-Mach-O",
+    "machine": "arm64",
+    "python": "3.15.2",
+    "cpu": "Apple M1 Pro",
+    "cpu_count": 10,
+    "memory_bytes": 17179869184
+  },
+  "workload": {
+    "repositories": 20,
+    "linked_worktrees": 5,
+    "workspaces": 25,
+    "debounce_seconds": 2,
+    "flush_window_seconds": 3
+  },
+  "idle": {
+    "idle_seconds": 61.87,
+    "rss_kb_avg": 13306.7,
+    "rss_kb_max": 13392,
+    "rss_mib_avg": 12.99,
+    "idle_cpu_percent": 0.4202,
+    "cpu_seconds_delta": 0.26
+  },
+  "latency": {
+    "samples": 12,
+    "latency_seconds": [
+      2.702,
+      5.136,
+      5.162,
+      5.167,
+      5.178,
+      5.181,
+      5.193,
+      5.201,
+      5.202,
+      5.203,
+      5.208,
+      5.231
+    ],
+    "p50_seconds": 5.193,
+    "p95_seconds": 5.208,
+    "max_seconds": 5.231
+  },
+  "traffic": {
+    "scenario": {
+      "scenario_seconds": 120.1,
+      "edits": 12,
+      "commits": 3,
+      "events_sent": 25,
+      "bytes_sent": 15717,
+      "pending_after": 0
+    },
+    "idle_bytes_per_hour": 25776.6,
+    "active_bytes_per_hour": 471117.4,
+    "estimated_daily_bytes_4h_active_4h_idle": 1987576.1,
+    "estimated_daily_mib": 1.896
+  }
+}
