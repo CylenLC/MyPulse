@@ -1749,6 +1749,11 @@ async fn dashboard_assets_and_health() {
         .to_str()
         .unwrap()
         .contains("text/css"));
+    let css = resp.text().await.unwrap();
+    assert!(
+        css.contains(".view[hidden]"),
+        "switching tabs relies on .view[hidden] overriding .view display"
+    );
 
     let resp = s
         .http
