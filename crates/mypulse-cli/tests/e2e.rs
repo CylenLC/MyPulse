@@ -5,7 +5,6 @@ use std::path::{Path, PathBuf};
 use std::process::{Command, Output};
 use std::time::{Duration, Instant};
 
-use chrono::Utc;
 use hmac::{Hmac, Mac};
 use mypulse_core::config::AppConfig;
 use mypulse_core::git::{git_sync, init_repo_with_commit};
@@ -989,5 +988,4 @@ async fn two_members_real_repos_end_to_end() {
         &harness.root_b,
         &repo_gamma,
     );
-    let _ = Utc::now();
 }

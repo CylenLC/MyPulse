@@ -33,8 +33,8 @@ real team of 20 people or a live GitHub/Claude Code/Codex installation.
 | Reference server CLI (serve, member add/list, token create, device list/revoke, project restrict/open/grant/revoke/list) | used in manual and scripted runs; HTTP admin equivalents tested |
 | Performance harness | `scripts/perf_measure.sh`, `scripts/load_test.py`, results in `docs/performance-report.md` |
 
-Test count (this machine, macOS arm64): **74 automated tests** via
-`cargo test --workspace` (protocol 14, core unit 32, core integration 11,
+Test count (this machine, macOS arm64): **75 automated tests** via
+`cargo test --workspace` (protocol 15, core unit 32, core integration 11,
 server unit 2, server API 12, CLI end-to-end 1, CLI fault-injection 2) — all
 green; `cargo clippy --workspace --all-targets -- -D warnings` and
 `cargo fmt --check` clean. Raw performance artifacts are stored in

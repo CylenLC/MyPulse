@@ -6,8 +6,8 @@ use std::path::{Path, PathBuf};
 use std::sync::Mutex;
 
 use anyhow::{Context, Result};
-use chrono::{DateTime, SecondsFormat, Utc};
-use mypulse_protocol::events::{ActivityEvent, EventSource, EventType, SessionStatus, TestOutcome};
+use chrono::{DateTime, Utc};
+use mypulse_protocol::events::{ActivityEvent, EventSource, EventType, SessionStatus};
 use mypulse_protocol::models::{TestStatus, WorkSession, WorktreeSnapshot};
 use rusqlite::{params, Connection, OptionalExtension, Row};
 use uuid::Uuid;
@@ -15,14 +15,12 @@ use uuid::Uuid;
 use crate::config::restrict_file;
 use crate::git::GitState;
 
-pub fn fmt_ts(dt: DateTime<Utc>) -> String {
-    dt.to_rfc3339_opts(SecondsFormat::Micros, true)
-}
+pub use mypulse_protocol::time::fmt_ts;
 
+/// Parse a stored timestamp, falling back to the Unix epoch when malformed.
 pub fn parse_ts(value: &str) -> DateTime<Utc> {
-    DateTime::parse_from_rfc3339(value)
-        .map(|d| d.with_timezone(&Utc))
-        .unwrap_or_else(|_| DateTime::<Utc>::from_timestamp(0, 0).unwrap())
+    mypulse_protocol::time::parse_ts(value)
+        .unwrap_or_else(|| DateTime::<Utc>::from_timestamp(0, 0).unwrap())
 }
 
 pub fn parse_session_status(value: &str) -> SessionStatus {
@@ -1186,26 +1184,6 @@ fn row_to_session(r: &Row<'_>) -> rusqlite::Result<SessionRow> {
         last_reported_at: parse_ts(&reported),
         agent_key: r.get(17)?,
     })
-}
-
-/// Future schema migrations are applied through this helper. Version 1 is the
-/// baseline created by `SCHEMA_V1`.
-pub fn schema_version(store: &Store) -> Result<i64> {
-    let conn = store.lock();
-    let v: i64 = conn.query_row("PRAGMA user_version", [], |r| r.get(0))?;
-    if v == 0 {
-        conn.pragma_update(None, "user_version", 1)?;
-    }
-    Ok(1)
-}
-
-#[allow(dead_code)]
-pub fn test_outcome_str(o: TestOutcome) -> &'static str {
-    match o {
-        TestOutcome::Passed => "passed",
-        TestOutcome::Failed => "failed",
-        TestOutcome::Unknown => "unknown",
-    }
 }
 
 #[cfg(test)]

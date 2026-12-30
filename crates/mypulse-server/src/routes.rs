@@ -1,6 +1,6 @@
 //! Axum router and HTTP handlers for the MyPulse server API.
 
-use std::collections::{HashMap, HashSet};
+use std::collections::HashMap;
 use std::convert::Infallible;
 use std::sync::Arc;
 use std::time::Duration;
@@ -9,19 +9,18 @@ use axum::body::Bytes;
 use axum::extract::{Path, Query, State};
 use axum::http::{HeaderMap, StatusCode};
 use axum::response::sse::{Event, KeepAlive, Sse};
-use axum::response::{IntoResponse, Response};
+use axum::response::IntoResponse;
 use axum::routing::{delete, get, post};
 use axum::{Json, Router};
 use chrono::Utc;
 use mypulse_protocol::api::*;
-use mypulse_protocol::events::*;
-use mypulse_protocol::models::DeviceDescriptor;
-use mypulse_protocol::{WorktreeSnapshot, MAX_BATCH_EVENTS, SCHEMA_VERSION};
+use mypulse_protocol::{MAX_BATCH_EVENTS, SCHEMA_VERSION};
 use rusqlite::{params, OptionalExtension};
 use serde_json::{json, Value};
 use tokio::sync::mpsc;
 use tokio_stream::wrappers::ReceiverStream;
 
+use crate::acl::{self, RevokeDeviceOutcome};
 use crate::auth::{self, Viewer};
 use crate::config::ServerConfig;
 use crate::db::Db;
@@ -469,23 +468,15 @@ async fn delete_device(
         let mut conn = state.db.lock();
         auth::authorize_device_revoke(&conn, &state.config, &headers, &device_id)?;
         let tx = conn.transaction()?;
-        let target_member: Option<String> = tx
-            .query_row(
-                "SELECT member_id FROM devices WHERE device_id=?1",
-                params![device_id],
-                |r| r.get(0),
-            )
-            .optional()?;
-        let Some(member_id) = target_member else {
-            return Err(ApiError::NotFound("device not found".into()));
+        let member_id = match acl::revoke_device(&tx, &device_id, now)? {
+            RevokeDeviceOutcome::Revoked { member_id } => member_id,
+            RevokeDeviceOutcome::NotFound => {
+                return Err(ApiError::NotFound("device not found".into()))
+            }
+            RevokeDeviceOutcome::AlreadyRevoked => {
+                return Err(ApiError::NotFound("device already revoked".into()))
+            }
         };
-        let n = tx.execute(
-            "UPDATE devices SET revoked_at=?1 WHERE device_id=?2 AND revoked_at IS NULL",
-            params![fmt_ts(now), device_id],
-        )?;
-        if n == 0 {
-            return Err(ApiError::NotFound("device already revoked".into()));
-        }
         let update = projection::record_stream(
             &tx,
             Some(&member_id),
@@ -817,86 +808,26 @@ async fn admin_project_access(
     let _write = state.write_lock.lock().await;
     let conn = state.db.lock();
     let now = Utc::now();
-    let restricted_now = |conn: &rusqlite::Connection| -> Result<bool, ApiError> {
-        Ok(conn
-            .query_row(
-                "SELECT restricted FROM project_acl WHERE repository_id=?1",
-                params![repository_id],
-                |r| r.get::<_, i64>(0),
-            )
-            .optional()?
-            .unwrap_or(0)
-            != 0)
-    };
     match action {
-        "restrict" => {
-            conn.execute(
-                "INSERT INTO project_acl(repository_id, restricted, updated_at) VALUES(?1, 1, ?2)
-                 ON CONFLICT(repository_id) DO UPDATE SET restricted=1, updated_at=excluded.updated_at",
-                params![repository_id, fmt_ts(now)],
-            )?;
-        }
-        "open" | "unrestrict" => {
-            conn.execute(
-                "INSERT INTO project_acl(repository_id, restricted, updated_at) VALUES(?1, 0, ?2)
-                 ON CONFLICT(repository_id) DO UPDATE SET restricted=0, updated_at=excluded.updated_at",
-                params![repository_id, fmt_ts(now)],
-            )?;
-            conn.execute(
-                "DELETE FROM project_access WHERE repository_id=?1",
-                params![repository_id],
-            )?;
-        }
+        "restrict" => acl::restrict_project(&conn, &repository_id, now)?,
+        "open" | "unrestrict" => acl::open_project(&conn, &repository_id, now)?,
         "grant" | "revoke" => {
             let member_ref =
                 member_ref.ok_or_else(|| ApiError::BadRequest("member is required".into()))?;
             let member_id = auth::find_member_by_handle_or_id(&conn, member_ref)?
                 .ok_or_else(|| ApiError::NotFound("member not found".into()))?;
-            conn.execute(
-                "INSERT INTO project_acl(repository_id, restricted, updated_at) VALUES(?1, 1, ?2)
-                 ON CONFLICT(repository_id) DO UPDATE SET updated_at=excluded.updated_at",
-                params![repository_id, fmt_ts(now)],
-            )?;
             if action == "grant" {
-                conn.execute(
-                    "INSERT OR IGNORE INTO project_access(repository_id, member_id, granted_at) VALUES(?1,?2,?3)",
-                    params![repository_id, member_id, fmt_ts(now)],
-                )?;
+                acl::grant_project_access(&conn, &repository_id, &member_id, now)?;
             } else {
-                conn.execute(
-                    "DELETE FROM project_access WHERE repository_id=?1 AND member_id=?2",
-                    params![repository_id, member_id],
-                )?;
+                acl::revoke_project_access(&conn, &repository_id, &member_id)?;
             }
         }
         other => return Err(ApiError::BadRequest(format!("unknown action '{other}'"))),
     }
-    let members: Vec<String> = {
-        let mut stmt = conn.prepare(
-            "SELECT member_id FROM project_access WHERE repository_id=?1 ORDER BY member_id",
-        )?;
-        let rows = stmt.query_map(params![repository_id], |r| r.get::<_, String>(0))?;
-        rows.collect::<Result<Vec<_>, _>>()?
-    };
+    let access = acl::project_access(&conn, &repository_id)?;
     Ok(Json(json!({
         "repository_id": repository_id,
-        "restricted": restricted_now(&conn)?,
-        "members": members,
+        "restricted": access.restricted,
+        "members": access.members,
     })))
-}
-
-#[allow(dead_code)]
-fn _unused(_: WorkspaceStateAlias, _: WorktreeSnapshot, _: DeviceDescriptor, _: HashSet<String>) {}
-
-#[allow(dead_code)]
-type WorkspaceStateAlias = mypulse_protocol::WorkspaceState;
-
-#[allow(dead_code)]
-fn _unused_event(_: &ActivityEvent) -> Option<EventType> {
-    None
-}
-
-/// Convert an axum `Response` helper for tests.
-pub fn ok_response(body: Json<Value>) -> Response {
-    body.into_response()
 }

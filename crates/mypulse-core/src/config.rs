@@ -19,23 +19,9 @@ pub const DEFAULT_ROOT_CANDIDATES: [&str; 7] = [
     "github",
 ];
 
-/// Directories that are never scanned or watched by default.
-pub const DEFAULT_EXCLUDES: [&str; 11] = [
-    "node_modules",
-    ".venv",
-    "venv",
-    "__pycache__",
-    ".cache",
-    "datasets",
-    "checkpoints",
-    "outputs",
-    ".git/objects",
-    "target",
-    ".tox",
-];
-
-/// Longer exclude list entries containing `/` are relative path segments;
-/// single-segment entries match any directory name.
+/// Directories that are never scanned or watched, regardless of user config.
+/// Longer entries containing `/` are relative path segments; single-segment
+/// entries match any directory name.
 pub const BUILTIN_HARD_EXCLUDES: [&str; 9] = [
     "node_modules",
     ".venv",
@@ -47,6 +33,19 @@ pub const BUILTIN_HARD_EXCLUDES: [&str; 9] = [
     "outputs",
     ".git/objects",
 ];
+
+/// Additional excludes appended to the hard list for new configurations.
+/// Users can edit the combined `discovery.exclude` list in `config.toml`.
+const EXTRA_DEFAULT_EXCLUDES: [&str; 2] = ["target", ".tox"];
+
+/// Default exclude list derived from the hard excludes plus the extra defaults.
+pub fn default_excludes() -> Vec<String> {
+    BUILTIN_HARD_EXCLUDES
+        .iter()
+        .chain(EXTRA_DEFAULT_EXCLUDES.iter())
+        .map(|s| s.to_string())
+        .collect()
+}
 
 #[derive(Debug, Clone, Default, Serialize, Deserialize, PartialEq)]
 #[serde(default)]
@@ -164,7 +163,7 @@ impl Default for DiscoveryConfig {
     fn default() -> Self {
         DiscoveryConfig {
             roots: Vec::new(),
-            exclude: DEFAULT_EXCLUDES.iter().map(|s| s.to_string()).collect(),
+            exclude: default_excludes(),
             share_outside_roots: false,
             max_depth: 6,
             max_repositories: 500,

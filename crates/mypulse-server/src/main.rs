@@ -3,14 +3,14 @@
 
 use std::path::PathBuf;
 
-use anyhow::{bail, Context, Result};
+use anyhow::{bail, Result};
 use chrono::Utc;
 use clap::{Parser, Subcommand};
+use mypulse_server::acl::{self, RevokeDeviceOutcome};
 use mypulse_server::auth;
 use mypulse_server::config::ServerConfig;
 use mypulse_server::db::Db;
-use mypulse_server::projection::fmt_ts;
-use rusqlite::{params, OptionalExtension};
+use rusqlite::params;
 
 #[derive(Debug, Parser)]
 #[command(
@@ -312,14 +312,16 @@ async fn run() -> Result<()> {
                         }
                     }
                     DeviceCmd::Revoke { device } => {
-                        let n = conn.execute(
-                            "UPDATE devices SET revoked_at=?1 WHERE device_id=?2 AND revoked_at IS NULL",
-                            params![fmt_ts(Utc::now()), device],
-                        )?;
-                        if n == 0 {
-                            bail!("device '{device}' not found or already revoked");
+                        match acl::revoke_device(&conn, &device, Utc::now())? {
+                            RevokeDeviceOutcome::Revoked { .. } => {
+                                println!(
+                                    "Revoked device {device}. Its token is rejected immediately."
+                                );
+                            }
+                            RevokeDeviceOutcome::AlreadyRevoked | RevokeDeviceOutcome::NotFound => {
+                                bail!("device '{device}' not found or already revoked");
+                            }
                         }
-                        println!("Revoked device {device}. Its token is rejected immediately.");
                     }
                 },
                 Command::Project { cmd } => {
@@ -329,44 +331,21 @@ async fn run() -> Result<()> {
                     };
                     match cmd {
                         ProjectCmd::Restrict { repo } => {
-                            conn.execute(
-                                "INSERT INTO project_acl(repository_id, restricted, updated_at) VALUES(?1, 1, ?2)
-                                 ON CONFLICT(repository_id) DO UPDATE SET restricted=1, updated_at=excluded.updated_at",
-                                params![repo, fmt_ts(Utc::now())],
-                            )?;
+                            acl::restrict_project(&conn, &repo, Utc::now())?;
                             println!("Repository {repo} is now restricted to explicitly granted members.");
                         }
                         ProjectCmd::Open { repo } => {
-                            conn.execute(
-                                "INSERT INTO project_acl(repository_id, restricted, updated_at) VALUES(?1, 0, ?2)
-                                 ON CONFLICT(repository_id) DO UPDATE SET restricted=0, updated_at=excluded.updated_at",
-                                params![repo, fmt_ts(Utc::now())],
-                            )?;
-                            conn.execute(
-                                "DELETE FROM project_access WHERE repository_id=?1",
-                                params![repo],
-                            )?;
+                            acl::open_project(&conn, &repo, Utc::now())?;
                             println!("Repository {repo} is open to all team members.");
                         }
                         ProjectCmd::Grant { repo, member } => {
                             let member_id = resolve_member(&member)?;
-                            conn.execute(
-                                "INSERT INTO project_acl(repository_id, restricted, updated_at) VALUES(?1, 1, ?2)
-                                 ON CONFLICT(repository_id) DO UPDATE SET updated_at=excluded.updated_at",
-                                params![repo, fmt_ts(Utc::now())],
-                            )?;
-                            conn.execute(
-                                "INSERT OR IGNORE INTO project_access(repository_id, member_id, granted_at) VALUES(?1,?2,?3)",
-                                params![repo, member_id, fmt_ts(Utc::now())],
-                            )?;
+                            acl::grant_project_access(&conn, &repo, &member_id, Utc::now())?;
                             println!("Granted {member} ({member_id}) access to {repo}.");
                         }
                         ProjectCmd::Revoke { repo, member } => {
                             let member_id = resolve_member(&member)?;
-                            conn.execute(
-                                "DELETE FROM project_access WHERE repository_id=?1 AND member_id=?2",
-                                params![repo, member_id],
-                            )?;
+                            acl::revoke_project_access(&conn, &repo, &member_id)?;
                             println!("Revoked access for {member_id} on {repo}.");
                         }
                         ProjectCmd::List { repo } => {
@@ -402,12 +381,6 @@ async fn run() -> Result<()> {
                     }
                 }
             }
-            let _ = conn
-                .query_row("SELECT COUNT(*) FROM schema_migrations", [], |r| {
-                    r.get::<_, i64>(0)
-                })
-                .optional()
-                .context("schema check")?;
             Ok(())
         }
     }

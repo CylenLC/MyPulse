@@ -1,29 +1,17 @@
 //! Event ingestion, idempotency, state projection and activity/stream records.
 
-use chrono::{DateTime, SecondsFormat, Utc};
+use chrono::{DateTime, Utc};
 use mypulse_protocol::api::{ActivityItem, IngestStatus, StreamUpdate};
 use mypulse_protocol::events::*;
 use mypulse_protocol::models::{TestStatus, WorkSession};
-use mypulse_protocol::{parse_event, WorktreeSnapshot};
+use mypulse_protocol::parse_event;
 use rusqlite::{params, Connection, OptionalExtension, Transaction};
 use serde_json::{json, Value};
 use uuid::Uuid;
 
 use crate::error::ApiError;
 
-pub fn fmt_ts(dt: DateTime<Utc>) -> String {
-    dt.to_rfc3339_opts(SecondsFormat::Micros, true)
-}
-
-pub fn parse_ts(value: &str) -> Option<DateTime<Utc>> {
-    DateTime::parse_from_rfc3339(value)
-        .ok()
-        .map(|d| d.with_timezone(&Utc))
-}
-
-pub fn ts_us(dt: DateTime<Utc>) -> i64 {
-    dt.timestamp_micros()
-}
+pub use mypulse_protocol::time::{fmt_ts, parse_ts, ts_us};
 
 pub fn short_hash(hash: &str) -> String {
     hash.chars().take(7).collect()
@@ -424,15 +412,6 @@ pub struct ActivityDraft {
     pub summary: String,
     pub detail: Value,
 }
-
-/// `(kind, summary, detail, member_id, occurred_at)` for an activity entry.
-pub type ActivitySummary<'a> = (
-    &'static str,
-    String,
-    Value,
-    Option<&'a str>,
-    Option<DateTime<Utc>>,
-);
 
 #[allow(clippy::too_many_arguments)]
 pub fn record_activity(
@@ -1603,57 +1582,3 @@ pub fn ingest_snapshot(
     tx.commit()?;
     Ok(update)
 }
-
-/// Record a GitHub-sourced state change and optional activity entry in one
-/// transaction, returning the stream update to broadcast.
-pub fn record_github_change(
-    conn: &mut Connection,
-    repository_id: &str,
-    event_type: &str,
-    summary: Option<ActivitySummary<'_>>,
-) -> Result<StreamUpdate, ApiError> {
-    let now = Utc::now();
-    let tx = conn.transaction()?;
-    let mut activity = None;
-    if let Some((kind, summary_text, detail, member_id, occurred_at)) = summary {
-        let occurred = occurred_at.unwrap_or(now);
-        activity = Some(record_activity(
-            &tx,
-            &ActivityDraft {
-                kind,
-                summary: summary_text,
-                detail,
-            },
-            None,
-            member_id,
-            Some(repository_id),
-            None,
-            None,
-            event_type,
-            Some("github"),
-            occurred,
-            now,
-        )?);
-    }
-    let update = record_stream(
-        &tx,
-        None,
-        Some(repository_id),
-        StreamUpdate {
-            cursor: 0,
-            kind: "github".to_string(),
-            event_type: event_type.to_string(),
-            repository_id: Some(repository_id.to_string()),
-            workspace_id: None,
-            session_id: None,
-            member_id: activity.as_ref().and_then(|a| a.member_id.clone()),
-            activity,
-        },
-        now,
-    )?;
-    tx.commit()?;
-    Ok(update)
-}
-
-#[allow(dead_code)]
-fn _unused(_: WorktreeSnapshot, _: WorkSession) {}

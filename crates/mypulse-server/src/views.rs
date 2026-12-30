@@ -10,9 +10,7 @@ use mypulse_protocol::EventSource;
 use rusqlite::{params, Connection, OptionalExtension};
 
 use crate::auth::{is_online, Viewer};
-use crate::projection::{
-    fmt_ts, list_sessions, list_workspaces, parse_ts, SessionDbRow, WorkspaceDbRow,
-};
+use crate::projection::{list_sessions, list_workspaces, parse_ts, SessionDbRow, WorkspaceDbRow};
 
 // ---------------------------------------------------------------------------
 // ACL visibility
@@ -813,11 +811,4 @@ pub fn build_dashboard_state(
         overlaps,
         activity,
     }
-}
-
-#[allow(dead_code)]
-fn _unused(_: fn(&Connection, &Viewer) -> Vec<ActivityItem>) {}
-
-pub fn activity_timestamp(ts: DateTime<Utc>) -> String {
-    fmt_ts(ts)
 }

@@ -3,7 +3,7 @@
 //! Usage: `mypulse-export-schemas [OUTPUT_DIR] [--check]`
 
 use std::fs;
-use std::path::{Path, PathBuf};
+use std::path::PathBuf;
 
 use chrono::{DateTime, Utc};
 use mypulse_protocol::events::*;
@@ -650,20 +650,4 @@ fn main() {
             std::process::exit(1);
         }
     }
-}
-
-#[allow(dead_code)]
-fn _assert_types(
-    _: RepositoryView,
-    _: WorkspaceState,
-    _: WorkSession,
-    _: LocalRepository,
-    _: DeviceView,
-    _: MemberView,
-) {
-}
-
-#[allow(dead_code)]
-fn _schema_path(p: &Path) -> &Path {
-    p
 }

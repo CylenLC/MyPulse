@@ -66,7 +66,7 @@ Status legend: ✅ done and verified by automated tests or real measurements ·
 
 | ID | Task | Depends on | Acceptance criteria | Status |
 |---|---|---|---|---|
-| P5-1 | Unit + integration + e2e + fault-injection tests | P0–P4 | `cargo test --workspace` green | ✅ (74 tests incl. offline/crash/lost-ACK) |
+| P5-1 | Unit + integration + e2e + fault-injection tests | P0–P4 | `cargo test --workspace` green | ✅ (75 tests incl. offline/crash/lost-ACK) |
 | P5-2 | Performance measurement harness + report | P2, P3 | Recorded environment, method and real numbers | ✅ (`scripts/perf_measure.sh`, `scripts/load_test.py`, report) |
 | P5-3 | CI (fmt, clippy -D warnings, schema check, tests, release matrix, artifacts) | P5-1 | `.github/workflows/ci.yml` | ✅ configured; not executed on GitHub runners from this environment |
 | P5-4 | Install/uninstall scripts, example config, docs suite | P1-8 | scripts syntax-checked; docs cover deploy/onboarding/integrations/troubleshooting | ✅ |

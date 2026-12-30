@@ -471,10 +471,7 @@ pub fn handle_webhook(
     };
     let activity = handle_event(&tx, &ctx, event, payload)?;
     let event_type = format!("github.{event}");
-    let (update, _) = {
-        // record_github_change opens its own transaction; use a savepoint-free
-        // path by committing first is unsafe. Instead perform stream/activity
-        // writes directly here inside this transaction.
+    let update = {
         let mut activity_item = None;
         if let Some((kind, summary, detail, occurred_at, member_id)) = activity {
             let occurred = occurred_at.unwrap_or(now);
@@ -512,7 +509,7 @@ pub fn handle_webhook(
             },
             now,
         )?;
-        (update, ())
+        update
     };
     tx.commit()?;
     Ok(WebhookOutcome {

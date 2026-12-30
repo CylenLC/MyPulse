@@ -2,6 +2,7 @@
 //! `/api/v1/mypulse/*` contract, SQLite projection, SSE hub, GitHub webhook
 //! integration and the embedded Team Activity dashboard.
 
+pub mod acl;
 pub mod auth;
 pub mod config;
 pub mod dashboard;

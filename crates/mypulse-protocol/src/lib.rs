@@ -7,6 +7,7 @@ pub mod api;
 pub mod events;
 pub mod models;
 pub mod remote;
+pub mod time;
 
 pub use api::*;
 pub use events::*;

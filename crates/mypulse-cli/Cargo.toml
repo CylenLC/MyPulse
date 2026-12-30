@@ -13,7 +13,6 @@ path = "src/main.rs"
 mypulse-core = { path = "../mypulse-core" }
 mypulse-protocol = { path = "../mypulse-protocol" }
 anyhow.workspace = true
-chrono.workspace = true
 clap.workspace = true
 dirs.workspace = true
 reqwest.workspace = true
@@ -22,7 +21,6 @@ tokio.workspace = true
 toml.workspace = true
 tracing.workspace = true
 tracing-subscriber.workspace = true
-uuid.workspace = true
 
 [dev-dependencies]
 mypulse-server = { path = "../mypulse-server" }

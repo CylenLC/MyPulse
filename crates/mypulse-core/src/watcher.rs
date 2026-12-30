@@ -19,7 +19,6 @@ use tracing::{debug, warn};
 
 use crate::config::BUILTIN_HARD_EXCLUDES;
 use crate::discovery::{canonicalize_lenient, discover_target, is_under, validate_scan_root};
-use crate::git::GitState;
 use crate::runtime::WorkspaceRuntime;
 use crate::storage::WorkspaceRow;
 
@@ -758,6 +757,3 @@ pub fn workspace_path_for(rt: &WorkspaceRuntime, cwd: &Path) -> Option<Workspace
     }
     best
 }
-
-#[allow(dead_code)]
-fn _state_sanity(_: &GitState) {}
