@@ -845,7 +845,22 @@ main {
 }
 
 .share-toggle {
+  font: inherit;
+  font-size: 12px;
+  line-height: 1.2;
+  padding: 5px 10px;
+  border: 1px solid var(--border-strong);
+  border-radius: 999px;
+  background: transparent;
+  color: var(--text);
   cursor: pointer;
+  white-space: nowrap;
+  flex: 0 0 auto;
+}
+
+.share-toggle:hover:not(:disabled) {
+  border-color: var(--accent);
+  color: var(--accent);
 }
 
 .summary-list {
