@@ -34,6 +34,7 @@ fn make_env(configure: impl FnOnce(&mut AppConfig)) -> TestEnv {
     std::fs::create_dir_all(&root).unwrap();
     let mut config = AppConfig::default();
     config.discovery.roots = vec![root.clone()];
+    config.discovery.auto_scan_home = false;
     config.watcher.debounce_seconds = 1;
     configure(&mut config);
     let store = Arc::new(Store::open(&tmp.path().join("mypulse.db")).unwrap());
@@ -186,6 +187,7 @@ async fn discovers_repos_clones_worktrees_and_edge_cases() {
     let config = AppConfig {
         discovery: mypulse_core::config::DiscoveryConfig {
             roots: vec![root.clone()],
+            auto_scan_home: false,
             ..Default::default()
         },
         ..Default::default()
@@ -300,6 +302,7 @@ async fn discovers_repos_clones_worktrees_and_edge_cases() {
     let config2 = AppConfig {
         discovery: mypulse_core::config::DiscoveryConfig {
             roots: vec![root.clone()],
+            auto_scan_home: false,
             share_outside_roots: true,
             ..Default::default()
         },
@@ -356,6 +359,7 @@ async fn removed_and_moved_repositories_emit_removal_events() {
     let config = AppConfig {
         discovery: mypulse_core::config::DiscoveryConfig {
             roots: vec![root.clone()],
+            auto_scan_home: false,
             ..Default::default()
         },
         ..Default::default()
@@ -420,6 +424,7 @@ async fn missing_root_does_not_delete_registry() {
     let config = AppConfig {
         discovery: mypulse_core::config::DiscoveryConfig {
             roots: vec![root.clone()],
+            auto_scan_home: false,
             ..Default::default()
         },
         ..Default::default()
@@ -691,6 +696,7 @@ async fn linked_worktree_watched_via_common_dir() {
     let config = AppConfig {
         discovery: mypulse_core::config::DiscoveryConfig {
             roots: vec![root.clone()],
+            auto_scan_home: false,
             share_outside_roots: true,
             ..Default::default()
         },
@@ -1253,4 +1259,92 @@ async fn private_repository_is_not_uploaded_and_purges_pending_events() {
         )
         .unwrap();
     assert!(emitted.is_some());
+}
+
+#[tokio::test]
+async fn truncated_scan_budget_keeps_existing_repositories() {
+    let env = make_env(|_| {});
+    // Two levels down so the budget below stops before reaching it.
+    init_repo_with_commit(&env.root.join("nested").join("alpha")).unwrap();
+    discover_full(&env.rt).await;
+    let repos = env.store.list_repositories(false).unwrap();
+    assert_eq!(repos.len(), 1);
+
+    // A rerun with a directory budget of 1 cannot reach the repository; the
+    // incomplete scan must report truncation and must not remove anything.
+    let mut tight = (*env.rt.config).clone();
+    tight.discovery.max_scan_dirs = 1;
+    let rt_tight = mypulse_core::test_runtime(tight, env.store.clone());
+    let report = discover_full(&rt_tight).await;
+    assert!(report.truncated, "report: {report:?}");
+    assert!(report.dirs_scanned <= 1);
+    assert_eq!(report.repositories_removed, 0);
+    assert_eq!(report.worktrees_removed, 0);
+    assert_eq!(env.store.list_repositories(false).unwrap().len(), 1);
+    assert_eq!(env.store.list_workspaces(false).unwrap().len(), 1);
+    assert!(
+        report.errors.iter().any(|e| e.contains("scan budget")),
+        "report errors: {:?}",
+        report.errors
+    );
+}
+
+#[tokio::test]
+async fn new_repositories_default_to_private_and_explicit_choice_wins() {
+    // Fresh installations default new repositories to private: they are
+    // registered locally but nothing is queued or put in a snapshot.
+    let env = make_env(|cfg| {
+        cfg.sharing.default_visibility = "private".into();
+    });
+    init_repo_with_commit(&env.root.join("alpha")).unwrap();
+    discover_full(&env.rt).await;
+
+    let repos = env.store.list_repositories(false).unwrap();
+    assert_eq!(repos.len(), 1);
+    let repo = &repos[0];
+    assert_eq!(
+        env.store
+            .repo_visibility(&repo.repository_id)
+            .unwrap()
+            .as_deref(),
+        Some("private")
+    );
+    assert!(!env.rt.shares_repository(&repo.repository_id));
+    assert_eq!(env.store.pending_count().unwrap(), 0);
+    let snapshot = env.rt.build_snapshot().unwrap();
+    assert!(snapshot.repositories.is_empty());
+    assert!(snapshot.workspaces.is_empty());
+
+    // An explicit `share --team` decision is not overwritten by later
+    // discoveries that still have a private default.
+    env.store
+        .set_repo_visibility(&repo.repository_id, "team")
+        .unwrap();
+    discover_full(&env.rt).await;
+    assert_eq!(
+        env.store
+            .repo_visibility(&repo.repository_id)
+            .unwrap()
+            .as_deref(),
+        Some("team")
+    );
+    assert!(env.rt.shares_repository(&repo.repository_id));
+    let snapshot = env.rt.build_snapshot().unwrap();
+    assert_eq!(snapshot.repositories.len(), 1);
+    assert_eq!(snapshot.workspaces.len(), 1);
+
+    // Legacy configs (default team) keep the old behaviour: no row needed.
+    let env2 = make_env(|_| {});
+    init_repo_with_commit(&env2.root.join("beta")).unwrap();
+    discover_full(&env2.rt).await;
+    let repo2 = env2.store.list_repositories(false).unwrap().remove(0);
+    assert_eq!(
+        env2.store
+            .repo_visibility(&repo2.repository_id)
+            .unwrap()
+            .as_deref(),
+        Some("team")
+    );
+    assert!(env2.rt.shares_repository(&repo2.repository_id));
+    assert!(env2.store.pending_count().unwrap() > 0);
 }

@@ -4,7 +4,7 @@
 
 use std::collections::{BTreeMap, HashSet};
 use std::path::{Path, PathBuf};
-use std::time::Instant;
+use std::time::{Duration, Instant};
 
 use chrono::Utc;
 use mypulse_protocol::events::*;
@@ -13,7 +13,7 @@ use mypulse_protocol::EventContext;
 use serde::{Deserialize, Serialize};
 use uuid::Uuid;
 
-use crate::config::{AppConfig, BUILTIN_HARD_EXCLUDES};
+use crate::config::{AppConfig, DiscoveryConfig, BUILTIN_HARD_EXCLUDES, HOME_SCAN_SKIP_DIRS};
 use crate::git::{GitRunner, GitState, WorktreeInfo};
 use crate::runtime::WorkspaceRuntime;
 use crate::storage::{RepositoryRow, WorkspaceRow};
@@ -34,6 +34,11 @@ pub struct DiscoveryReport {
     pub events_emitted: usize,
     pub errors: Vec<String>,
     pub duration_ms: u64,
+    /// Directories visited by the discovery walk.
+    pub dirs_scanned: usize,
+    /// True when a scan budget (time, directory cap or repository cap) was
+    /// reached; removal reconciliation is skipped for incomplete scans.
+    pub truncated: bool,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -46,6 +51,152 @@ struct WalkResult {
     candidates: Vec<PathBuf>,
     errors: Vec<String>,
     failed_roots: Vec<PathBuf>,
+    dirs_scanned: usize,
+    truncated: bool,
+}
+
+/// Result of scanning one home directory for git repositories.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct HomeScan {
+    pub candidates: Vec<PathBuf>,
+    pub errors: Vec<String>,
+    pub dirs_scanned: usize,
+    pub truncated: bool,
+}
+
+#[derive(Debug, Clone)]
+struct WalkSpec {
+    path: PathBuf,
+    /// Home-directory walk: skip hidden / system / TCC-protected directories
+    /// and never treat the root itself as a repository.
+    home_mode: bool,
+}
+
+struct WalkBudget {
+    max_dirs: usize,
+    deadline: Option<Instant>,
+    dirs_scanned: usize,
+    truncated: bool,
+}
+
+impl WalkBudget {
+    fn new(max_dirs: usize, time_budget_ms: u64) -> Self {
+        WalkBudget {
+            max_dirs: max_dirs.max(1),
+            deadline: if time_budget_ms == 0 {
+                None
+            } else {
+                Some(Instant::now() + Duration::from_millis(time_budget_ms))
+            },
+            dirs_scanned: 0,
+            truncated: false,
+        }
+    }
+
+    fn exhausted(&mut self) -> bool {
+        if self.truncated {
+            return true;
+        }
+        if self.dirs_scanned >= self.max_dirs {
+            self.truncated = true;
+            return true;
+        }
+        if self.deadline.is_some_and(|d| Instant::now() >= d) {
+            self.truncated = true;
+            return true;
+        }
+        false
+    }
+}
+
+/// Scan a home directory for git repositories with the bounded auto-scan walk
+/// (hidden directories, system/TCC-protected directories, hard excludes and
+/// `CACHEDIR.TAG` directories are skipped; symlinks are never followed).
+pub fn scan_home_candidates(home: &Path, config: &DiscoveryConfig) -> HomeScan {
+    let walk = walk_roots(
+        vec![WalkSpec {
+            path: home.to_path_buf(),
+            home_mode: true,
+        }],
+        config.exclude.clone(),
+        config.max_depth,
+        config.max_repositories,
+        config.max_scan_dirs,
+        config.scan_time_budget_ms,
+    );
+    HomeScan {
+        candidates: walk.candidates,
+        errors: walk.errors,
+        dirs_scanned: walk.dirs_scanned,
+        truncated: walk.truncated,
+    }
+}
+
+/// True when an explicit root lies under the home directory in an area the
+/// home scan already covers (so the explicit walk would be redundant).
+fn covered_by_home(home: &Path, root: &Path, excludes: &[String]) -> bool {
+    let Ok(rel) = root.strip_prefix(home) else {
+        return false;
+    };
+    let components: Vec<String> = rel
+        .components()
+        .filter_map(|c| c.as_os_str().to_str().map(str::to_string))
+        .collect();
+    if components.is_empty() {
+        return false;
+    }
+    !components.iter().any(|name| {
+        name.starts_with('.')
+            || HOME_SCAN_SKIP_DIRS.contains(&name.as_str())
+            || is_excluded_dir(name, excludes)
+    })
+}
+
+struct ScanPlan {
+    home: Option<PathBuf>,
+    explicit: Vec<PathBuf>,
+    failed: Vec<PathBuf>,
+}
+
+/// Resolve which roots a full discovery should walk: validated explicit roots
+/// plus (when enabled) the canonical home directory for auto-scan.
+fn build_scan_plan(
+    configured_roots: &[PathBuf],
+    auto_scan_home: bool,
+    home_dir: Option<&Path>,
+    excludes: &[String],
+    report: &mut DiscoveryReport,
+) -> ScanPlan {
+    let (mut explicit, failed_norm) = normalized_roots(configured_roots, report);
+    let mut failed = failed_norm;
+    let mut home = None;
+    if auto_scan_home {
+        match home_dir.map(|h| (h, std::fs::canonicalize(h))) {
+            Some((_, Ok(canon))) if canon.is_dir() => {
+                explicit.retain(|root| !covered_by_home(&canon, root, excludes));
+                home = Some(canon);
+            }
+            Some((raw, _)) => {
+                failed.push(canonicalize_lenient(raw));
+                report.roots_failed.push(raw.display().to_string());
+                report.errors.push(format!(
+                    "home directory unavailable for auto scan: {}",
+                    raw.display()
+                ));
+            }
+            None => {
+                report.roots_failed.push("~".to_string());
+                report
+                    .errors
+                    .push("home directory unavailable for auto scan".to_string());
+            }
+        }
+    }
+    ScanPlan {
+        home,
+        explicit,
+        failed,
+    }
 }
 
 /// Canonicalize and validate a scan root. Refuses the filesystem root, the
@@ -163,21 +314,26 @@ fn normalized_roots(
 }
 
 fn walk_roots(
-    roots: Vec<PathBuf>,
+    roots: Vec<WalkSpec>,
     excludes: Vec<String>,
     max_depth: u32,
     max_repositories: usize,
+    max_scan_dirs: usize,
+    scan_time_budget_ms: u64,
 ) -> WalkResult {
     let mut result = WalkResult {
         candidates: Vec::new(),
         errors: Vec::new(),
         failed_roots: Vec::new(),
+        dirs_scanned: 0,
+        truncated: false,
     };
+    let mut budget = WalkBudget::new(max_scan_dirs, scan_time_budget_ms);
     let mut visited: HashSet<PathBuf> = HashSet::new();
     for root in roots {
-        visited.insert(root.clone());
+        visited.insert(root.path.clone());
         walk_dir(
-            &root,
+            &root.path,
             0,
             &excludes,
             max_depth,
@@ -185,14 +341,24 @@ fn walk_roots(
             &mut visited,
             &mut result,
             true,
+            root.home_mode,
+            &mut budget,
         );
         if result.candidates.len() >= max_repositories {
-            result.errors.push(format!(
-                "repository cap reached ({max_repositories}); remaining directories skipped"
-            ));
+            budget.truncated = true;
+            if result.errors.len() < 25 {
+                result.errors.push(format!(
+                    "repository cap reached ({max_repositories}); remaining directories skipped"
+                ));
+            }
+            break;
+        }
+        if budget.truncated {
             break;
         }
     }
+    result.dirs_scanned = budget.dirs_scanned;
+    result.truncated = budget.truncated;
     result
 }
 
@@ -206,20 +372,34 @@ fn walk_dir(
     visited: &mut HashSet<PathBuf>,
     result: &mut WalkResult,
     is_root: bool,
+    home_mode: bool,
+    budget: &mut WalkBudget,
 ) {
     if result.candidates.len() >= max_repositories {
         return;
     }
-    let has_git = dir.join(".git").symlink_metadata().is_ok();
-    if has_git {
-        result.candidates.push(dir.to_path_buf());
-        // Do not descend into repositories: submodules and nested worktrees
-        // are handled through `git worktree list`.
+    if home_mode && is_root {
+        // The home directory itself is never a repository candidate (e.g.
+        // dotfile repos); only its subdirectories are considered.
+        if depth >= max_depth {
+            return;
+        }
+    } else {
+        let has_git = dir.join(".git").symlink_metadata().is_ok();
+        if has_git {
+            result.candidates.push(dir.to_path_buf());
+            // Do not descend into repositories: submodules and nested worktrees
+            // are handled through `git worktree list`.
+            return;
+        }
+        if depth >= max_depth {
+            return;
+        }
+    }
+    if budget.exhausted() {
         return;
     }
-    if depth >= max_depth {
-        return;
-    }
+    budget.dirs_scanned += 1;
     let read = match std::fs::read_dir(dir) {
         Ok(r) => r,
         Err(e) => {
@@ -245,16 +425,21 @@ fn walk_dir(
         }
         let name = entry.file_name();
         let name = name.to_string_lossy();
+        if home_mode && (name.starts_with('.') || HOME_SCAN_SKIP_DIRS.contains(&name.as_ref())) {
+            continue;
+        }
         if is_excluded_dir(&name, excludes) {
             continue;
         }
         let child = entry.path();
+        // Cache directories opt out of generic scanning (CACHEDIR.TAG spec).
+        if home_mode && child.join("CACHEDIR.TAG").exists() {
+            continue;
+        }
         let canon = std::fs::canonicalize(&child).unwrap_or_else(|_| child.clone());
         if !visited.insert(canon) {
             continue;
         }
-        // Never cross filesystem boundaries into system volumes by accident,
-        // and skip hidden directories other than known worktree containers.
         walk_dir(
             &child,
             depth + 1,
@@ -264,7 +449,12 @@ fn walk_dir(
             visited,
             result,
             false,
+            home_mode,
+            budget,
         );
+        if budget.truncated || result.candidates.len() >= max_repositories {
+            return;
+        }
     }
 }
 
@@ -312,23 +502,64 @@ async fn run_discovery(
         ..Default::default()
     };
     let cfg: &AppConfig = &rt.config;
-    let (roots, failed_norm_roots) = normalized_roots(&cfg.discovery.roots, &mut report);
-    report.roots_scanned = roots.iter().map(|p| p.display().to_string()).collect();
+    let home_dir = dirs::home_dir();
+    let plan = build_scan_plan(
+        &cfg.discovery.roots,
+        cfg.discovery.auto_scan_home,
+        home_dir.as_deref(),
+        &cfg.discovery.exclude,
+        &mut report,
+    );
+    let roots = plan.explicit;
+    let failed_norm_roots = plan.failed;
+    // Roots that count as "authorized" for outside-root and removal checks:
+    // explicit roots plus the home directory when auto-scan is enabled.
+    let mut coverage_roots = roots.clone();
+    if let Some(home) = &plan.home {
+        coverage_roots.push(home.clone());
+    }
+    report.roots_scanned = coverage_roots
+        .iter()
+        .map(|p| p.display().to_string())
+        .collect();
 
     let walk = match mode {
         DiscoverMode::Full => {
-            let roots_clone = roots.clone();
+            let mut specs: Vec<WalkSpec> = Vec::new();
+            if let Some(home) = plan.home.clone() {
+                specs.push(WalkSpec {
+                    path: home,
+                    home_mode: true,
+                });
+            }
+            for root in &roots {
+                specs.push(WalkSpec {
+                    path: root.clone(),
+                    home_mode: false,
+                });
+            }
             let excludes = cfg.discovery.exclude.clone();
             let max_depth = cfg.discovery.max_depth;
             let max_repos = cfg.discovery.max_repositories;
+            let max_scan_dirs = cfg.discovery.max_scan_dirs;
+            let budget_ms = cfg.discovery.scan_time_budget_ms;
             tokio::task::spawn_blocking(move || {
-                walk_roots(roots_clone, excludes, max_depth, max_repos)
+                walk_roots(
+                    specs,
+                    excludes,
+                    max_depth,
+                    max_repos,
+                    max_scan_dirs,
+                    budget_ms,
+                )
             })
             .await
             .unwrap_or(WalkResult {
                 candidates: Vec::new(),
                 errors: vec!["walk task failed".into()],
                 failed_roots: Vec::new(),
+                dirs_scanned: 0,
+                truncated: true,
             })
         }
         DiscoverMode::Target { .. } => {
@@ -336,6 +567,8 @@ async fn run_discovery(
                 candidates: Vec::new(),
                 errors: Vec::new(),
                 failed_roots: Vec::new(),
+                dirs_scanned: 0,
+                truncated: false,
             };
             if let Some(raw) = start {
                 let dir = std::fs::canonicalize(raw).unwrap_or_else(|_| raw.to_path_buf());
@@ -351,6 +584,14 @@ async fn run_discovery(
         }
     };
     report.candidates = walk.candidates.len();
+    report.dirs_scanned = walk.dirs_scanned;
+    report.truncated = walk.truncated;
+    if walk.truncated {
+        report.errors.push(format!(
+            "scan budget reached ({} directories, {} ms); results may be incomplete and removals are skipped",
+            walk.dirs_scanned, cfg.discovery.scan_time_budget_ms
+        ));
+    }
     report.errors.extend(walk.errors);
     for root in &walk.failed_roots {
         report.roots_failed.push(root.display().to_string());
@@ -455,6 +696,14 @@ async fn run_discovery(
             report.errors.push(format!("store repository: {e}"));
             continue;
         }
+        // First discovery decides the default sharing visibility for this
+        // repository (an explicit choice made with `mypulse share` is kept).
+        if let Err(e) = rt
+            .store
+            .ensure_repo_visibility(&repository_id, cfg.sharing.default_visibility())
+        {
+            report.errors.push(format!("store repository sharing: {e}"));
+        }
         seen_repo_ids.insert(local_repository_id.clone());
 
         // Build worktree plans.
@@ -497,7 +746,7 @@ async fn run_discovery(
             if state.head_commit.is_none() {
                 state.head_commit = wt.head.clone();
             }
-            let mut outside_roots = !roots.iter().any(|r| is_under(&canonical, r));
+            let mut outside_roots = !coverage_roots.iter().any(|r| is_under(&canonical, r));
             if let (DiscoverMode::Target { explicit: true }, Some(target)) = (mode, &target_canon) {
                 if target.starts_with(&canonical) {
                     outside_roots = false;
@@ -516,7 +765,7 @@ async fn run_discovery(
             let canonical =
                 std::fs::canonicalize(&group.toplevel).unwrap_or_else(|_| group.toplevel.clone());
             let canonical_path = canonical.to_string_lossy().to_string();
-            let mut outside_roots = !roots.iter().any(|r| is_under(&canonical, r));
+            let mut outside_roots = !coverage_roots.iter().any(|r| is_under(&canonical, r));
             if let (DiscoverMode::Target { explicit: true }, Some(target)) = (mode, &target_canon) {
                 if target.starts_with(&canonical) {
                     outside_roots = false;
@@ -654,8 +903,10 @@ async fn run_discovery(
         }
     }
 
-    // Reconciliation removals apply only to full scans.
-    if mode == DiscoverMode::Full {
+    // Reconciliation removals apply only to complete full scans; a truncated
+    // scan (time/directory/repository budget) must never mark unseen
+    // repositories or worktrees as removed.
+    if mode == DiscoverMode::Full && !walk.truncated {
         let mut failed_canon: Vec<PathBuf> = walk
             .failed_roots
             .iter()
@@ -687,7 +938,10 @@ async fn run_discovery(
                     if rt.shares_workspace(&ws) {
                         let reason = if !Path::new(&ws.path).exists() {
                             RemovalReason::Deleted
-                        } else if !roots.iter().any(|r| is_under(Path::new(&ws.path), r)) {
+                        } else if !coverage_roots
+                            .iter()
+                            .any(|r| is_under(Path::new(&ws.path), r))
+                        {
                             RemovalReason::Excluded
                         } else {
                             RemovalReason::MissingFromScan
@@ -726,7 +980,7 @@ async fn run_discovery(
                     {
                         let reason = if !Path::new(&repo.main_path).exists() {
                             RemovalReason::Deleted
-                        } else if !roots
+                        } else if !coverage_roots
                             .iter()
                             .any(|r| is_under(Path::new(&repo.main_path), r))
                         {
@@ -783,3 +1037,175 @@ fn emit(
 
 /// Convenience: the git runner type used by discovery (re-exported for tests).
 pub type DiscoveryGitRunner = GitRunner;
+
+#[cfg(test)]
+mod home_scan_tests {
+    use super::*;
+
+    fn mk_git_repo(dir: &Path) {
+        std::fs::create_dir_all(dir.join(".git")).unwrap();
+    }
+
+    fn mk_git_file_repo(dir: &Path) {
+        std::fs::create_dir_all(dir).unwrap();
+        std::fs::write(dir.join(".git"), "gitdir: /tmp/fake-worktree\n").unwrap();
+    }
+
+    fn build_home(tag: &str) -> PathBuf {
+        let home = std::env::temp_dir().join(format!("mypulse-home-{tag}-{}", Uuid::new_v4()));
+        // Home itself is a git repo (dotfiles): must not be a candidate.
+        mk_git_repo(&home);
+        // Normal repositories at different depths; one uses a `.git` file.
+        mk_git_repo(&home.join("work/alpha"));
+        mk_git_file_repo(&home.join("work/gamma"));
+        mk_git_repo(&home.join("work/team/beta"));
+        // Skipped areas.
+        mk_git_repo(&home.join("work/node_modules/dep"));
+        mk_git_repo(&home.join("work/target/build"));
+        mk_git_repo(&home.join(".hidden/repo"));
+        mk_git_repo(&home.join("Library/caches/repo"));
+        mk_git_repo(&home.join("Documents/repo"));
+        mk_git_repo(&home.join("Downloads/repo"));
+        // CACHEDIR.TAG directory.
+        mk_git_repo(&home.join("cached/repo"));
+        std::fs::write(
+            home.join("cached/CACHEDIR.TAG"),
+            "Signature: 8a477f597d28d172789f06886806bc55\n",
+        )
+        .unwrap();
+        // Too deep for the default max depth (6).
+        mk_git_repo(&home.join("deep/a/b/c/d/e/f/repo"));
+        // Symlink loop / duplicate must never be followed.
+        #[cfg(unix)]
+        std::os::unix::fs::symlink(home.join("work/alpha"), home.join("work/linked")).unwrap();
+        home
+    }
+
+    fn relative_candidates(home: &Path, scan: &HomeScan) -> Vec<String> {
+        let mut names: Vec<String> = scan
+            .candidates
+            .iter()
+            .map(|p| {
+                p.strip_prefix(home)
+                    .unwrap_or(p)
+                    .to_string_lossy()
+                    .replace('\\', "/")
+            })
+            .collect();
+        names.sort();
+        names
+    }
+
+    #[test]
+    fn home_scan_finds_repos_and_skips_noise() {
+        let home = build_home("scan");
+        let cfg = DiscoveryConfig::default();
+        assert!(cfg.auto_scan_home);
+        let scan = scan_home_candidates(&home, &cfg);
+        assert!(!scan.truncated, "errors: {:?}", scan.errors);
+        assert_eq!(
+            relative_candidates(&home, &scan),
+            vec!["work/alpha", "work/gamma", "work/team/beta"]
+        );
+        assert!(scan.dirs_scanned > 0);
+        let _ = std::fs::remove_dir_all(&home);
+    }
+
+    #[test]
+    fn home_scan_respects_depth_and_budgets() {
+        let home = build_home("budget");
+        let cfg = DiscoveryConfig::default();
+
+        // max_depth 2 reaches ~/work/<repo> but not ~/work/team/<repo>.
+        let mut shallow = cfg.clone();
+        shallow.max_depth = 2;
+        let scan = scan_home_candidates(&home, &shallow);
+        assert_eq!(
+            relative_candidates(&home, &scan),
+            vec!["work/alpha", "work/gamma"]
+        );
+
+        // Directory budget stops the walk and flags truncation.
+        let mut tiny = cfg.clone();
+        tiny.max_scan_dirs = 1;
+        let scan = scan_home_candidates(&home, &tiny);
+        assert!(scan.truncated);
+        assert!(scan.dirs_scanned <= 1);
+        assert!(scan.candidates.len() < 3);
+
+        // Repository cap truncates as well.
+        let mut capped = cfg.clone();
+        capped.max_repositories = 1;
+        let scan = scan_home_candidates(&home, &capped);
+        assert!(scan.truncated);
+        assert_eq!(scan.candidates.len(), 1);
+        let _ = std::fs::remove_dir_all(&home);
+    }
+
+    #[test]
+    fn scan_plan_combines_home_and_explicit_roots() {
+        let home = build_home("plan");
+        let work = home.join("work");
+        let docs = home.join("Documents").join("repo");
+        mk_git_repo(&docs);
+        let outside = tempfile::tempdir().unwrap();
+        let excludes = DiscoveryConfig::default().exclude;
+
+        assert!(covered_by_home(&home, &work, &excludes));
+        assert!(covered_by_home(&home, &home.join("work/alpha"), &excludes));
+        assert!(!covered_by_home(&home, &docs, &excludes));
+        assert!(!covered_by_home(
+            &home,
+            &home.join(".hidden/repo"),
+            &excludes
+        ));
+        assert!(!covered_by_home(
+            &home,
+            &home.join("work/node_modules/dep"),
+            &excludes
+        ));
+        assert!(!covered_by_home(&home, outside.path(), &excludes));
+
+        // Explicit ~/work is dropped (covered by home scan); ~/Documents and
+        // an outside path are kept as extra roots.
+        let mut report = DiscoveryReport::default();
+        let plan = build_scan_plan(
+            &[work.clone(), docs.clone(), outside.path().to_path_buf()],
+            true,
+            Some(&home),
+            &excludes,
+            &mut report,
+        );
+        let home_canon = std::fs::canonicalize(&home).unwrap();
+        assert_eq!(plan.home.as_deref(), Some(home_canon.as_path()));
+        assert_eq!(plan.explicit.len(), 2);
+        assert!(plan
+            .explicit
+            .contains(&std::fs::canonicalize(&docs).unwrap()));
+        assert!(!plan
+            .explicit
+            .contains(&std::fs::canonicalize(&work).unwrap()));
+
+        // Auto-scan off: explicit roots only, no home.
+        let mut report2 = DiscoveryReport::default();
+        let plan2 = build_scan_plan(
+            std::slice::from_ref(&work),
+            false,
+            Some(&home),
+            &excludes,
+            &mut report2,
+        );
+        assert!(plan2.home.is_none());
+        assert_eq!(plan2.explicit, vec![std::fs::canonicalize(&work).unwrap()]);
+
+        // Auto-scan on but home unavailable: reported, no panic, nothing lost.
+        let mut report3 = DiscoveryReport::default();
+        let missing = home.join("missing-home");
+        let plan3 = build_scan_plan(&[], true, Some(&missing), &excludes, &mut report3);
+        assert!(plan3.home.is_none());
+        assert!(!report3.roots_failed.is_empty());
+        assert!(!report3.errors.is_empty());
+
+        let _ = std::fs::remove_dir_all(&home);
+    }
+}

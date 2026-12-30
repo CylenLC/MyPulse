@@ -115,10 +115,7 @@ fn mypulse_core_version() -> &'static str {
 
 /// Trimmed, non-empty query parameter.
 fn trimmed_query<'a>(query: &'a HashMap<String, String>, key: &str) -> Option<&'a str> {
-    query
-        .get(key)
-        .map(|s| s.trim())
-        .filter(|s| !s.is_empty())
+    query.get(key).map(|s| s.trim()).filter(|s| !s.is_empty())
 }
 
 /// Trimmed, non-empty string field of a JSON object.
@@ -1063,7 +1060,11 @@ async fn auth_github_callback(
         ));
     }
     let client_id = state.config.github_client_id.as_deref().unwrap_or_default();
-    let client_secret = state.config.github_client_secret.as_deref().unwrap_or_default();
+    let client_secret = state
+        .config
+        .github_client_secret
+        .as_deref()
+        .unwrap_or_default();
     if let Some(err) = query.get("error") {
         return Err(ApiError::BadRequest(format!(
             "GitHub authorization failed: {err}"

@@ -188,6 +188,7 @@ fn write_client_config(home: &Path, root: &Path, base: &str) {
     let mut cfg = AppConfig::default();
     cfg.server.url = base.to_string();
     cfg.discovery.roots = vec![root.to_path_buf()];
+    cfg.discovery.auto_scan_home = false;
     cfg.watcher.debounce_seconds = 1;
     cfg.watcher.max_watched_workspaces = 50;
     cfg.sync.flush_window_seconds = 0;
@@ -963,6 +964,28 @@ async fn two_members_real_repos_end_to_end() {
         .unwrap();
     let visible: Value = resp.json().await.unwrap();
     assert_eq!(visible["repositories"].as_array().unwrap().len(), 3);
+
+    // --- Bulk sharing switches ---
+    let v = cli_json(&home_b, &root_b, &["share", "--all-private", "--json"]);
+    assert_eq!(v["visibility"], "private");
+    assert!(v["updated"].as_u64().unwrap() >= 2, "{v}");
+    let after = cli_json(&home_b, &root_b, &["share", "--json"]);
+    assert!(after["repositories"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .all(|r| r["visibility"] == "private" && r["shared"] == false));
+    let v = cli_json(&home_b, &root_b, &["share", "--all-team", "--json"]);
+    assert_eq!(v["visibility"], "team");
+    let after = cli_json(&home_b, &root_b, &["share", "--json"]);
+    assert!(after["repositories"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .all(|r| r["visibility"] == "team" && r["shared"] == true));
+    // Conflicting bulk/selector options are rejected.
+    let bad = cli(&home_b, &root_b, &["share", "gamma", "--all-team"]);
+    assert!(!bad.status.success());
 
     // --- AI summary configuration (local only; no provider is called here) ---
     let ai = cli_json(&home_a, &root_a, &["ai", "status", "--json"]);

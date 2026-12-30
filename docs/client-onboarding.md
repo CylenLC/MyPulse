@@ -31,21 +31,39 @@ mypulse init --server https://pulse.example.com --no-login
 mypulse login            # opens the browser for GitHub sign-in
 ```
 
-`init` detects common development directories (`~/Projects`, `~/Developer`,
-`~/source_code`, `~/workspace`, `~/repos`, `~/code`, `~/github`), asks you to
-confirm them (use `--yes` in scripts, or pass `--roots DIR1,DIR2` to choose
-explicitly), writes `config.toml`, creates the local SQLite database and
-registers this device (storing the device credential in the macOS Keychain /
-Linux Secret Service, or a 0600 file fallback). It never stores credentials in
-`config.toml` and never prints the device token.
+On a fresh install `init` also sets `sharing.default_visibility = private`: every
+newly discovered repository stays on this device (no events uploaded) until you
+share it. When run interactively it lists how many git repositories were found
+and asks once whether to share them all; non-interactive runs default to
+private unless `--share-all` is passed (use `--yes --share-all` in automation).
 
-Add or exclude directories later:
+`init` enables home-directory auto-scan (`discovery.auto_scan_home = true`):
+the daemon walks your home directory with a bounded budget (depth 6, 50k
+directories, 2 s soft limit) and finds every git repository — no folder names
+need to be configured. Hidden directories, `node_modules`/`target`-style
+excludes, `CACHEDIR.TAG` directories and system/TCC-protected folders
+(`Library`, `Applications`, `Music`, `Movies`, `Pictures`, `Public`,
+`Desktop`, `Documents`, `Downloads`) are skipped. `init` then writes
+`config.toml`, creates the local SQLite database and registers this device
+(storing the device credential in the macOS Keychain / Linux Secret Service,
+or a 0600 file fallback). It never stores credentials in `config.toml` and
+never prints the device token.
+
+Optional extra directories (external drives, or an explicit opt-in to a
+skipped folder) and excludes:
 
 ```sh
-mypulse config set discovery.roots ~/Projects,~/work/clients
+mypulse config set discovery.roots /Volumes/Work/projects   # extra explicit roots only
+mypulse config set discovery.auto_scan_home false           # opt out of home scan
+mypulse config set discovery.max_scan_dirs 50000
+mypulse config set discovery.scan_time_budget_ms 2000
 mypulse config set discovery.exclude "node_modules,datasets,checkpoints,my-huge-data"
-mypulse restart   # configuration changes apply after restart
+mypulse discover   # see scanned roots and directories visited
+mypulse restart    # configuration changes apply after restart
 ```
+
+When a scan budget is reached, discovery reports `truncated` and skips
+repository removal until a complete scan succeeds.
 
 ## 3. Run automatically in the background
 
@@ -110,7 +128,13 @@ Repositories are shared with the team by default. Keep a repository private
 mypulse share                       # list repositories and their visibility
 mypulse share my-app --private      # private on this device + server visibility (owner only)
 mypulse share my-app --team         # share with the team again
+mypulse share --all-private         # every discovered repository private
+mypulse share --all-team            # share everything
+mypulse config set sharing.default_visibility private   # default for new repositories
 ```
+
+Fresh installs default new repositories to `private`; older config files without
+a `[sharing]` section keep the legacy `team` default.
 
 Only the repository owner (the member who first reported it) or an admin can
 change the server-side visibility; the local switch always applies immediately.

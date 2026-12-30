@@ -12,9 +12,16 @@ url = "https://pulse.example.com"
 name = "alice-macbook"
 
 [discovery]
-# Directories you explicitly authorize MyPulse to scan and watch.
-# `mypulse init` proposes detected defaults (~/Projects, ~/Developer, ~/code, ...).
-roots = ["/Users/alice/Projects", "/Users/alice/code"]
+# Automatically find git repositories under your home directory (bounded walk;
+# hidden directories, system folders and TCC-protected folders such as
+# Documents/Downloads/Desktop are skipped). No directory names need to be set.
+auto_scan_home = true
+# Optional EXTRA directories to scan (e.g. an external drive, or a folder that
+# the automatic home scan skips). Explicit roots cannot be the home directory.
+roots = ["/Volumes/Work/Projects"]
+# Budgets for one discovery walk: directories visited and soft time limit (ms).
+max_scan_dirs = 50000
+scan_time_budget_ms = 2000
 # Directory names skipped during scanning and watching (relative entries with
 # "/" are handled implicitly: .git/objects is never watched).
 exclude = [
@@ -41,6 +48,12 @@ repository_reconcile_minutes = 15
 # Per-command git timeout and global concurrent git subprocess budget.
 git_timeout_seconds = 5
 max_concurrent_git = 3
+
+[sharing]
+# Visibility applied to newly discovered repositories: "private" (not uploaded
+# until shared with `mypulse share <repo> --team`) or "team". A fresh
+# `mypulse init` writes "private"; older configs without this section stay "team".
+default_visibility = "private"
 
 [privacy]
 # Share relative paths of changed files (absolute paths are never shared).

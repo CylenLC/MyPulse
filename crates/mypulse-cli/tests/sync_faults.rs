@@ -161,6 +161,7 @@ async fn setup_client(base: &str, handle: &str) -> (ClientEnv, DaemonGuard) {
     let mut cfg = AppConfig::default();
     cfg.server.url = base.to_string();
     cfg.discovery.roots = vec![root.clone()];
+    cfg.discovery.auto_scan_home = false;
     cfg.watcher.debounce_seconds = 1;
     cfg.sync.flush_window_seconds = 0;
     cfg.sync.heartbeat_seconds = 3;

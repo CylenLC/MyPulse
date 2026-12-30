@@ -315,6 +315,7 @@ async fn handle_ipc(ctx: Arc<DaemonCtx>, req: IpcRequest) -> IpcResponse {
         "repositories" => list_repositories_json(&ctx),
         "sharing.list" => sharing_list_json(&ctx),
         "sharing.set" => sharing_set_json(&ctx, params).await,
+        "sharing.set_all" => sharing_set_all_json(&ctx, params).await,
         "worktrees" => list_worktrees_json(&ctx),
         "sessions" => list_sessions_json(
             &ctx,
@@ -680,6 +681,13 @@ async fn sharing_set_json(ctx: &DaemonCtx, params: Value) -> Result<Value> {
                 .await
             {
                 Ok(resp) if resp.status().is_success() => server_synced = true,
+                Ok(resp) if resp.status().as_u16() == 404 => {
+                    // Never uploaded (e.g. it was private from discovery): it
+                    // will be created with the right visibility on next sync.
+                    server_note =
+                        "repository is not on the server yet; it will sync with this visibility"
+                            .to_string();
+                }
                 Ok(resp) if resp.status().as_u16() == 401 || resp.status().as_u16() == 403 => {
                     server_note = format!(
                         "server refused (HTTP {}): only the repository owner can change server visibility",
@@ -701,6 +709,78 @@ async fn sharing_set_json(ctx: &DaemonCtx, params: Value) -> Result<Value> {
         "shared": visibility != "private",
         "purged_events": purged,
         "server_synced": server_synced,
+        "server_note": server_note,
+    }))
+}
+
+/// Apply one visibility to every discovered repository (local-first, then a
+/// best-effort server update for each repository).
+async fn sharing_set_all_json(ctx: &DaemonCtx, params: Value) -> Result<Value> {
+    let visibility = params
+        .get("visibility")
+        .and_then(|v| v.as_str())
+        .unwrap_or("");
+    if visibility != "private" && visibility != "team" {
+        bail!("visibility must be 'private' or 'team'");
+    }
+    let repos = ctx.rt.store.list_repositories(false)?;
+    let mut updated = 0usize;
+    let mut purged = 0usize;
+    for repo in &repos {
+        ctx.rt
+            .store
+            .set_repo_visibility(&repo.repository_id, visibility)?;
+        updated += 1;
+        if visibility == "private" {
+            purged += ctx
+                .rt
+                .store
+                .purge_pending_events_for_repository(&repo.repository_id)?;
+        }
+    }
+    ctx.rt.request_watch_refresh();
+    ctx.rt.request_snapshot();
+    ctx.rt.wake_sync();
+
+    let mut server_synced = 0usize;
+    let mut server_failed = 0usize;
+    let mut server_note = String::new();
+    match auth::load_credentials(&ctx.paths)? {
+        None => server_note = "not logged in; changes applied locally".to_string(),
+        Some(creds) => {
+            let client = auth::http_client(&ctx.rt.config)?;
+            for repo in &repos {
+                let url = auth::endpoint(
+                    &creds.server_url,
+                    &format!("/api/v1/mypulse/repositories/{}", repo.repository_id),
+                );
+                match client
+                    .patch(&url)
+                    .bearer_auth(&creds.access_token)
+                    .json(&json!({"visibility": visibility}))
+                    .send()
+                    .await
+                {
+                    Ok(resp) if resp.status().is_success() => server_synced += 1,
+                    // Not on the server yet (e.g. previously private): fine.
+                    Ok(resp) if resp.status().as_u16() == 404 => {}
+                    Ok(_) | Err(_) => server_failed += 1,
+                }
+            }
+            if server_failed > 0 {
+                server_note = format!(
+                    "{server_failed} repository server updates were refused or unreachable (only the repository owner can change server visibility)"
+                );
+            }
+        }
+    }
+
+    Ok(json!({
+        "visibility": visibility,
+        "updated": updated,
+        "purged_events": purged,
+        "server_synced": server_synced,
+        "server_failed": server_failed,
         "server_note": server_note,
     }))
 }
