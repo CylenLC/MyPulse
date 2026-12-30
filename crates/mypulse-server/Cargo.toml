@@ -30,4 +30,5 @@ tracing-subscriber.workspace = true
 uuid.workspace = true
 
 [dev-dependencies]
+mypulse-test-support = { path = "../mypulse-test-support" }
 tempfile.workspace = true

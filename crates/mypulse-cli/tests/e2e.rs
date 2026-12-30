@@ -248,6 +248,7 @@ async fn two_members_real_repos_end_to_end() {
             github_poll_seconds: 900,
             offline_timeout_seconds: 180,
             public_url: None,
+            ..ServerConfig::default()
         };
         mypulse_server::start(cfg).await.unwrap()
     };
@@ -889,6 +890,138 @@ async fn two_members_real_repos_end_to_end() {
         .unwrap();
     let visible: Value = resp.json().await.unwrap();
     assert_eq!(visible["repositories"].as_array().unwrap().len(), 3);
+
+    // --- Repository sharing switch (CLI -> local privacy + server visibility) ---
+    let b_share = cli_json(&home_b, &root_b, &["share", "--json"]);
+    let b_items = b_share["repositories"].as_array().unwrap();
+    assert!(!b_items.is_empty());
+    assert!(b_items.iter().all(|r| r["visibility"] == "team"));
+    let listed = cli_ok(&home_b, &root_b, &["share"]);
+    assert!(
+        listed.contains("gamma") && listed.contains("team"),
+        "{listed}"
+    );
+
+    let out = cli_ok(&home_b, &root_b, &["share", "gamma", "--private"]);
+    assert!(
+        out.contains("private") && out.contains("Server visibility updated"),
+        "{out}"
+    );
+    let after = cli_json(&home_b, &root_b, &["share", "--json"]);
+    let gamma_share = after["repositories"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|r| r["name"] == "gamma")
+        .unwrap();
+    assert_eq!(gamma_share["visibility"], "private");
+    assert_eq!(gamma_share["shared"], false);
+
+    // Server flips visibility synchronously and hides it from other members.
+    let state = harness.state().await;
+    let gamma_repo = state["repositories"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|r| r["name"] == "gamma")
+        .unwrap()
+        .clone();
+    assert_eq!(gamma_repo["visibility"], "private");
+    let bob_id = state["members"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|m| m["member"]["handle"] == "bob")
+        .unwrap()["member"]["id"]
+        .clone();
+    assert_eq!(gamma_repo["owner_member_id"], bob_id);
+    let resp = harness
+        .http
+        .get(format!("{}/api/v1/mypulse/repositories", base))
+        .bearer_auth(&alice_token)
+        .send()
+        .await
+        .unwrap();
+    let visible: Value = resp.json().await.unwrap();
+    let names: Vec<&str> = visible["repositories"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|r| r["name"].as_str().unwrap())
+        .collect();
+    assert!(!names.contains(&"gamma"), "private repo leaked: {names:?}");
+
+    // Switching back to team restores visibility for other members.
+    let out = cli_ok(&home_b, &root_b, &["share", "gamma", "--team"]);
+    assert!(out.contains("shared with the team"), "{out}");
+    let resp = harness
+        .http
+        .get(format!("{}/api/v1/mypulse/repositories", base))
+        .bearer_auth(&alice_token)
+        .send()
+        .await
+        .unwrap();
+    let visible: Value = resp.json().await.unwrap();
+    assert_eq!(visible["repositories"].as_array().unwrap().len(), 3);
+
+    // --- AI summary configuration (local only; no provider is called here) ---
+    let ai = cli_json(&home_a, &root_a, &["ai", "status", "--json"]);
+    assert_eq!(ai["enabled"], false);
+    assert_eq!(ai["provider"], "anthropic");
+    assert_eq!(ai["model"], "claude-opus-5-6");
+    assert_eq!(ai["key_configured"], false);
+    assert_eq!(ai["api_key_source"], "none");
+    cli_ok(
+        &home_a,
+        &root_a,
+        &["ai", "set-key", "--key", "sk-ant-e2e-test-key"],
+    );
+    let ai = cli_json(&home_a, &root_a, &["ai", "status", "--json"]);
+    assert_eq!(ai["key_configured"], true);
+    assert_eq!(ai["api_key_source"], "file");
+    let config_text = std::fs::read_to_string(home_a.join("config.toml")).unwrap();
+    assert!(
+        !config_text.contains("sk-ant-e2e-test-key"),
+        "API key must never be written to config.toml"
+    );
+    let key_file = std::fs::read_to_string(home_a.join("ai_credentials.json")).unwrap();
+    assert!(key_file.contains("sk-ant-e2e-test-key"));
+    cli_ok(
+        &home_a,
+        &root_a,
+        &[
+            "ai",
+            "set-key",
+            "--key",
+            "sk-openai-e2e-key",
+            "--provider",
+            "openai",
+        ],
+    );
+    let ai = cli_json(&home_a, &root_a, &["ai", "status", "--json"]);
+    assert_eq!(ai["api_key_source"], "file");
+    cli_ok(&home_a, &root_a, &["ai", "clear-key"]);
+    let ai = cli_json(&home_a, &root_a, &["ai", "status", "--json"]);
+    assert_eq!(ai["key_configured"], false);
+    cli_ok(
+        &home_a,
+        &root_a,
+        &["ai", "clear-key", "--provider", "openai"],
+    );
+    cli_ok(
+        &home_a,
+        &root_a,
+        &["config", "set", "ai.model", "claude-sonnet-5-6"],
+    );
+    assert_eq!(
+        cli_ok(&home_a, &root_a, &["config", "get", "ai.model"]).trim(),
+        "claude-sonnet-5-6"
+    );
+    cli_ok(&home_a, &root_a, &["config", "set", "ai.model", ""]);
+    assert_eq!(
+        cli_ok(&home_a, &root_a, &["config", "get", "ai.model"]).trim(),
+        "claude-opus-5-6"
+    );
 
     // --- Doctor and pause/resume ---
     let report = cli_json(&home_a, &root_a, &["doctor", "--json"]);

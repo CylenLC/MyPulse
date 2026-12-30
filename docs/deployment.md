@@ -23,6 +23,7 @@ install -m 755 target/release/mypulse target/release/mypulse-daemon ~/.local/bin
 | `MYPULSE_DASHBOARD_TOKEN` | Requires this token for dashboard/read endpoints (`Bearer` or `?token=`) | unset (open reads — trusted networks only) |
 | `MYPULSE_GITHUB_WEBHOOK_SECRET` | HMAC-SHA256 secret for `/api/v1/mypulse/github/webhook` | unset (webhook disabled) |
 | `MYPULSE_GITHUB_TOKEN` + `MYPULSE_GITHUB_REPOS` | Optional REST polling fallback (comma-separated `owner/name`) | unset |
+| `MYPULSE_GITHUB_CLIENT_ID` + `MYPULSE_GITHUB_CLIENT_SECRET` | Enable GitHub OAuth sign-in (dashboard + `mypulse login`). Register an OAuth App with callback `https://<host>/auth/github/callback` | unset (sign-in disabled) |
 | `MYPULSE_GITHUB_POLL_SECONDS` | Polling interval | `900` |
 | `MYPULSE_OFFLINE_TIMEOUT_SECONDS` | Device online threshold | `180` |
 | `MYPULSE_PUBLIC_URL` | Printed webhook base URL | request base URL |

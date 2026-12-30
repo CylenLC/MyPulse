@@ -6,7 +6,7 @@ use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 use uuid::Uuid;
 
-use crate::events::{ActivityEvent, DeviceStateSnapshotPayload, EventSource};
+use crate::events::{ActivityEvent, DeviceStateSnapshotPayload, EventSource, SummaryScope};
 use crate::models::{DeviceView, MemberView, RepositoryView, WorkSession, WorkspaceState};
 
 // ---------------------------------------------------------------------------
@@ -192,6 +192,36 @@ pub struct OverlapsResponse {
     pub overlaps: Vec<OverlapItem>,
 }
 
+/// AI-generated progress summary as exposed by the server API.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, JsonSchema)]
+pub struct SummaryView {
+    pub summary_id: String,
+    pub member_id: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub member_name: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub repository_id: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub repository_name: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub workspace_id: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub session_id: Option<String>,
+    pub scope: SummaryScope,
+    pub provider: String,
+    pub model: String,
+    pub text: String,
+    pub period_start: DateTime<Utc>,
+    pub period_end: DateTime<Utc>,
+    pub occurred_at: DateTime<Utc>,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, JsonSchema)]
+pub struct SummariesResponse {
+    pub server_time: DateTime<Utc>,
+    pub summaries: Vec<SummaryView>,
+}
+
 /// Full dashboard state, returned by `GET /api/v1/mypulse/state` and as the
 /// first SSE frame.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, JsonSchema)]
@@ -204,6 +234,8 @@ pub struct DashboardState {
     pub sessions: Vec<WorkSession>,
     pub overlaps: Vec<OverlapItem>,
     pub activity: Vec<ActivityItem>,
+    #[serde(default)]
+    pub summaries: Vec<SummaryView>,
 }
 
 /// SSE incremental frame payload.

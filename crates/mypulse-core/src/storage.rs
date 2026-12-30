@@ -5,7 +5,7 @@
 use std::path::{Path, PathBuf};
 use std::sync::Mutex;
 
-use anyhow::{Context, Result};
+use anyhow::{bail, Context, Result};
 use chrono::{DateTime, Utc};
 use mypulse_protocol::events::{ActivityEvent, EventSource, EventType, SessionStatus};
 use mypulse_protocol::models::{TestStatus, WorkSession, WorktreeSnapshot};
@@ -302,6 +302,11 @@ CREATE TABLE IF NOT EXISTS sync_state (
     key TEXT PRIMARY KEY,
     value TEXT NOT NULL
 );
+CREATE TABLE IF NOT EXISTS repo_sharing (
+    repository_id TEXT PRIMARY KEY,
+    visibility TEXT NOT NULL CHECK (visibility IN ('private', 'team')),
+    updated_at TEXT NOT NULL
+);
 "#;
 
 impl Store {
@@ -379,6 +384,45 @@ impl Store {
 
     pub fn set_online_since(&self, at: DateTime<Utc>) -> Result<()> {
         self.meta_set("online_since", &fmt_ts(at))
+    }
+
+    // ---- repository sharing ---------------------------------------------
+
+    /// Local sharing visibility for a logical repository (`private` / `team`).
+    /// `None` means the default: shared with the team.
+    pub fn repo_visibility(&self, repository_id: &str) -> Result<Option<String>> {
+        let conn = self.lock();
+        Ok(conn
+            .query_row(
+                "SELECT visibility FROM repo_sharing WHERE repository_id=?1",
+                params![repository_id],
+                |r| r.get::<_, String>(0),
+            )
+            .optional()?)
+    }
+
+    pub fn set_repo_visibility(&self, repository_id: &str, visibility: &str) -> Result<()> {
+        let conn = self.lock();
+        conn.execute(
+            "INSERT INTO repo_sharing(repository_id, visibility, updated_at) VALUES(?1,?2,?3)
+             ON CONFLICT(repository_id) DO UPDATE SET visibility=excluded.visibility, updated_at=excluded.updated_at",
+            params![repository_id, visibility, fmt_ts(Utc::now())],
+        )?;
+        Ok(())
+    }
+
+    /// Drop pending (unacknowledged) outbox events that belong to one
+    /// repository — used when a repository is switched to private so nothing
+    /// queued earlier ever leaves the device. Returns the number removed.
+    pub fn purge_pending_events_for_repository(&self, repository_id: &str) -> Result<usize> {
+        let mut conn = self.lock();
+        let tx = conn.transaction()?;
+        let removed = tx.execute(
+            "DELETE FROM outbox WHERE acked_at IS NULL AND json_extract(event_json, '$.repository_id') = ?1",
+            params![repository_id],
+        )?;
+        tx.commit()?;
+        Ok(removed)
     }
 
     // ---- outbox ---------------------------------------------------------
@@ -812,6 +856,43 @@ impl Store {
             .query_map([], row_to_repository)?
             .collect::<std::result::Result<Vec<_>, _>>()?;
         Ok(rows)
+    }
+
+    /// Resolve a repository selector (name, id, local id or local path) to a
+    /// single active repository, rejecting unknown or ambiguous selectors.
+    pub fn find_repository(&self, selector: &str) -> Result<RepositoryRow> {
+        let selector = selector.trim();
+        if selector.is_empty() {
+            bail!("repository name or id is required");
+        }
+        let repos = self.list_repositories(false)?;
+        let selector_lower = selector.to_ascii_lowercase();
+        let mut matches: Vec<&RepositoryRow> = repos
+            .iter()
+            .filter(|r| {
+                r.local_repository_id == selector
+                    || r.repository_id == selector
+                    || r.name == selector
+                    || r.name.to_ascii_lowercase() == selector_lower
+                    || r.main_path == selector
+            })
+            .collect();
+        if matches.is_empty() {
+            bail!("no repository matches '{selector}'");
+        }
+        if matches.len() > 1 {
+            let first = matches[0].repository_id.clone();
+            if matches.iter().all(|r| r.repository_id == first) {
+                matches.truncate(1);
+            } else {
+                let names: Vec<String> = matches.iter().map(|r| r.name.clone()).collect();
+                bail!(
+                    "repository selector '{selector}' is ambiguous: {}",
+                    names.join(", ")
+                );
+            }
+        }
+        Ok(matches[0].clone())
     }
 
     pub fn mark_repository_removed(

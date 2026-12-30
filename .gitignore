@@ -4,5 +4,6 @@
 *.db-shm
 *.db-wal
 /dev-data/
+/.quickstart/
 __pycache__/
 *.pyc

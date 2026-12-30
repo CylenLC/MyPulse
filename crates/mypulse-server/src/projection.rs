@@ -349,6 +349,32 @@ fn save_session(conn: &Connection, s: &SessionDbRow) -> Result<(), rusqlite::Err
     Ok(())
 }
 
+/// Set the repository owner to the first member who reports it (never overwrites).
+fn claim_repository_owner(
+    conn: &Connection,
+    repository_id: &str,
+    member_id: &str,
+) -> Result<(), rusqlite::Error> {
+    conn.execute(
+        "UPDATE repositories SET owner_member_id=?1 WHERE repository_id=?2 AND owner_member_id IS NULL",
+        params![member_id, repository_id],
+    )?;
+    Ok(())
+}
+
+/// True when the repository exists, is `private`, and is not owned by `member_id`.
+fn repository_private_to_other(
+    conn: &Connection,
+    repository_id: &str,
+    member_id: &str,
+) -> Result<bool, rusqlite::Error> {
+    let Some((owner, visibility)) = crate::acl::repository_sharing(conn, repository_id)? else {
+        return Ok(false);
+    };
+    Ok(visibility == mypulse_protocol::models::RepositoryVisibility::Private
+        && owner.as_deref() != Some(member_id))
+}
+
 fn ensure_repository(
     conn: &Connection,
     repository_id: &str,
@@ -509,6 +535,7 @@ fn event_kind(event_type: EventType) -> &'static str {
         | EventType::SessionCompleted
         | EventType::SessionBlocked => "session",
         EventType::TestStarted | EventType::TestCompleted => "test",
+        EventType::SummaryGenerated => "summary",
     }
 }
 
@@ -644,6 +671,24 @@ fn describe_activity(event: &ActivityEvent) -> Option<ActivityDraft> {
         EventBody::SessionCompleted(p) => {
             describe_session_activity(EventType::SessionCompleted, p, event.occurred_at)
         }
+        EventBody::SummaryGenerated(p) => {
+            let compact: String = p.text.split_whitespace().collect::<Vec<_>>().join(" ");
+            let preview: String = if compact.chars().count() > 140 {
+                format!("{}…", compact.chars().take(139).collect::<String>())
+            } else {
+                compact
+            };
+            Some(ActivityDraft {
+                kind: "summary",
+                summary: format!("Shared an AI summary: {preview}"),
+                detail: json!({
+                    "summary_id": p.summary_id,
+                    "scope": p.scope,
+                    "provider": p.provider,
+                    "model": p.model,
+                }),
+            })
+        }
         EventBody::TestCompleted(p) => {
             let outcome_label = match p.outcome {
                 TestOutcome::Passed => "passed",
@@ -744,6 +789,18 @@ pub fn ingest_event(
             },
             None,
         ));
+    }
+    // A private repository only accepts events from its owner.
+    if let Some(repo_id) = &event.repository_id {
+        if repository_private_to_other(&tx, repo_id, member_id)? {
+            return Ok((
+                IngestOutcome {
+                    status: IngestStatus::Rejected,
+                    reason: Some("repository_private".into()),
+                },
+                None,
+            ));
+        }
     }
     let event_type = event.event_type();
     let payload_json = serde_json::to_string(&event.body).unwrap_or_else(|_| "{}".into());
@@ -866,7 +923,7 @@ fn apply_event_tx(
     let ord = Order::of(event);
     let now_s = fmt_ts(now);
     let draft = describe_activity(event);
-    match &event.body {
+    let result = match &event.body {
         EventBody::DeviceHeartbeat(p) => {
             tx.execute(
                 "UPDATE devices SET paused=?1, pending_events=?2, online_since=?3, last_seen_at=?4 WHERE device_id=?5",
@@ -1289,7 +1346,47 @@ fn apply_event_tx(
             }
             Ok(draft)
         }
+        EventBody::SummaryGenerated(p) => {
+            let source_ids =
+                serde_json::to_string(&p.source_event_ids).unwrap_or_else(|_| "[]".to_string());
+            tx.execute(
+                "INSERT INTO summaries(summary_id, event_id, member_id, device_id, repository_id, workspace_id, session_id, scope, provider, model, text, period_start, period_end, source_event_ids_json, occurred_at, occurred_us, received_at)
+                 VALUES(?1,?2,?3,?4,?5,?6,?7,?8,?9,?10,?11,?12,?13,?14,?15,?16,?17)
+                 ON CONFLICT(summary_id) DO UPDATE SET
+                    text=excluded.text, provider=excluded.provider, model=excluded.model,
+                    period_start=excluded.period_start, period_end=excluded.period_end,
+                    source_event_ids_json=excluded.source_event_ids_json,
+                    occurred_at=excluded.occurred_at, occurred_us=excluded.occurred_us,
+                    received_at=excluded.received_at",
+                params![
+                    p.summary_id.to_string(),
+                    event.event_id.to_string(),
+                    member_id,
+                    device_id,
+                    event.repository_id,
+                    event.workspace_id,
+                    event.session_id,
+                    p.scope.as_str(),
+                    p.provider,
+                    p.model,
+                    p.text,
+                    fmt_ts(p.period_start),
+                    fmt_ts(p.period_end),
+                    source_ids,
+                    fmt_ts(event.occurred_at),
+                    ord.us,
+                    now_s,
+                ],
+            )?;
+            Ok(draft)
+        }
+    };
+    if result.is_ok() {
+        if let Some(repo_id) = event.repository_id.as_deref() {
+            claim_repository_owner(tx, repo_id, member_id)?;
+        }
     }
+    result
 }
 
 fn load_or_placeholder_workspace(
@@ -1362,6 +1459,10 @@ fn apply_snapshot_tx(
     let mut local_to_repo: std::collections::HashMap<String, String> =
         std::collections::HashMap::new();
     for repo in &snap.repositories {
+        // Private repositories owned by another member are not projected.
+        if repository_private_to_other(tx, &repo.repository_id, member_id)? {
+            continue;
+        }
         local_to_repo.insert(repo.local_repository_id.clone(), repo.repository_id.clone());
         let existing: Option<String> = tx
             .query_row(
@@ -1372,8 +1473,8 @@ fn apply_snapshot_tx(
             .optional()?;
         if existing.is_none() {
             tx.execute(
-                "INSERT INTO repositories(repository_id, name, canonical_remote, host, owner, has_remote, first_seen_at, updated_at)
-                 VALUES(?1,?2,?3,?4,?5,?6,?7,?8)",
+                "INSERT INTO repositories(repository_id, name, canonical_remote, host, owner, has_remote, first_seen_at, updated_at, owner_member_id)
+                 VALUES(?1,?2,?3,?4,?5,?6,?7,?8,?9)",
                 params![
                     repo.repository_id,
                     repo.name,
@@ -1383,6 +1484,7 @@ fn apply_snapshot_tx(
                     repo.has_remote as i64,
                     fmt_ts(snap.generated_at),
                     now_s,
+                    member_id,
                 ],
             )?;
         } else {
@@ -1391,6 +1493,7 @@ fn apply_snapshot_tx(
                     owner=COALESCE(?4, owner), has_remote=?5, updated_at=?6 WHERE repository_id=?7",
                 params![repo.name, repo.canonical_remote, repo.host, repo.owner, repo.has_remote as i64, now_s, repo.repository_id],
             )?;
+            claim_repository_owner(tx, &repo.repository_id, member_id)?;
         }
         tx.execute(
             "INSERT INTO repo_local(device_id, local_repository_id, repository_id, member_id, updated_at) VALUES(?1,?2,?3,?4,?5)
@@ -1474,6 +1577,11 @@ fn apply_snapshot_tx(
 
     let mut seen_sessions: std::collections::HashSet<String> = std::collections::HashSet::new();
     for s in &snap.sessions {
+        if let Some(repo_id) = &s.repository_id {
+            if repository_private_to_other(tx, repo_id, member_id)? {
+                continue;
+            }
+        }
         seen_sessions.insert(s.session_id.clone());
         let mut row = match get_session(tx, &s.session_id)? {
             Some(r) => r,

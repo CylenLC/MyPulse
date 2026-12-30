@@ -8,7 +8,7 @@ use std::time::{Duration, Instant};
 use anyhow::{bail, Context, Result};
 use chrono::{DateTime, Utc};
 use fs2::FileExt;
-use mypulse_protocol::events::EventSource;
+use mypulse_protocol::events::{EventBody, EventSource, SummaryScope};
 use serde_json::{json, Value};
 use tokio::sync::{watch, Mutex};
 use tracing::{info, warn};
@@ -24,6 +24,7 @@ use crate::session::{
     UpdateRequest,
 };
 use crate::storage::{fmt_ts, Store};
+use crate::summary;
 use crate::sync;
 use crate::watcher;
 
@@ -312,6 +313,8 @@ async fn handle_ipc(ctx: Arc<DaemonCtx>, req: IpcRequest) -> IpcResponse {
             .await
         }
         "repositories" => list_repositories_json(&ctx),
+        "sharing.list" => sharing_list_json(&ctx),
+        "sharing.set" => sharing_set_json(&ctx, params).await,
         "worktrees" => list_worktrees_json(&ctx),
         "sessions" => list_sessions_json(
             &ctx,
@@ -395,7 +398,66 @@ async fn handle_ipc(ctx: Arc<DaemonCtx>, req: IpcRequest) -> IpcResponse {
                 cwd: opt_path(&params, "cwd"),
                 summary: opt_str(&params, "summary"),
             };
-            session::finish(&ctx.rt, req).await.map(|o| o.to_json())
+            let requested_session = req.session.clone();
+            let result = session::finish(&ctx.rt, req).await;
+            if let Ok(out) = &result {
+                if ctx.rt.config.ai.enabled && ctx.rt.config.ai.summary_on_session_finish {
+                    let session_id = out
+                        .session
+                        .as_ref()
+                        .map(|s| s.session_id.clone())
+                        .or(requested_session);
+                    let rt = ctx.rt.clone();
+                    let paths = ctx.paths.clone();
+                    tokio::spawn(async move {
+                        match summary::generate_and_emit(
+                            &rt,
+                            &paths,
+                            session_id.as_deref(),
+                            SummaryScope::Session,
+                        )
+                        .await
+                        {
+                            Ok(event) => info!(
+                                event_id = %event.event_id,
+                                "AI summary generated after session finish"
+                            ),
+                            Err(e) => {
+                                warn!("AI summary generation after session finish failed: {e}")
+                            }
+                        }
+                    });
+                }
+            }
+            result.map(|o| o.to_json())
+        }
+        "summary.generate" => {
+            let scope = opt_str(&params, "scope")
+                .as_deref()
+                .and_then(SummaryScope::parse)
+                .unwrap_or(SummaryScope::Session);
+            let session = opt_str(&params, "session");
+            let rt = ctx.rt.clone();
+            let paths = ctx.paths.clone();
+            async move {
+                let event =
+                    summary::generate_and_emit(&rt, &paths, session.as_deref(), scope).await?;
+                let EventBody::SummaryGenerated(p) = &event.body else {
+                    bail!("summary generator returned an unexpected event type");
+                };
+                Ok(json!({
+                    "generated": true,
+                    "event_id": event.event_id,
+                    "summary_id": p.summary_id,
+                    "scope": p.scope,
+                    "provider": p.provider,
+                    "model": p.model,
+                    "text": p.text,
+                    "repository_id": event.repository_id,
+                    "session_id": event.session_id,
+                }))
+            }
+            .await
         }
         "session.heartbeat" => match session::heartbeat(
             &ctx.rt,
@@ -525,6 +587,7 @@ fn list_repositories_json(ctx: &DaemonCtx) -> Result<Value> {
                 .iter()
                 .filter(|w| w.local_repository_id == r.local_repository_id)
                 .collect();
+            let visibility = ctx.rt.repository_visibility(&r.repository_id);
             json!({
                 "repository_id": r.repository_id,
                 "local_repository_id": r.local_repository_id,
@@ -537,12 +600,109 @@ fn list_repositories_json(ctx: &DaemonCtx) -> Result<Value> {
                 "common_dir": r.common_dir,
                 "worktrees": ws.len(),
                 "dirty_worktrees": ws.iter().filter(|w| w.state.has_uncommitted_changes()).count(),
+                "visibility": visibility,
+                "shared": visibility != "private",
                 "first_seen_at": r.first_seen_at,
                 "last_seen_at": r.last_seen_at,
             })
         })
         .collect();
     Ok(json!({"repositories": items, "count": items.len()}))
+}
+
+fn sharing_list_json(ctx: &DaemonCtx) -> Result<Value> {
+    let repos = ctx.rt.store.list_repositories(false)?;
+    let items: Vec<Value> = repos
+        .iter()
+        .map(|r| {
+            let visibility = ctx.rt.repository_visibility(&r.repository_id);
+            json!({
+                "repository_id": r.repository_id,
+                "local_repository_id": r.local_repository_id,
+                "name": r.name,
+                "canonical_remote": r.canonical_remote,
+                "local_path": r.main_path,
+                "visibility": visibility,
+                "shared": visibility != "private",
+            })
+        })
+        .collect();
+    Ok(json!({"repositories": items, "count": items.len()}))
+}
+
+/// Toggle whether a repository is shared with the team. Applied locally first
+/// (privacy takes effect immediately, even offline), then best-effort pushed
+/// to the server so other members' views update right away.
+async fn sharing_set_json(ctx: &DaemonCtx, params: Value) -> Result<Value> {
+    let selector = params
+        .get("repo")
+        .and_then(|v| v.as_str())
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .ok_or_else(|| anyhow::anyhow!("repository name or id is required"))?;
+    let visibility = params
+        .get("visibility")
+        .and_then(|v| v.as_str())
+        .unwrap_or("");
+    if visibility != "private" && visibility != "team" {
+        bail!("visibility must be 'private' or 'team'");
+    }
+    let repo = ctx.rt.store.find_repository(selector)?;
+    ctx.rt
+        .store
+        .set_repo_visibility(&repo.repository_id, visibility)?;
+    let mut purged = 0;
+    if visibility == "private" {
+        purged = ctx
+            .rt
+            .store
+            .purge_pending_events_for_repository(&repo.repository_id)?;
+    }
+    ctx.rt.request_watch_refresh();
+    ctx.rt.request_snapshot();
+    ctx.rt.wake_sync();
+
+    let mut server_synced = false;
+    let mut server_note = String::new();
+    match auth::load_credentials(&ctx.paths)? {
+        None => server_note = "not logged in; change applied locally".to_string(),
+        Some(creds) => {
+            let client = auth::http_client(&ctx.rt.config)?;
+            let url = auth::endpoint(
+                &creds.server_url,
+                &format!("/api/v1/mypulse/repositories/{}", repo.repository_id),
+            );
+            match client
+                .patch(&url)
+                .bearer_auth(&creds.access_token)
+                .json(&json!({"visibility": visibility}))
+                .send()
+                .await
+            {
+                Ok(resp) if resp.status().is_success() => server_synced = true,
+                Ok(resp) if resp.status().as_u16() == 401 || resp.status().as_u16() == 403 => {
+                    server_note = format!(
+                        "server refused (HTTP {}): only the repository owner can change server visibility",
+                        resp.status().as_u16()
+                    );
+                }
+                Ok(resp) => {
+                    server_note = format!("server returned HTTP {}", resp.status().as_u16());
+                }
+                Err(e) => server_note = format!("server unreachable: {e}"),
+            }
+        }
+    }
+
+    Ok(json!({
+        "repository_id": repo.repository_id,
+        "name": repo.name,
+        "visibility": visibility,
+        "shared": visibility != "private",
+        "purged_events": purged,
+        "server_synced": server_synced,
+        "server_note": server_note,
+    }))
 }
 
 fn list_worktrees_json(ctx: &DaemonCtx) -> Result<Value> {

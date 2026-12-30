@@ -25,6 +25,7 @@ pub enum EventSource {
     Manual,
     #[serde(rename = "github")]
     GitHub,
+    AiSummary,
 }
 
 impl EventSource {
@@ -41,6 +42,7 @@ impl EventSource {
             EventSource::GenericIpc => "generic-ipc",
             EventSource::Manual => "manual",
             EventSource::GitHub => "github",
+            EventSource::AiSummary => "ai-summary",
         }
     }
 
@@ -58,6 +60,7 @@ impl EventSource {
             | EventSource::GenericIpc => "reported",
             EventSource::Manual => "manual",
             EventSource::GitHub => "github",
+            EventSource::AiSummary => "reported",
         }
     }
 }
@@ -99,10 +102,12 @@ pub enum EventType {
     TestStarted,
     #[serde(rename = "test.completed")]
     TestCompleted,
+    #[serde(rename = "summary.generated")]
+    SummaryGenerated,
 }
 
 impl EventType {
-    pub const ALL: [EventType; 17] = [
+    pub const ALL: [EventType; 18] = [
         EventType::DeviceHeartbeat,
         EventType::DeviceStateSnapshot,
         EventType::RepositoryDiscovered,
@@ -120,6 +125,7 @@ impl EventType {
         EventType::SessionBlocked,
         EventType::TestStarted,
         EventType::TestCompleted,
+        EventType::SummaryGenerated,
     ];
 
     pub fn as_str(&self) -> &'static str {
@@ -141,6 +147,7 @@ impl EventType {
             EventType::SessionBlocked => "session.blocked",
             EventType::TestStarted => "test.started",
             EventType::TestCompleted => "test.completed",
+            EventType::SummaryGenerated => "summary.generated",
         }
     }
 
@@ -165,6 +172,7 @@ impl EventType {
                 | EventType::SessionBlocked
                 | EventType::TestStarted
                 | EventType::TestCompleted
+                | EventType::SummaryGenerated
         )
     }
 
@@ -183,6 +191,7 @@ impl EventType {
                 | EventType::SessionCompleted
                 | EventType::SessionBlocked
                 | EventType::TestCompleted
+                | EventType::SummaryGenerated
         )
     }
 }
@@ -402,6 +411,49 @@ pub struct TestCompletedPayload {
     pub summary: Option<String>,
 }
 
+/// Scope of an AI-generated progress summary.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "snake_case")]
+pub enum SummaryScope {
+    Session,
+    Daily,
+    Weekly,
+}
+
+impl SummaryScope {
+    pub fn as_str(self) -> &'static str {
+        match self {
+            SummaryScope::Session => "session",
+            SummaryScope::Daily => "daily",
+            SummaryScope::Weekly => "weekly",
+        }
+    }
+
+    pub fn parse(value: &str) -> Option<Self> {
+        match value {
+            "session" => Some(SummaryScope::Session),
+            "daily" => Some(SummaryScope::Daily),
+            "weekly" => Some(SummaryScope::Weekly),
+            _ => None,
+        }
+    }
+}
+
+/// AI-generated progress summary. Generated on the user's device with the
+/// user's own API key; the server only stores the already-scrubbed text.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, JsonSchema)]
+pub struct SummaryGeneratedPayload {
+    pub summary_id: Uuid,
+    pub scope: SummaryScope,
+    pub provider: String,
+    pub model: String,
+    pub text: String,
+    pub period_start: DateTime<Utc>,
+    pub period_end: DateTime<Utc>,
+    #[serde(default)]
+    pub source_event_ids: Vec<Uuid>,
+}
+
 // ---------------------------------------------------------------------------
 // Event body (internally tagged by `event_type`, payload in `payload`)
 // ---------------------------------------------------------------------------
@@ -443,6 +495,8 @@ pub enum EventBody {
     TestStarted(TestStartedPayload),
     #[serde(rename = "test.completed")]
     TestCompleted(TestCompletedPayload),
+    #[serde(rename = "summary.generated")]
+    SummaryGenerated(SummaryGeneratedPayload),
 }
 
 impl EventBody {
@@ -465,6 +519,7 @@ impl EventBody {
             EventBody::SessionBlocked(_) => EventType::SessionBlocked,
             EventBody::TestStarted(_) => EventType::TestStarted,
             EventBody::TestCompleted(_) => EventType::TestCompleted,
+            EventBody::SummaryGenerated(_) => EventType::SummaryGenerated,
         }
     }
 }
@@ -580,6 +635,20 @@ impl ActivityEvent {
             {
                 return Err(ProtocolError::InvalidField("session_id"));
             }
+            EventBody::SummaryGenerated(p) => {
+                if p.summary_id.is_nil() {
+                    return Err(ProtocolError::InvalidField("payload.summary_id"));
+                }
+                if p.provider.trim().is_empty() {
+                    return Err(ProtocolError::InvalidField("payload.provider"));
+                }
+                if p.model.trim().is_empty() {
+                    return Err(ProtocolError::InvalidField("payload.model"));
+                }
+                if p.text.trim().is_empty() || p.text.len() > crate::MAX_SUMMARY_TEXT_BYTES {
+                    return Err(ProtocolError::InvalidField("payload.text"));
+                }
+            }
             _ => {}
         }
         Ok(())
@@ -684,7 +753,7 @@ mod tests {
     #[test]
     fn event_type_strings_are_stable() {
         let names: Vec<&str> = EventType::ALL.iter().map(|t| t.as_str()).collect();
-        assert_eq!(names.len(), 17);
+        assert_eq!(names.len(), 18);
         for name in &names {
             assert_eq!(
                 EventType::parse(name),

@@ -57,6 +57,7 @@ pub struct AppConfig {
     pub sync: SyncConfig,
     pub watcher: WatcherConfig,
     pub session: SessionConfig,
+    pub ai: AiConfig,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
@@ -126,6 +127,54 @@ pub struct WatcherConfig {
 #[serde(default)]
 pub struct SessionConfig {
     pub stale_seconds: u64,
+}
+
+/// AI progress-summary settings. The API key is never stored here — it lives
+/// in the AI credential file (0600) or `MYPULSE_AI_API_KEY`.
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
+#[serde(default)]
+pub struct AiConfig {
+    pub enabled: bool,
+    /// `anthropic` or `openai` (OpenAI-compatible chat completions).
+    pub provider: String,
+    /// Model id; empty means the provider default (Anthropic: `claude-opus-5-6`).
+    pub model: String,
+    /// Optional API base URL override (proxy, compatible endpoint, tests).
+    pub api_base_url: Option<String>,
+    /// Generate a summary automatically when a work session finishes.
+    pub summary_on_session_finish: bool,
+    /// Maximum length of the generated summary text after scrubbing.
+    pub max_summary_chars: usize,
+}
+
+pub const ANTHROPIC_DEFAULT_MODEL: &str = "claude-opus-5-6";
+pub const OPENAI_DEFAULT_MODEL: &str = "gpt-4o-mini";
+
+impl AiConfig {
+    /// Resolve the model id to use for the configured provider.
+    pub fn resolved_model(&self) -> String {
+        let configured = self.model.trim();
+        if !configured.is_empty() {
+            return configured.to_string();
+        }
+        match self.provider.trim().to_ascii_lowercase().as_str() {
+            "openai" => OPENAI_DEFAULT_MODEL.to_string(),
+            _ => ANTHROPIC_DEFAULT_MODEL.to_string(),
+        }
+    }
+}
+
+impl Default for AiConfig {
+    fn default() -> Self {
+        AiConfig {
+            enabled: false,
+            provider: "anthropic".to_string(),
+            model: String::new(),
+            api_base_url: None,
+            summary_on_session_finish: true,
+            max_summary_chars: 1200,
+        }
+    }
 }
 
 impl Default for ServerConfig {

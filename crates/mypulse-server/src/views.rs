@@ -5,6 +5,7 @@ use std::collections::{HashMap, HashSet};
 
 use chrono::{DateTime, Utc};
 use mypulse_protocol::api::*;
+use mypulse_protocol::events::SummaryScope;
 use mypulse_protocol::models::*;
 use mypulse_protocol::EventSource;
 use rusqlite::{params, Connection, OptionalExtension};
@@ -16,13 +17,13 @@ use crate::projection::{list_sessions, list_workspaces, parse_ts, SessionDbRow, 
 // ACL visibility
 // ---------------------------------------------------------------------------
 
-pub fn repo_visible(conn: &Connection, viewer: &Viewer, repository_id: &str) -> bool {
-    if viewer.is_admin {
-        return true;
-    }
-    let Some(member_id) = &viewer.member_id else {
-        return false;
-    };
+/// A `private` repository is visible only to its owner; `team` to everyone.
+fn shared_with(member_id: &str, visibility: RepositoryVisibility, owner: Option<&str>) -> bool {
+    visibility != RepositoryVisibility::Private || owner == Some(member_id)
+}
+
+/// Legacy per-project ACL (deprecated, kept for compatibility).
+fn legacy_acl_visible(conn: &Connection, member_id: &str, repository_id: &str) -> bool {
     let restricted: Option<i64> = conn
         .query_row(
             "SELECT restricted FROM project_acl WHERE repository_id=?1",
@@ -44,6 +45,25 @@ pub fn repo_visible(conn: &Connection, viewer: &Viewer, repository_id: &str) -> 
     .ok()
     .flatten()
     .is_some()
+}
+
+pub fn repo_visible(conn: &Connection, viewer: &Viewer, repository_id: &str) -> bool {
+    if viewer.is_admin {
+        return true;
+    }
+    let Some(member_id) = &viewer.member_id else {
+        return false;
+    };
+    // Sharing visibility: a `private` repository is visible only to its owner.
+    if let Some((owner, visibility)) = crate::acl::repository_sharing(conn, repository_id)
+        .ok()
+        .flatten()
+    {
+        if !shared_with(member_id, visibility, owner.as_deref()) {
+            return false;
+        }
+    }
+    legacy_acl_visible(conn, member_id, repository_id)
 }
 
 fn member_names(conn: &Connection) -> HashMap<String, String> {
@@ -313,7 +333,6 @@ pub fn build_worktrees(conn: &Connection, viewer: &Viewer) -> Vec<WorkspaceState
 }
 
 pub fn build_sessions(conn: &Connection, viewer: &Viewer) -> Vec<WorkSession> {
-    let _ = repo_visible;
     list_sessions(conn)
         .unwrap_or_default()
         .into_iter()
@@ -335,7 +354,8 @@ pub fn build_repositories(conn: &Connection, viewer: &Viewer) -> Vec<RepositoryV
     let sessions = list_sessions(conn).unwrap_or_default();
     let mut out = Vec::new();
     let Ok(mut stmt) = conn.prepare(
-        "SELECT repository_id, name, canonical_remote, host, owner, has_remote, first_seen_at, updated_at FROM repositories ORDER BY lower(name), repository_id",
+        "SELECT repository_id, name, canonical_remote, host, owner, has_remote, first_seen_at, updated_at, visibility, owner_member_id
+         FROM repositories ORDER BY lower(name), repository_id",
     ) else {
         return out;
     };
@@ -349,13 +369,31 @@ pub fn build_repositories(conn: &Connection, viewer: &Viewer) -> Vec<RepositoryV
             r.get::<_, i64>(5)? != 0,
             r.get::<_, String>(6)?,
             r.get::<_, String>(7)?,
+            r.get::<_, String>(8)?,
+            r.get::<_, Option<String>>(9)?,
         ))
     });
     let Ok(rows) = rows else { return out };
     for row in rows.flatten() {
-        let (repository_id, name, canonical_remote, host, owner, has_remote, first_seen, updated) =
-            row;
-        if !repo_visible(conn, viewer, &repository_id) {
+        let (
+            repository_id,
+            name,
+            canonical_remote,
+            host,
+            owner,
+            has_remote,
+            first_seen,
+            updated,
+            visibility,
+            owner_member_id,
+        ) = row;
+        let visibility = RepositoryVisibility::parse(&visibility).unwrap_or_default();
+        let visible = viewer.is_admin
+            || viewer.member_id.as_deref().is_some_and(|member_id| {
+                shared_with(member_id, visibility, owner_member_id.as_deref())
+                    && legacy_acl_visible(conn, member_id, &repository_id)
+            });
+        if !visible {
             continue;
         }
         let active_ws: Vec<&WorkspaceDbRow> = workspaces
@@ -386,6 +424,8 @@ pub fn build_repositories(conn: &Connection, viewer: &Viewer) -> Vec<RepositoryV
             has_remote,
             first_seen_at: parse_ts(&first_seen).unwrap_or_else(Utc::now),
             updated_at: parse_ts(&updated).unwrap_or_else(Utc::now),
+            visibility,
+            owner_member_id,
             active_members,
             active_workspaces: active_ws.len() as u32,
             open_sessions,
@@ -546,6 +586,7 @@ fn row_to_activity_item(
             "generic-ipc" => EventSource::GenericIpc,
             "manual" => EventSource::Manual,
             "github" => EventSource::GitHub,
+            "ai-summary" => EventSource::AiSummary,
             _ => EventSource::Daemon,
         }),
         occurred_at: parse_ts(&occurred_at).unwrap_or_else(Utc::now),
@@ -801,6 +842,7 @@ pub fn build_dashboard_state(
     let sessions = build_sessions(conn, viewer);
     let overlaps = build_overlaps(conn, viewer);
     let activity = build_activity(conn, viewer, None, 50, true).0;
+    let summaries = build_summaries(conn, viewer, &SummaryFilter::default());
     DashboardState {
         server_time: now,
         cursor,
@@ -810,5 +852,130 @@ pub fn build_dashboard_state(
         sessions,
         overlaps,
         activity,
+        summaries,
     }
+}
+
+// ---------------------------------------------------------------------------
+// AI progress summaries
+// ---------------------------------------------------------------------------
+
+/// Filters accepted by `GET /api/v1/mypulse/summaries` and the dashboard state.
+#[derive(Debug, Clone, Default)]
+pub struct SummaryFilter {
+    pub repository_id: Option<String>,
+    pub member_id: Option<String>,
+    pub scope: Option<String>,
+    /// Only summaries strictly older than this microsecond timestamp.
+    pub before_us: Option<i64>,
+    pub limit: usize,
+}
+
+const DEFAULT_SUMMARY_LIMIT: usize = 50;
+const MAX_SUMMARY_LIMIT: usize = 200;
+
+impl SummaryFilter {
+    pub fn limit_or_default(&self) -> usize {
+        if self.limit == 0 {
+            DEFAULT_SUMMARY_LIMIT
+        } else {
+            self.limit.min(MAX_SUMMARY_LIMIT)
+        }
+    }
+}
+
+/// Summaries visible to `viewer`, newest first. A summary attached to a
+/// private repository is visible only to its owner and admins.
+pub fn build_summaries(
+    conn: &Connection,
+    viewer: &Viewer,
+    filter: &SummaryFilter,
+) -> Vec<SummaryView> {
+    let members = member_names(conn);
+    let repos = repo_names(conn);
+    let limit = filter.limit_or_default() as i64;
+    let mut out = Vec::new();
+    let Ok(mut stmt) = conn.prepare(
+        "SELECT summary_id, member_id, repository_id, workspace_id, session_id, scope, provider, model, text,
+                period_start, period_end, occurred_at
+         FROM summaries
+         WHERE (?1 IS NULL OR repository_id = ?1)
+           AND (?2 IS NULL OR member_id = ?2)
+           AND (?3 IS NULL OR scope = ?3)
+           AND (?4 IS NULL OR occurred_us < ?4)
+         ORDER BY occurred_us DESC, summary_id DESC
+         LIMIT ?5",
+    ) else {
+        return out;
+    };
+    let rows = stmt.query_map(
+        params![
+            filter.repository_id,
+            filter.member_id,
+            filter.scope,
+            filter.before_us,
+            limit
+        ],
+        |r| {
+            Ok((
+                r.get::<_, String>(0)?,
+                r.get::<_, String>(1)?,
+                r.get::<_, Option<String>>(2)?,
+                r.get::<_, Option<String>>(3)?,
+                r.get::<_, Option<String>>(4)?,
+                r.get::<_, String>(5)?,
+                r.get::<_, String>(6)?,
+                r.get::<_, String>(7)?,
+                r.get::<_, String>(8)?,
+                r.get::<_, Option<String>>(9)?,
+                r.get::<_, Option<String>>(10)?,
+                r.get::<_, String>(11)?,
+            ))
+        },
+    );
+    let Ok(rows) = rows else { return out };
+    let mut visibility: HashMap<String, bool> = HashMap::new();
+    for row in rows.flatten() {
+        let (
+            summary_id,
+            member_id,
+            repository_id,
+            workspace_id,
+            session_id,
+            scope,
+            provider,
+            model,
+            text,
+            period_start,
+            period_end,
+            occurred_at,
+        ) = row;
+        if let Some(repo_id) = &repository_id {
+            let visible = *visibility
+                .entry(repo_id.clone())
+                .or_insert_with(|| repo_visible(conn, viewer, repo_id));
+            if !visible {
+                continue;
+            }
+        }
+        out.push(SummaryView {
+            summary_id,
+            member_name: members.get(&member_id).cloned(),
+            member_id,
+            repository_name: repository_id
+                .as_deref()
+                .and_then(|id| repos.get(id).cloned()),
+            repository_id,
+            workspace_id,
+            session_id,
+            scope: SummaryScope::parse(&scope).unwrap_or(SummaryScope::Session),
+            provider,
+            model,
+            text,
+            period_start: parse_ts(period_start.as_deref().unwrap_or("")).unwrap_or_else(Utc::now),
+            period_end: parse_ts(period_end.as_deref().unwrap_or("")).unwrap_or_else(Utc::now),
+            occurred_at: parse_ts(&occurred_at).unwrap_or_else(Utc::now),
+        });
+    }
+    out
 }

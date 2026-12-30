@@ -12,6 +12,7 @@ use mypulse_core::discovery::validate_scan_root;
 use mypulse_core::ipc;
 use mypulse_core::service;
 use mypulse_core::storage::Store;
+use mypulse_core::summary;
 use serde_json::{json, Value};
 
 #[derive(Debug, Parser)]
@@ -35,7 +36,7 @@ struct Cli {
 enum Command {
     /// Initialize configuration, credentials and the local database
     Init(InitArgs),
-    /// Register this device with a one-time enrollment token
+    /// Sign in with GitHub (browser) or register this device with an enrollment token
     Login(LoginArgs),
     /// Revoke this device and remove local credentials
     Logout,
@@ -70,6 +71,8 @@ enum Command {
         #[command(subcommand)]
         cmd: Option<ConfigCmd>,
     },
+    /// Choose which repositories are shared with the team (list when no repository is given)
+    Share(ShareArgs),
     /// Pause event collection and syncing
     Pause,
     /// Resume syncing (sends a fresh snapshot to reconcile)
@@ -91,6 +94,15 @@ enum Command {
     },
     /// Translate a coding-agent hook payload (stdin or JSON argument)
     Hook(HookArgs),
+    /// Manage AI progress summaries (status, enable, disable, set-key, clear-key)
+    Ai {
+        #[command(subcommand)]
+        cmd: AiCmd,
+    },
+    /// Generate an AI progress summary for a work session now
+    Summary(SummaryArgs),
+    /// List shared AI summaries from the server
+    Summaries(SummariesArgs),
     #[command(hide = true)]
     Daemon,
 }
@@ -125,7 +137,8 @@ struct InitArgs {
 
 #[derive(Debug, Args)]
 struct LoginArgs {
-    /// One-time enrollment token issued by the server operator
+    /// One-time enrollment token issued by the server operator. Omit to sign
+    /// in with GitHub through the browser instead.
     #[arg(long, env = "MYPULSE_ENROLLMENT_TOKEN", hide_env_values = true)]
     token: Option<String>,
     /// Server base URL (updates config when provided)
@@ -134,6 +147,72 @@ struct LoginArgs {
     /// Device display name (updates config when provided)
     #[arg(long)]
     device_name: Option<String>,
+    /// Do not open a browser for GitHub sign-in; just print the URL
+    #[arg(long)]
+    no_browser: bool,
+}
+
+#[derive(Debug, Args)]
+struct ShareArgs {
+    /// Repository name, id or local path (omit to list sharing state)
+    repo: Option<String>,
+    /// Share this repository with the team
+    #[arg(long, conflicts_with = "private")]
+    team: bool,
+    /// Keep this repository private on this device (never uploaded)
+    #[arg(long)]
+    private: bool,
+}
+
+#[derive(Debug, Subcommand)]
+enum AiCmd {
+    /// Show AI summary configuration and API key status
+    Status,
+    /// Enable AI progress summaries
+    Enable,
+    /// Disable AI progress summaries
+    Disable,
+    /// Store the provider API key on this device (reads --key, MYPULSE_AI_API_KEY or stdin)
+    SetKey {
+        /// API key (prefer stdin or MYPULSE_AI_API_KEY to avoid shell history)
+        #[arg(long, env = "MYPULSE_AI_API_KEY", hide_env_values = true)]
+        key: Option<String>,
+        /// Provider to store the key for (default: ai.provider)
+        #[arg(long)]
+        provider: Option<String>,
+    },
+    /// Remove the stored API key
+    ClearKey {
+        /// Provider to remove the key for (default: ai.provider)
+        #[arg(long)]
+        provider: Option<String>,
+    },
+}
+
+#[derive(Debug, Args)]
+struct SummaryArgs {
+    /// Session id to summarize (default: the most recent session)
+    #[arg(long)]
+    session: Option<String>,
+    /// Summary scope: session, daily or weekly
+    #[arg(long, default_value = "session")]
+    scope: String,
+}
+
+#[derive(Debug, Args)]
+struct SummariesArgs {
+    /// Filter by repository name or id
+    #[arg(long)]
+    repo: Option<String>,
+    /// Filter by member id
+    #[arg(long)]
+    member: Option<String>,
+    /// Filter by scope: session, daily or weekly
+    #[arg(long)]
+    scope: Option<String>,
+    /// Maximum number of summaries
+    #[arg(long, default_value_t = 20)]
+    limit: usize,
 }
 
 #[derive(Debug, Subcommand)]
@@ -533,7 +612,7 @@ async fn cmd_init(paths: &AppPaths, args: InitArgs, json_out: bool) -> Result<()
             );
             let _ = call(paths, "credentials.reload", Value::Null, 2).await;
         } else {
-            println!("  No enrollment token supplied; run `mypulse login --token <token>` next.");
+            println!("  No enrollment token supplied; run `mypulse login` (GitHub sign-in) or `mypulse login --token <token>` next.");
         }
     }
     if json_out {
@@ -575,14 +654,11 @@ async fn cmd_login(paths: &AppPaths, args: LoginArgs, json_out: bool) -> Result<
     if changed {
         config.save(&config_path)?;
     }
-    let token = args
-        .token
-        .clone()
-        .filter(|t| !t.trim().is_empty())
-        .ok_or_else(|| {
-            anyhow!("missing enrollment token; pass --token or set MYPULSE_ENROLLMENT_TOKEN")
-        })?;
-    let (creds, backend) = auth::login(paths, &config, &token).await?;
+    let token = args.token.clone().filter(|t| !t.trim().is_empty());
+    let (creds, backend) = match token {
+        Some(token) => auth::login(paths, &config, &token).await?,
+        None => auth::oauth_login(paths, &config, args.no_browser).await?,
+    };
     // If the daemon is running, ask it to pick up the new credentials.
     let _ = call(paths, "credentials.reload", Value::Null, 2).await;
     if json_out {
@@ -599,6 +675,270 @@ async fn cmd_login(paths: &AppPaths, args: LoginArgs, json_out: bool) -> Result<
             "Device: {}  Credential storage: {}",
             creds.device_id, backend
         );
+    }
+    Ok(())
+}
+
+async fn cmd_share(paths: &AppPaths, args: ShareArgs, json_out: bool) -> Result<()> {
+    let Some(repo) = args.repo.as_deref() else {
+        if args.team || args.private {
+            bail!("a repository is required when using --team or --private");
+        }
+        let v = call(paths, "sharing.list", Value::Null, 10).await?;
+        if json_out {
+            print_json(&v);
+        } else {
+            let items = v["repositories"].as_array().cloned().unwrap_or_default();
+            if items.is_empty() {
+                println!("No repositories discovered yet. Run `mypulse discover` first.");
+                return Ok(());
+            }
+            println!("{:<28} {:<10} REMOTE", "REPOSITORY", "VISIBILITY");
+            for r in items {
+                println!(
+                    "{:<28} {:<10} {}",
+                    short(r["name"].as_str().unwrap_or("-"), 28),
+                    r["visibility"].as_str().unwrap_or("team"),
+                    r["canonical_remote"].as_str().unwrap_or("(local only)")
+                );
+            }
+            println!();
+            println!("Change with: mypulse share <repo> --private | --team");
+        }
+        return Ok(());
+    };
+    if !args.team && !args.private {
+        bail!("specify --team or --private (or omit the repository to list sharing state)");
+    }
+    let visibility = if args.private { "private" } else { "team" };
+    let v = call(
+        paths,
+        "sharing.set",
+        json!({"repo": repo, "visibility": visibility}),
+        15,
+    )
+    .await?;
+    if json_out {
+        print_json(&v);
+    } else {
+        let name = v["name"].as_str().unwrap_or(repo);
+        if args.private {
+            println!(
+                "{name} is now private on this device: new events are not uploaded and {} pending event(s) were removed.",
+                v["purged_events"]
+            );
+        } else {
+            println!("{name} is now shared with the team.");
+        }
+        if v["server_synced"].as_bool().unwrap_or(false) {
+            println!("Server visibility updated.");
+        } else if let Some(note) = v["server_note"].as_str().filter(|n| !n.is_empty()) {
+            println!("Note: {note}");
+        }
+    }
+    Ok(())
+}
+
+async fn cmd_ai(paths: &AppPaths, cmd: AiCmd, json_out: bool) -> Result<()> {
+    match cmd {
+        AiCmd::Status => {
+            let cfg = load_config(paths)?;
+            let provider = cfg.ai.provider.clone();
+            let source = summary::api_key_source(paths, &provider);
+            let v = json!({
+                "enabled": cfg.ai.enabled,
+                "provider": provider,
+                "model": cfg.ai.resolved_model(),
+                "api_base_url": cfg.ai.api_base_url,
+                "summary_on_session_finish": cfg.ai.summary_on_session_finish,
+                "max_summary_chars": cfg.ai.max_summary_chars,
+                "api_key_source": source,
+                "key_configured": source != "none",
+            });
+            if json_out {
+                print_json(&v);
+            } else {
+                println!(
+                    "AI summaries: {}",
+                    if cfg.ai.enabled {
+                        "enabled"
+                    } else {
+                        "disabled"
+                    }
+                );
+                println!("Provider: {}", cfg.ai.provider);
+                println!("Model: {}", cfg.ai.resolved_model());
+                if let Some(base) = cfg.ai.api_base_url.as_deref() {
+                    println!("API base URL: {base}");
+                }
+                println!(
+                    "API key: {}",
+                    match source {
+                        "env" => "set via MYPULSE_AI_API_KEY",
+                        "file" => "stored on this device",
+                        _ => "not set (run `mypulse ai set-key`)",
+                    }
+                );
+                println!(
+                    "Summarize when a session finishes: {}",
+                    if cfg.ai.summary_on_session_finish {
+                        "yes"
+                    } else {
+                        "no"
+                    }
+                );
+                if !cfg.ai.enabled {
+                    println!("Enable with: mypulse ai enable  (then: mypulse restart)");
+                }
+            }
+            Ok(())
+        }
+        AiCmd::Enable | AiCmd::Disable => {
+            let enable = matches!(cmd, AiCmd::Enable);
+            let mut cfg = load_config(paths)?;
+            cfg.ai.enabled = enable;
+            cfg.validate()?;
+            cfg.save(&paths.config_file())?;
+            if json_out {
+                print_json(&json!({"enabled": enable}));
+            } else if enable {
+                println!("AI summaries enabled. Restart the daemon to apply: mypulse restart");
+                println!("If no key is stored yet: mypulse ai set-key");
+            } else {
+                println!("AI summaries disabled. Restart the daemon to apply: mypulse restart");
+            }
+            Ok(())
+        }
+        AiCmd::SetKey { key, provider } => {
+            let cfg = load_config(paths)?;
+            let provider = provider.unwrap_or_else(|| cfg.ai.provider.clone());
+            let key = match key {
+                Some(k) if !k.trim().is_empty() => k,
+                _ => {
+                    if std::io::stdin().is_terminal() {
+                        eprint!("Paste {provider} API key: ");
+                        std::io::stderr().flush().ok();
+                    }
+                    let mut line = String::new();
+                    std::io::stdin().read_line(&mut line)?;
+                    line.trim().to_string()
+                }
+            };
+            if key.is_empty() {
+                bail!("no API key provided");
+            }
+            summary::save_api_key(paths, &provider, &key)?;
+            if json_out {
+                print_json(&json!({"provider": provider, "stored": true}));
+            } else {
+                println!("Stored {provider} API key on this device (0600 file).");
+                println!("It is never printed and never sent to the MyPulse server.");
+            }
+            Ok(())
+        }
+        AiCmd::ClearKey { provider } => {
+            let cfg = load_config(paths)?;
+            let provider = provider.unwrap_or_else(|| cfg.ai.provider.clone());
+            let removed = summary::remove_api_key(paths, &provider)?;
+            if json_out {
+                print_json(&json!({"provider": provider, "removed": removed}));
+            } else if removed {
+                println!("Removed stored {provider} API key.");
+            } else {
+                println!("No stored {provider} API key.");
+            }
+            Ok(())
+        }
+    }
+}
+
+async fn cmd_summary(paths: &AppPaths, args: SummaryArgs, json_out: bool) -> Result<()> {
+    if mypulse_protocol::events::SummaryScope::parse(&args.scope).is_none() {
+        bail!("scope must be 'session', 'daily' or 'weekly'");
+    }
+    let v = call(
+        paths,
+        "summary.generate",
+        json!({"session": args.session, "scope": args.scope}),
+        90,
+    )
+    .await?;
+    if json_out {
+        print_json(&v);
+    } else {
+        println!(
+            "AI summary generated ({} · {}):",
+            v["provider"].as_str().unwrap_or(""),
+            v["model"].as_str().unwrap_or("")
+        );
+        println!();
+        println!("{}", v["text"].as_str().unwrap_or(""));
+        println!();
+        println!("Queued for sync; it appears on the dashboard after upload.");
+    }
+    Ok(())
+}
+
+async fn cmd_summaries(paths: &AppPaths, args: SummariesArgs, json_out: bool) -> Result<()> {
+    let creds = auth::load_credentials(paths)?
+        .ok_or_else(|| anyhow!("not logged in; run `mypulse login` first"))?;
+    let cfg = load_config(paths)?;
+    let client = auth::http_client(&cfg)?;
+    let mut url = reqwest::Url::parse(&auth::endpoint(
+        &creds.server_url,
+        "/api/v1/mypulse/summaries",
+    ))
+    .context("build summaries URL")?;
+    {
+        let mut pairs = url.query_pairs_mut();
+        pairs.append_pair("limit", &args.limit.clamp(1, 200).to_string());
+        if let Some(repo) = &args.repo {
+            // Accept a local repository name as well as a repository id.
+            let resolved = Store::open(&paths.db_file())
+                .ok()
+                .and_then(|store| store.find_repository(repo).ok())
+                .map(|r| r.repository_id)
+                .unwrap_or_else(|| repo.clone());
+            pairs.append_pair("repository_id", &resolved);
+        }
+        if let Some(member) = &args.member {
+            pairs.append_pair("member_id", member);
+        }
+        if let Some(scope) = &args.scope {
+            pairs.append_pair("scope", scope);
+        }
+    }
+    let resp = client
+        .get(url)
+        .bearer_auth(&creds.access_token)
+        .send()
+        .await
+        .with_context(|| format!("cannot reach MyPulse server at {}", creds.server_url))?;
+    if !resp.status().is_success() {
+        bail!("server returned HTTP {}", resp.status().as_u16());
+    }
+    let v: Value = resp.json().await.context("parse summaries response")?;
+    if json_out {
+        print_json(&v);
+    } else {
+        let items = v["summaries"].as_array().cloned().unwrap_or_default();
+        if items.is_empty() {
+            println!("No AI summaries yet.");
+            println!("Enable AI: mypulse ai enable && mypulse ai set-key, then finish a session or run `mypulse summary`.");
+            return Ok(());
+        }
+        for s in items {
+            println!(
+                "[{}] {} · {} · {} ({})",
+                s["scope"].as_str().unwrap_or("-"),
+                human_ts(&s["occurred_at"]),
+                s["member_name"].as_str().unwrap_or("-"),
+                s["repository_name"].as_str().unwrap_or("no repository"),
+                s["model"].as_str().unwrap_or("-")
+            );
+            println!("  {}", s["text"].as_str().unwrap_or(""));
+            println!();
+        }
     }
     Ok(())
 }
@@ -1014,6 +1354,12 @@ fn config_get(cfg: &AppConfig, key: &str) -> Result<Value> {
         "watcher.debounce_seconds" => json!(cfg.watcher.debounce_seconds),
         "watcher.max_watched_workspaces" => json!(cfg.watcher.max_watched_workspaces),
         "session.stale_seconds" => json!(cfg.session.stale_seconds),
+        "ai.enabled" => json!(cfg.ai.enabled),
+        "ai.provider" => json!(cfg.ai.provider),
+        "ai.model" => json!(cfg.ai.resolved_model()),
+        "ai.api_base_url" => json!(cfg.ai.api_base_url.clone().unwrap_or_default()),
+        "ai.summary_on_session_finish" => json!(cfg.ai.summary_on_session_finish),
+        "ai.max_summary_chars" => json!(cfg.ai.max_summary_chars),
         other => bail!("unknown config key '{other}'"),
     };
     Ok(v)
@@ -1086,6 +1432,25 @@ fn config_set(cfg: &mut AppConfig, key: &str, value: &str) -> Result<()> {
             cfg.watcher.max_watched_workspaces = num(value)? as usize
         }
         "session.stale_seconds" => cfg.session.stale_seconds = num(value)?,
+        "ai.enabled" => cfg.ai.enabled = b()?,
+        "ai.provider" => {
+            let p = value.trim().to_ascii_lowercase();
+            if p != "anthropic" && p != "openai" {
+                bail!("ai.provider must be 'anthropic' or 'openai'");
+            }
+            cfg.ai.provider = p;
+        }
+        "ai.model" => cfg.ai.model = value.trim().to_string(),
+        "ai.api_base_url" => {
+            let v = value.trim();
+            cfg.ai.api_base_url = if v.is_empty() {
+                None
+            } else {
+                Some(v.to_string())
+            };
+        }
+        "ai.summary_on_session_finish" => cfg.ai.summary_on_session_finish = b()?,
+        "ai.max_summary_chars" => cfg.ai.max_summary_chars = num(value)? as usize,
         other => bail!("unknown config key '{other}'"),
     }
     Ok(())
@@ -1147,15 +1512,16 @@ fn print_repositories(v: &Value) {
         return;
     }
     println!(
-        "{:<22} {:<26} {:<32} {:>4} {:>5}  LOCAL PATH",
-        "NAME", "REPOSITORY_ID", "REMOTE", "WTS", "DIRTY"
+        "{:<22} {:<26} {:<32} {:<8} {:>4} {:>5}  LOCAL PATH",
+        "NAME", "REPOSITORY_ID", "REMOTE", "SHARING", "WTS", "DIRTY"
     );
     for r in items {
         println!(
-            "{:<22} {:<26} {:<32} {:>4} {:>5}  {}",
+            "{:<22} {:<26} {:<32} {:<8} {:>4} {:>5}  {}",
             short(r["name"].as_str().unwrap_or("-"), 22),
             short(r["repository_id"].as_str().unwrap_or("-"), 26),
             short(r["canonical_remote"].as_str().unwrap_or("(local only)"), 32),
+            r["visibility"].as_str().unwrap_or("team"),
             r["worktrees"],
             r["dirty_worktrees"],
             r["local_path"].as_str().unwrap_or("-")
@@ -1422,6 +1788,10 @@ async fn main() {
             Ok(())
         }
         Command::Config { cmd } => cmd_config(&paths, cmd, json_out).await,
+        Command::Share(args) => cmd_share(&paths, args, json_out).await,
+        Command::Ai { cmd } => cmd_ai(&paths, cmd, json_out).await,
+        Command::Summary(args) => cmd_summary(&paths, args, json_out).await,
+        Command::Summaries(args) => cmd_summaries(&paths, args, json_out).await,
         Command::Pause => {
             let v = call(&paths, "pause", Value::Null, 5).await?;
             if json_out {

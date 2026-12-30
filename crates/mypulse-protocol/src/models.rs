@@ -52,6 +52,34 @@ pub struct DeviceView {
     pub online_since: Option<DateTime<Utc>>,
 }
 
+/// Sharing visibility of a logical repository.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "snake_case")]
+pub enum RepositoryVisibility {
+    /// Only the owning member (and admins) can see this repository's data.
+    Private,
+    /// Visible to every member of the team.
+    #[default]
+    Team,
+}
+
+impl RepositoryVisibility {
+    pub fn as_str(self) -> &'static str {
+        match self {
+            RepositoryVisibility::Private => "private",
+            RepositoryVisibility::Team => "team",
+        }
+    }
+
+    pub fn parse(value: &str) -> Option<Self> {
+        match value {
+            "private" => Some(RepositoryVisibility::Private),
+            "team" => Some(RepositoryVisibility::Team),
+            _ => None,
+        }
+    }
+}
+
 /// A logical repository, shared across members and clones.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, JsonSchema)]
 pub struct RepositoryView {
@@ -67,6 +95,12 @@ pub struct RepositoryView {
     pub has_remote: bool,
     pub first_seen_at: DateTime<Utc>,
     pub updated_at: DateTime<Utc>,
+    /// Sharing visibility (`private` or `team`).
+    #[serde(default)]
+    pub visibility: RepositoryVisibility,
+    /// Member who first reported this repository (its owner for visibility).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub owner_member_id: Option<String>,
     #[serde(default)]
     pub active_members: Vec<String>,
     #[serde(default)]

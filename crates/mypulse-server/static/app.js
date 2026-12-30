@@ -21,6 +21,13 @@
   var bannerEl = document.getElementById("banner");
   var overlayEl = document.getElementById("auth-overlay");
   var authErrorEl = document.getElementById("auth-error");
+  var authGithubEl = document.getElementById("auth-github");
+  var authOrEl = document.getElementById("auth-or");
+  var authTitleEl = document.getElementById("auth-title");
+  var whoEl = document.getElementById("who");
+  var logoutEl = document.getElementById("logout");
+  var me = null;
+  var oauthConfigured = false;
 
   function readToken() {
     var params = new URLSearchParams(window.location.search);
@@ -48,9 +55,43 @@
       authErrorEl.hidden = false;
       authErrorEl.textContent = message;
     }
+    if (oauthConfigured) {
+      authGithubEl.hidden = false;
+      authOrEl.hidden = false;
+      authTitleEl.textContent = "Sign in to MyPulse";
+    }
     var input = document.getElementById("auth-token");
     if (input) input.focus();
   }
+
+  async function checkHealth() {
+    try {
+      var resp = await fetch("/healthz", { cache: "no-store" });
+      if (resp.ok) {
+        var h = await resp.json();
+        oauthConfigured = !!h.github_oauth_configured;
+      }
+    } catch (e) { /* ignore */ }
+  }
+
+  async function loadMe() {
+    try {
+      me = await api("/api/v1/mypulse/me");
+      if (me && me.member) {
+        whoEl.hidden = false;
+        whoEl.textContent = me.member.name + (me.member.github_login ? " · @" + me.member.github_login : "");
+        logoutEl.hidden = false;
+      }
+    } catch (e) {
+      if (e && e.auth) showAuth("Sign in to view the dashboard.");
+    }
+  }
+
+  logoutEl.addEventListener("click", async function () {
+    try { await fetch("/auth/logout", { method: "POST" }); } catch (e) {}
+    try { sessionStorage.removeItem("mypulse-dashboard-token"); } catch (e) {}
+    window.location.reload();
+  });
 
   document.getElementById("auth-form").addEventListener("submit", function (ev) {
     ev.preventDefault();
@@ -143,6 +184,7 @@
     "generic-ipc": "generic IPC",
     "manual": "manual",
     "github": "GitHub",
+    "ai-summary": "AI summary",
   };
 
   function sourceLabel(source) { return SOURCE_LABELS[source] || source || "unknown"; }
@@ -334,6 +376,29 @@
     return el("div", { class: "wt" }, children);
   }
 
+  async function toggleSharing(repo, btn) {
+    var next = repo.visibility === "private" ? "team" : "private";
+    btn.disabled = true;
+    try {
+      var resp = await fetch(withToken("/api/v1/mypulse/repositories/" + encodeURIComponent(repo.repository_id)), {
+        method: "PATCH",
+        headers: { "Content-Type": "application/json", Accept: "application/json" },
+        body: JSON.stringify({ visibility: next }),
+      });
+      if (resp.status === 401 || resp.status === 403) {
+        showAuth("Only the repository owner can change sharing.");
+        return;
+      }
+      if (!resp.ok) throw new Error("HTTP " + resp.status);
+      await refreshState();
+    } catch (e) {
+      bannerEl.hidden = false;
+      bannerEl.textContent = "Could not change sharing: " + e.message;
+    } finally {
+      btn.disabled = false;
+    }
+  }
+
   function renderProjects() {
     clear(projectsEl);
     var repos = state.repositories || [];
@@ -354,6 +419,19 @@
       head.push(el("span", { class: "pill" }, repo.active_members.length + " active member" + (repo.active_members.length === 1 ? "" : "s")));
       head.push(el("span", { class: "pill" }, repo.active_workspaces + " worktree" + (repo.active_workspaces === 1 ? "" : "s")));
       head.push(el("span", { class: "pill " + (repo.open_sessions ? "blue" : "outline") }, repo.open_sessions + " open"));
+      if (repo.visibility) {
+        var canToggle = me && (me.is_admin || (me.member && repo.owner_member_id === me.member.id));
+        if (canToggle) {
+          var shareBtn = el("button", {
+            class: "ghost-btn share-toggle",
+            title: "Toggle whether the team can see this repository's progress",
+          }, repo.visibility === "team" ? "Shared · click to make private" : "Private · click to share");
+          shareBtn.addEventListener("click", function () { toggleSharing(repo, shareBtn); });
+          head.push(shareBtn);
+        } else {
+          head.push(el("span", { class: "pill " + (repo.visibility === "team" ? "green" : "outline") }, repo.visibility));
+        }
+      }
       if (repo.ci_status) {
         var ci = repo.ci_status;
         var cls = ci.status === "completed" ? (ci.conclusion === "success" ? "green" : ci.conclusion === "failure" ? "red" : "amber") : "blue";
@@ -402,6 +480,25 @@
       }
 
       block.append(el("div", { class: "project-grid" }, left, right));
+
+      // AI progress summaries attached to this repository (newest first).
+      var summaries = (state.summaries || []).filter(function (s) {
+        return s.repository_id === repo.repository_id;
+      }).slice(0, 5);
+      if (summaries.length) {
+        var sumWrap = el("div", { class: "summary-list" },
+          el("h3", null, "AI progress summaries · " + summaries.length));
+        summaries.forEach(function (s) {
+          sumWrap.append(el("div", { class: "summary-item" },
+            el("div", { class: "summary-meta" },
+              el("span", { class: "pill violet" }, "AI"),
+              el("b", null, s.member_name || "Member"),
+              el("span", { class: "muted" }, ago(s.occurred_at) + " · " + (s.scope || "session") + (s.model ? " · " + s.model : "")),
+              provBadge("ai-summary")),
+            el("div", { class: "summary-text" }, s.text)));
+        });
+        block.append(sumWrap);
+      }
       projectsEl.append(block);
     });
   }
@@ -437,7 +534,7 @@
       if (force || h !== rendered.members) { renderMembers(); rendered.members = h; }
       membersEl.hidden = false; projectsEl.hidden = true; activityEl.hidden = true;
     } else if (currentView === "projects") {
-      var hp = hashOf([state.repositories, state.worktrees, state.sessions, state.overlaps]);
+      var hp = hashOf([state.repositories, state.worktrees, state.sessions, state.overlaps, state.summaries]);
       if (force || hp !== rendered.projects) { renderProjects(); rendered.projects = hp; }
       projectsEl.hidden = false; membersEl.hidden = true; activityEl.hidden = true;
     } else {
@@ -477,7 +574,7 @@
       cursor = Math.max(cursor, data.cursor || 0);
       renderCurrent(false);
     } catch (e) {
-      if (e.auth) showAuth("A valid dashboard token is required.");
+      if (e.auth) checkHealth().then(function () { showAuth("Sign in to view the dashboard."); });
     } finally {
       refreshInFlight = false;
       if (refreshQueued) { refreshQueued = false; refreshState(); }
@@ -571,6 +668,7 @@
   setInterval(function () { renderCurrent(true); }, 15000);
 
   /* ---------- boot ---------- */
+  checkHealth().then(loadMe);
   refreshState();
   connect();
 })();

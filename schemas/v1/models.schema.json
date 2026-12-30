@@ -239,7 +239,8 @@
         "test-reporter",
         "generic-ipc",
         "manual",
-        "github"
+        "github",
+        "ai-summary"
       ],
       "type": "string"
     },
@@ -634,6 +635,13 @@
             "null"
           ]
         },
+        "owner_member_id": {
+          "description": "Member who first reported this repository (its owner for visibility).",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
         "pull_requests": {
           "default": [],
           "items": {
@@ -648,6 +656,15 @@
         "updated_at": {
           "format": "date-time",
           "type": "string"
+        },
+        "visibility": {
+          "allOf": [
+            {
+              "$ref": "#/definitions/RepositoryVisibility"
+            }
+          ],
+          "default": "team",
+          "description": "Sharing visibility (`private` or `team`)."
         }
       },
       "required": [
@@ -658,6 +675,25 @@
         "updated_at"
       ],
       "type": "object"
+    },
+    "RepositoryVisibility": {
+      "description": "Sharing visibility of a logical repository.",
+      "oneOf": [
+        {
+          "description": "Only the owning member (and admins) can see this repository's data.",
+          "enum": [
+            "private"
+          ],
+          "type": "string"
+        },
+        {
+          "description": "Visible to every member of the team.",
+          "enum": [
+            "team"
+          ],
+          "type": "string"
+        }
+      ]
     },
     "SessionStatus": {
       "description": "Lifecycle status of a work session.",
@@ -678,6 +714,92 @@
           "type": "string"
         }
       ]
+    },
+    "SummaryScope": {
+      "description": "Scope of an AI-generated progress summary.",
+      "enum": [
+        "session",
+        "daily",
+        "weekly"
+      ],
+      "type": "string"
+    },
+    "SummaryView": {
+      "description": "AI-generated progress summary as exposed by the server API.",
+      "properties": {
+        "member_id": {
+          "type": "string"
+        },
+        "member_name": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "model": {
+          "type": "string"
+        },
+        "occurred_at": {
+          "format": "date-time",
+          "type": "string"
+        },
+        "period_end": {
+          "format": "date-time",
+          "type": "string"
+        },
+        "period_start": {
+          "format": "date-time",
+          "type": "string"
+        },
+        "provider": {
+          "type": "string"
+        },
+        "repository_id": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "repository_name": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "scope": {
+          "$ref": "#/definitions/SummaryScope"
+        },
+        "session_id": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "summary_id": {
+          "type": "string"
+        },
+        "text": {
+          "type": "string"
+        },
+        "workspace_id": {
+          "type": [
+            "string",
+            "null"
+          ]
+        }
+      },
+      "required": [
+        "member_id",
+        "model",
+        "occurred_at",
+        "period_end",
+        "period_start",
+        "provider",
+        "scope",
+        "summary_id",
+        "text"
+      ],
+      "type": "object"
     },
     "TestOutcome": {
       "enum": [
@@ -1173,6 +1295,13 @@
           },
           "type": "array"
         },
+        "summaries": {
+          "default": [],
+          "items": {
+            "$ref": "#/definitions/SummaryView"
+          },
+          "type": "array"
+        },
         "worktrees": {
           "items": {
             "$ref": "#/definitions/WorkspaceState"
@@ -1313,6 +1442,26 @@
         "sessions"
       ],
       "title": "SessionsResponse",
+      "type": "object"
+    },
+    "SummariesResponse": {
+      "properties": {
+        "server_time": {
+          "format": "date-time",
+          "type": "string"
+        },
+        "summaries": {
+          "items": {
+            "$ref": "#/definitions/SummaryView"
+          },
+          "type": "array"
+        }
+      },
+      "required": [
+        "server_time",
+        "summaries"
+      ],
+      "title": "SummariesResponse",
       "type": "object"
     },
     "WorktreesResponse": {

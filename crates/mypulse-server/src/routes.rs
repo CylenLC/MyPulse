@@ -7,14 +7,14 @@ use std::time::Duration;
 
 use axum::body::Bytes;
 use axum::extract::{Path, Query, State};
-use axum::http::{HeaderMap, StatusCode};
+use axum::http::{header, HeaderMap, HeaderValue, StatusCode};
 use axum::response::sse::{Event, KeepAlive, Sse};
 use axum::response::IntoResponse;
-use axum::routing::{delete, get, post};
+use axum::routing::{delete, get, patch, post};
 use axum::{Json, Router};
 use chrono::Utc;
 use mypulse_protocol::api::*;
-use mypulse_protocol::{MAX_BATCH_EVENTS, SCHEMA_VERSION};
+use mypulse_protocol::{url_encode, MAX_BATCH_EVENTS, SCHEMA_VERSION};
 use rusqlite::{params, OptionalExtension};
 use serde_json::{json, Value};
 use tokio::sync::mpsc;
@@ -42,6 +42,11 @@ pub fn build_router(state: AppState) -> Router {
     Router::new()
         .route("/", get(root_redirect))
         .route("/healthz", get(healthz))
+        .route("/auth/github/start", get(auth_github_start))
+        .route("/auth/github/callback", get(auth_github_callback))
+        .route("/auth/logout", post(auth_logout))
+        .route("/api/v1/mypulse/auth/exchange", post(auth_exchange))
+        .route("/api/v1/mypulse/me", get(get_me))
         .route("/dashboard", get(crate::dashboard::index))
         .route("/dashboard/app.js", get(crate::dashboard::script))
         .route("/dashboard/app.css", get(crate::dashboard::style))
@@ -52,9 +57,14 @@ pub fn build_router(state: AppState) -> Router {
         .route("/api/v1/mypulse/devices", get(get_devices))
         .route("/api/v1/mypulse/devices/{device_id}", delete(delete_device))
         .route("/api/v1/mypulse/repositories", get(get_repositories))
+        .route(
+            "/api/v1/mypulse/repositories/{repository_id}",
+            patch(update_repository_visibility),
+        )
         .route("/api/v1/mypulse/worktrees", get(get_worktrees))
         .route("/api/v1/mypulse/sessions", get(get_sessions))
         .route("/api/v1/mypulse/activity", get(get_activity))
+        .route("/api/v1/mypulse/summaries", get(get_summaries))
         .route("/api/v1/mypulse/overlaps", get(get_overlaps))
         .route("/api/v1/mypulse/state", get(get_state))
         .route("/api/v1/mypulse/stream", get(get_stream))
@@ -95,11 +105,29 @@ async fn healthz(State(state): State<AppState>) -> Json<Value> {
         "database": if db_ok { "ok" } else { "unavailable" },
         "github_webhook_configured": state.config.github_webhook_secret.is_some(),
         "dashboard_auth_required": state.config.dashboard_token.is_some(),
+        "github_oauth_configured": state.config.oauth_configured(),
     }))
 }
 
 fn mypulse_core_version() -> &'static str {
     env!("CARGO_PKG_VERSION")
+}
+
+/// Trimmed, non-empty query parameter.
+fn trimmed_query<'a>(query: &'a HashMap<String, String>, key: &str) -> Option<&'a str> {
+    query
+        .get(key)
+        .map(|s| s.trim())
+        .filter(|s| !s.is_empty())
+}
+
+/// Trimmed, non-empty string field of a JSON object.
+fn non_empty_str<'a>(value: &'a Value, key: &str) -> Option<&'a str> {
+    value
+        .get(key)
+        .and_then(|v| v.as_str())
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
 }
 
 fn read_viewer(
@@ -369,6 +397,61 @@ async fn get_repositories(
     }))
 }
 
+/// `PATCH /api/v1/mypulse/repositories/{repository_id}` — change a
+/// repository's sharing visibility (`private` or `team`). Only the repository
+/// owner (or an admin/dashboard credential) may change it.
+async fn update_repository_visibility(
+    State(state): State<AppState>,
+    headers: HeaderMap,
+    Query(query): Query<HashMap<String, String>>,
+    Path(repository_id): Path<String>,
+    Json(body): Json<Value>,
+) -> Result<Json<Value>, ApiError> {
+    use mypulse_protocol::models::RepositoryVisibility;
+
+    let viewer = read_viewer(&state, &headers, &query)?;
+    let visibility = body
+        .get("visibility")
+        .and_then(|v| v.as_str())
+        .and_then(RepositoryVisibility::parse)
+        .ok_or_else(|| ApiError::BadRequest("visibility must be 'private' or 'team'".into()))?;
+    let _write = state.write_lock.lock().await;
+    let now = Utc::now();
+    let conn = state.db.lock();
+    let Some((owner_member_id, _current)) = acl::repository_sharing(&conn, &repository_id)? else {
+        return Err(ApiError::NotFound("repository not found".into()));
+    };
+    if !viewer.is_admin && viewer.member_id.as_deref() != owner_member_id.as_deref() {
+        return Err(ApiError::Forbidden(
+            "only the repository owner can change sharing".into(),
+        ));
+    }
+    acl::set_repository_visibility(&conn, &repository_id, visibility, now)?;
+    let update = projection::record_stream(
+        &conn,
+        viewer.member_id.as_deref(),
+        Some(&repository_id),
+        StreamUpdate {
+            cursor: 0,
+            kind: "repository".into(),
+            event_type: "repository.visibility_changed".into(),
+            repository_id: Some(repository_id.clone()),
+            workspace_id: None,
+            session_id: None,
+            member_id: viewer.member_id.clone(),
+            activity: None,
+        },
+        now,
+    )?;
+    drop(conn);
+    state.hub.publish(update);
+    Ok(Json(json!({
+        "repository_id": repository_id,
+        "visibility": visibility.as_str(),
+        "owner_member_id": owner_member_id,
+    })))
+}
+
 async fn get_worktrees(
     State(state): State<AppState>,
     headers: HeaderMap,
@@ -426,6 +509,47 @@ async fn get_activity(
         server_time: now,
         cursor: latest_stream_cursor(&conn).unwrap_or(cursor),
         items,
+    }))
+}
+
+async fn get_summaries(
+    State(state): State<AppState>,
+    headers: HeaderMap,
+    Query(query): Query<HashMap<String, String>>,
+) -> Result<Json<SummariesResponse>, ApiError> {
+    let viewer = read_viewer(&state, &headers, &query)?;
+    let now = Utc::now();
+    let before_us = match trimmed_query(&query, "before") {
+        Some(raw) => Some(
+            chrono::DateTime::parse_from_rfc3339(raw)
+                .map_err(|_| ApiError::BadRequest("before must be an RFC 3339 timestamp".into()))?
+                .timestamp_micros(),
+        ),
+        None => None,
+    };
+    let scope = trimmed_query(&query, "scope").map(str::to_string);
+    if let Some(s) = &scope {
+        if mypulse_protocol::events::SummaryScope::parse(s).is_none() {
+            return Err(ApiError::BadRequest(
+                "scope must be 'session', 'daily' or 'weekly'".into(),
+            ));
+        }
+    }
+    let filter = views::SummaryFilter {
+        repository_id: trimmed_query(&query, "repository_id").map(str::to_string),
+        member_id: trimmed_query(&query, "member_id").map(str::to_string),
+        scope,
+        before_us,
+        limit: query
+            .get("limit")
+            .and_then(|s| s.parse::<usize>().ok())
+            .unwrap_or(0),
+    };
+    let conn = state.db.lock();
+    let summaries = views::build_summaries(&conn, &viewer, &filter);
+    Ok(Json(SummariesResponse {
+        server_time: now,
+        summaries,
     }))
 }
 
@@ -572,7 +696,6 @@ async fn get_stream(
                         .query_row("SELECT MIN(cursor) FROM stream_log", [], |r| r.get(0))
                         .optional()
                         .unwrap_or(None);
-                    let max = latest_stream_cursor(&conn).unwrap_or(0);
                     match min {
                         Some(min_c) if s >= min_c - 1 => {
                             let mut stmt = conn
@@ -592,7 +715,6 @@ async fn get_stream(
                                     }
                                 }
                             }
-                            let _ = max;
                             Some(items)
                         }
                         // Gap: nothing retained (or empty log). If the log is
@@ -829,5 +951,276 @@ async fn admin_project_access(
         "repository_id": repository_id,
         "restricted": access.restricted,
         "members": access.members,
+    })))
+}
+
+// ---------------------------------------------------------------------------
+// GitHub OAuth sign-in, browser sessions and desktop login codes
+// ---------------------------------------------------------------------------
+
+/// Base URL for this server as seen by the browser (public_url or Host header).
+fn request_base_url(state: &AppState, headers: &HeaderMap) -> String {
+    if let Some(public) = &state.config.public_url {
+        return public.trim_end_matches('/').to_string();
+    }
+    let host = headers
+        .get(header::HOST)
+        .and_then(|v| v.to_str().ok())
+        .filter(|h| !h.trim().is_empty())
+        .unwrap_or("127.0.0.1:8787");
+    format!("http://{host}")
+}
+
+/// Allow same-origin redirects and desktop loopback `http://<loopback>:<port>/callback`.
+fn allowed_redirect_uri(state: &AppState, base: &str, uri: &str) -> bool {
+    for prefix in [state.config.public_url.as_deref(), Some(base)] {
+        let Some(p) = prefix
+            .map(|p| p.trim_end_matches('/'))
+            .filter(|p| !p.is_empty())
+        else {
+            continue;
+        };
+        if uri == p || uri.starts_with(&format!("{p}/")) {
+            return true;
+        }
+    }
+    let Some(rest) = uri.strip_prefix("http://") else {
+        return false;
+    };
+    let (host_port, path) = match rest.split_once('/') {
+        Some((h, p)) => (h, p),
+        None => return false,
+    };
+    let host_ok = ["127.0.0.1:", "localhost:", "[::1]:"]
+        .iter()
+        .any(|p| host_port.starts_with(p));
+    if !host_ok {
+        return false;
+    }
+    let port = host_port.rsplit(':').next().unwrap_or("");
+    if port.is_empty() || !port.chars().all(|c| c.is_ascii_digit()) {
+        return false;
+    }
+    path == "callback" || path.starts_with("callback?")
+}
+
+fn session_cookie_header(token: &str, max_age_secs: i64, secure: bool) -> String {
+    format!(
+        "{}={token}; Path=/; HttpOnly; SameSite=Lax; Max-Age={max_age_secs}{}",
+        auth::SESSION_COOKIE,
+        if secure { "; Secure" } else { "" }
+    )
+}
+
+/// `GET /auth/github/start[?redirect_uri=...]` — begin GitHub OAuth sign-in.
+async fn auth_github_start(
+    State(state): State<AppState>,
+    headers: HeaderMap,
+    Query(query): Query<HashMap<String, String>>,
+) -> Result<axum::response::Response, ApiError> {
+    if !state.config.oauth_configured() {
+        return Err(ApiError::BadRequest(
+            "GitHub OAuth is not configured (set MYPULSE_GITHUB_CLIENT_ID and MYPULSE_GITHUB_CLIENT_SECRET)".into(),
+        ));
+    }
+    let client_id = state.config.github_client_id.as_deref().unwrap_or_default();
+    let base = request_base_url(&state, &headers);
+    let requested_redirect = trimmed_query(&query, "redirect_uri");
+    if let Some(uri) = requested_redirect {
+        if !allowed_redirect_uri(&state, &base, uri) {
+            return Err(ApiError::BadRequest("redirect_uri is not allowed".into()));
+        }
+    }
+    let now = Utc::now();
+    let oauth_state = {
+        let conn = state.db.lock();
+        auth::create_oauth_state(&conn, requested_redirect, now)?
+    };
+    let callback = format!("{base}/auth/github/callback");
+    let authorize = &state.config.github_oauth_authorize_url;
+    let sep = if authorize.contains('?') { '&' } else { '?' };
+    let url = format!(
+        "{authorize}{sep}client_id={}&redirect_uri={}&scope={}&state={}",
+        url_encode(client_id),
+        url_encode(&callback),
+        url_encode("read:user user:email"),
+        url_encode(&oauth_state),
+    );
+    Ok(axum::response::Redirect::to(&url).into_response())
+}
+
+/// `GET /auth/github/callback` — finish OAuth, create/refresh the member, set
+/// the session cookie and (for desktop) redirect to the loopback callback with
+/// a one-time login code.
+async fn auth_github_callback(
+    State(state): State<AppState>,
+    headers: HeaderMap,
+    Query(query): Query<HashMap<String, String>>,
+) -> Result<axum::response::Response, ApiError> {
+    if !state.config.oauth_configured() {
+        return Err(ApiError::BadRequest(
+            "GitHub OAuth is not configured".into(),
+        ));
+    }
+    let client_id = state.config.github_client_id.as_deref().unwrap_or_default();
+    let client_secret = state.config.github_client_secret.as_deref().unwrap_or_default();
+    if let Some(err) = query.get("error") {
+        return Err(ApiError::BadRequest(format!(
+            "GitHub authorization failed: {err}"
+        )));
+    }
+    let oauth_state = trimmed_query(&query, "state")
+        .ok_or_else(|| ApiError::BadRequest("missing OAuth state".into()))?;
+    let code = trimmed_query(&query, "code")
+        .ok_or_else(|| ApiError::BadRequest("missing OAuth code".into()))?;
+    let now = Utc::now();
+    let redirect_uri = {
+        let conn = state.db.lock();
+        auth::consume_oauth_state(&conn, oauth_state, now)?
+            .ok_or_else(|| ApiError::BadRequest("invalid or expired OAuth state".into()))?
+    };
+    let base = request_base_url(&state, &headers);
+    let callback_url = format!("{base}/auth/github/callback");
+    let client = reqwest::Client::builder()
+        .user_agent(format!("mypulse-server/{}", env!("CARGO_PKG_VERSION")))
+        .timeout(Duration::from_secs(15))
+        .build()
+        .map_err(|e| ApiError::Internal(format!("HTTP client: {e}")))?;
+
+    let token_resp = client
+        .post(&state.config.github_oauth_token_url)
+        .header("Accept", "application/json")
+        .form(&[
+            ("client_id", client_id),
+            ("client_secret", client_secret),
+            ("code", code),
+            ("redirect_uri", callback_url.as_str()),
+        ])
+        .send()
+        .await
+        .map_err(|e| ApiError::BadRequest(format!("GitHub token exchange failed: {e}")))?;
+    if !token_resp.status().is_success() {
+        return Err(ApiError::BadRequest(format!(
+            "GitHub token exchange failed (HTTP {})",
+            token_resp.status().as_u16()
+        )));
+    }
+    let token_json: Value = token_resp
+        .json()
+        .await
+        .map_err(|_| ApiError::BadRequest("invalid GitHub token response".into()))?;
+    let access_token = token_json
+        .get("access_token")
+        .and_then(|v| v.as_str())
+        .ok_or_else(|| ApiError::BadRequest("GitHub did not return an access token".into()))?
+        .to_string();
+
+    let user_resp = client
+        .get(&state.config.github_oauth_user_url)
+        .header("Accept", "application/json")
+        .bearer_auth(&access_token)
+        .send()
+        .await
+        .map_err(|e| ApiError::BadRequest(format!("GitHub user lookup failed: {e}")))?;
+    if !user_resp.status().is_success() {
+        return Err(ApiError::BadRequest(format!(
+            "GitHub user lookup failed (HTTP {})",
+            user_resp.status().as_u16()
+        )));
+    }
+    let user: Value = user_resp
+        .json()
+        .await
+        .map_err(|_| ApiError::BadRequest("invalid GitHub user response".into()))?;
+    let login = non_empty_str(&user, "login")
+        .ok_or_else(|| ApiError::BadRequest("GitHub user has no login".into()))?;
+    let name = user.get("name").and_then(|v| v.as_str());
+    let avatar = user.get("avatar_url").and_then(|v| v.as_str());
+
+    let (session_token, login_code) = {
+        let conn = state.db.lock();
+        let member =
+            auth::upsert_github_member(&conn, login, name, avatar).map_err(ApiError::Internal)?;
+        let session_token = auth::create_session(&conn, &member.id, auth::SESSION_TTL_DAYS, now)?;
+        let login_code = match &redirect_uri {
+            Some(_) => Some(auth::create_login_code(&conn, &member.id, now)?),
+            None => None,
+        };
+        (session_token, login_code)
+    };
+
+    let secure = base.starts_with("https://");
+    let cookie = session_cookie_header(&session_token, auth::SESSION_TTL_DAYS * 86_400, secure);
+    let target = match (&redirect_uri, &login_code) {
+        (Some(uri), Some(code)) => {
+            let sep = if uri.contains('?') { '&' } else { '?' };
+            format!("{uri}{sep}code={}", url_encode(code))
+        }
+        _ => "/dashboard".to_string(),
+    };
+    let mut resp = axum::response::Redirect::to(&target).into_response();
+    resp.headers_mut().insert(
+        header::SET_COOKIE,
+        HeaderValue::from_str(&cookie).map_err(|_| ApiError::Internal("cookie header".into()))?,
+    );
+    Ok(resp)
+}
+
+/// `POST /auth/logout` — delete the browser session and clear the cookie.
+async fn auth_logout(
+    State(state): State<AppState>,
+    headers: HeaderMap,
+) -> Result<axum::response::Response, ApiError> {
+    if let Some(token) = auth::cookie_value(&headers, auth::SESSION_COOKIE) {
+        let conn = state.db.lock();
+        let _ = auth::delete_session(&conn, &token)?;
+    }
+    let mut resp = Json(json!({"ok": true})).into_response();
+    resp.headers_mut().insert(
+        header::SET_COOKIE,
+        HeaderValue::from_str(&session_cookie_header("", 0, false))
+            .map_err(|_| ApiError::Internal("cookie header".into()))?,
+    );
+    Ok(resp)
+}
+
+/// `POST /api/v1/mypulse/auth/exchange` — trade a one-time desktop login code
+/// for an enrollment token that registers one device.
+async fn auth_exchange(
+    State(state): State<AppState>,
+    Json(body): Json<Value>,
+) -> Result<Json<Value>, ApiError> {
+    let code = non_empty_str(&body, "code")
+        .ok_or_else(|| ApiError::BadRequest("code is required".into()))?;
+    let _write = state.write_lock.lock().await;
+    let now = Utc::now();
+    let conn = state.db.lock();
+    let member_id = auth::consume_login_code(&conn, code, now)?
+        .ok_or_else(|| ApiError::Unauthorized("invalid or expired login code".into()))?;
+    let member = auth::member_view(&conn, &member_id)?
+        .ok_or_else(|| ApiError::Unauthorized("member not found".into()))?;
+    let (enrollment_token, _) = auth::create_enrollment_token(&conn, &member_id, "oauth-login")?;
+    Ok(Json(json!({
+        "enrollment_token": enrollment_token,
+        "member": member,
+    })))
+}
+
+/// `GET /api/v1/mypulse/me` — identity of the current viewer.
+async fn get_me(
+    State(state): State<AppState>,
+    headers: HeaderMap,
+    Query(query): Query<HashMap<String, String>>,
+) -> Result<Json<Value>, ApiError> {
+    let viewer = read_viewer(&state, &headers, &query)?;
+    let conn = state.db.lock();
+    let member = match &viewer.member_id {
+        Some(id) => auth::member_view(&conn, id)?.map(|m| json!(m)),
+        None => None,
+    };
+    Ok(Json(json!({
+        "member": member,
+        "is_admin": viewer.is_admin,
+        "github_oauth_configured": state.config.oauth_configured(),
     })))
 }

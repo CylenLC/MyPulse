@@ -129,6 +129,13 @@ enum ProjectCmd {
         #[arg(long)]
         member: String,
     },
+    /// Set a repository's sharing visibility: `private` (owner only) or `team` (everyone)
+    Visibility {
+        #[arg(long)]
+        repo: String,
+        #[arg(long, value_parser = ["private", "team"])]
+        visibility: String,
+    },
     /// Show ACL state for a repository (or all repositories)
     List {
         #[arg(long)]
@@ -347,6 +354,19 @@ async fn run() -> Result<()> {
                             let member_id = resolve_member(&member)?;
                             acl::revoke_project_access(&conn, &repo, &member_id)?;
                             println!("Revoked access for {member_id} on {repo}.");
+                        }
+                        ProjectCmd::Visibility { repo, visibility } => {
+                            let vis =
+                                mypulse_protocol::models::RepositoryVisibility::parse(&visibility)
+                                    .ok_or_else(|| {
+                                        anyhow::anyhow!("visibility must be 'private' or 'team'")
+                                    })?;
+                            let changed =
+                                acl::set_repository_visibility(&conn, &repo, vis, Utc::now())?;
+                            if changed == 0 {
+                                bail!("repository '{repo}' not found");
+                            }
+                            println!("Repository {repo} visibility is now {}.", vis.as_str());
                         }
                         ProjectCmd::List { repo } => {
                             let filter = repo.clone().unwrap_or_default();
