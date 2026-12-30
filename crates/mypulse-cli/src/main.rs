@@ -7,7 +7,7 @@ use std::time::Duration;
 use anyhow::{anyhow, bail, Context, Result};
 use clap::{Args, Parser, Subcommand};
 use mypulse_core::auth;
-use mypulse_core::config::{detect_default_roots, AppConfig, AppPaths, AGENT_VERSION};
+use mypulse_core::config::{AppConfig, AppPaths, AGENT_VERSION};
 use mypulse_core::discovery::validate_scan_root;
 use mypulse_core::ipc;
 use mypulse_core::service;
@@ -133,6 +133,10 @@ struct InitArgs {
     /// Device display name
     #[arg(long)]
     device_name: Option<String>,
+    /// Share all discovered repositories with the team (default on a fresh
+    /// install: private until explicitly shared)
+    #[arg(long)]
+    share_all: bool,
 }
 
 #[derive(Debug, Args)]
@@ -162,6 +166,12 @@ struct ShareArgs {
     /// Keep this repository private on this device (never uploaded)
     #[arg(long)]
     private: bool,
+    /// Set every discovered repository to shared with the team
+    #[arg(long)]
+    all_team: bool,
+    /// Set every discovered repository to private on this device
+    #[arg(long)]
+    all_private: bool,
 }
 
 #[derive(Debug, Subcommand)]
@@ -507,6 +517,7 @@ async fn wait_until_stopped(paths: &AppPaths, timeout: Duration) -> bool {
 async fn cmd_init(paths: &AppPaths, args: InitArgs, json_out: bool) -> Result<()> {
     paths.ensure_home()?;
     let config_path = paths.config_file();
+    let fresh_config = !config_path.exists() || args.force;
     let mut config = if config_path.exists() && !args.force {
         AppConfig::load(&config_path).unwrap_or_default()
     } else {
@@ -519,39 +530,37 @@ async fn cmd_init(paths: &AppPaths, args: InitArgs, json_out: bool) -> Result<()
         config.device.name = name.clone();
     }
 
-    let detected = detect_default_roots();
     let chosen_roots: Vec<PathBuf> = if !args.roots.is_empty() {
         args.roots.clone()
     } else if !config.discovery.roots.is_empty() && !args.force {
         config.discovery.roots.clone()
     } else {
-        detected.clone()
+        Vec::new()
     };
     let chosen_roots: Vec<PathBuf> = chosen_roots
         .into_iter()
-        .map(|r| {
-            let expanded = if let Ok(rest) = r.strip_prefix("~") {
-                dirs::home_dir().unwrap_or_default().join(rest)
-            } else {
-                r.clone()
-            };
-            expanded
+        .map(|r| match r.strip_prefix("~") {
+            Ok(rest) => dirs::home_dir().unwrap_or_default().join(rest),
+            Err(_) => r,
         })
         .collect();
 
     println!("MyPulse setup");
-    if detected.is_empty() {
-        println!("  No default development directories were found in your home directory.");
+    if config.discovery.auto_scan_home {
+        println!(
+            "  Home directory auto-scan is enabled: git repositories under your home directory are found automatically (max depth {}, skipping hidden/system folders).",
+            config.discovery.max_depth
+        );
     } else {
-        println!("  Detected development directories:");
-        for r in &detected {
-            println!("    - {}", r.display());
-        }
+        println!("  Home directory auto-scan is disabled (discovery.auto_scan_home = false).");
     }
     if chosen_roots.is_empty() {
-        println!("  No scan roots selected. Add them later: mypulse config set discovery.roots <path1,path2>");
+        if !config.discovery.auto_scan_home {
+            println!("  No scan roots configured. Enable auto-scan: mypulse config set discovery.auto_scan_home true");
+        }
+        println!("  Optional extra scan folders can be added later: mypulse config set discovery.roots <path1,path2>");
     } else {
-        println!("  Scan roots to be authorized:");
+        println!("  Additional scan roots to be authorized:");
         for r in &chosen_roots {
             println!("    - {}", r.display());
         }
@@ -563,7 +572,7 @@ async fn cmd_init(paths: &AppPaths, args: InitArgs, json_out: bool) -> Result<()
             std::io::stdin().read_line(&mut answer).ok();
             let a = answer.trim().to_ascii_lowercase();
             if a == "n" || a == "no" {
-                println!("  Keeping roots empty for now; configure with `mypulse config set discovery.roots ...`.");
+                println!("  Keeping extra roots empty for now; configure with `mypulse config set discovery.roots ...`.");
             } else {
                 config.discovery.roots = chosen_roots.clone();
             }
@@ -586,6 +595,51 @@ async fn cmd_init(paths: &AppPaths, args: InitArgs, json_out: bool) -> Result<()
         }
     }
     config.discovery.roots = valid_roots;
+
+    // Sharing onboarding: a fresh install defaults new repositories to private
+    // (nothing is uploaded) and asks once whether to share everything instead.
+    let mut share_all = args.share_all;
+    if config.discovery.auto_scan_home && fresh_config && !share_all {
+        if let Some(home) = dirs::home_dir() {
+            let home = std::fs::canonicalize(&home).unwrap_or(home);
+            let scan = mypulse_core::discovery::scan_home_candidates(&home, &config.discovery);
+            if !scan.candidates.is_empty() {
+                println!(
+                    "  Found {} git repositories under {} ({} directories scanned{})",
+                    scan.candidates.len(),
+                    home.display(),
+                    scan.dirs_scanned,
+                    if scan.truncated {
+                        ", scan budget reached"
+                    } else {
+                        ""
+                    }
+                );
+                let interactive = std::io::stdin().is_terminal() && !args.yes;
+                if interactive {
+                    print!(
+                        "  Share all {} repositories with your team? [y/N] ",
+                        scan.candidates.len()
+                    );
+                    std::io::stdout().flush().ok();
+                    let mut answer = String::new();
+                    std::io::stdin().read_line(&mut answer).ok();
+                    let a = answer.trim().to_ascii_lowercase();
+                    share_all = a == "y" || a == "yes";
+                }
+            }
+        }
+    }
+    if fresh_config || args.share_all {
+        config.sharing.default_visibility = if share_all { "team" } else { "private" }.to_string();
+    }
+    if config.sharing.default_visibility() == "private" {
+        println!(
+            "  New repositories default to private (not uploaded). Share later with: mypulse share <repo> --team"
+        );
+    } else {
+        println!("  New repositories will be shared with your team by default.");
+    }
     config.save(&config_path)?;
     let store = Store::open(&paths.db_file())?;
     let _ = store.device_id()?;
@@ -619,6 +673,8 @@ async fn cmd_init(paths: &AppPaths, args: InitArgs, json_out: bool) -> Result<()
         print_json(&json!({
             "config_path": config_path,
             "roots": config.discovery.roots,
+            "auto_scan_home": config.discovery.auto_scan_home,
+            "default_visibility": config.sharing.default_visibility(),
             "login": login_summary,
         }));
     } else {
@@ -680,6 +736,46 @@ async fn cmd_login(paths: &AppPaths, args: LoginArgs, json_out: bool) -> Result<
 }
 
 async fn cmd_share(paths: &AppPaths, args: ShareArgs, json_out: bool) -> Result<()> {
+    if args.all_team || args.all_private {
+        if args.repo.is_some() || args.team || args.private {
+            bail!(
+                "--all-team/--all-private cannot be combined with a repository or --team/--private"
+            );
+        }
+        let visibility = if args.all_private { "private" } else { "team" };
+        let v = call(
+            paths,
+            "sharing.set_all",
+            json!({"visibility": visibility}),
+            30,
+        )
+        .await?;
+        if json_out {
+            print_json(&v);
+        } else {
+            if args.all_private {
+                println!(
+                    "{} repositories are now private on this device: nothing is uploaded and {} pending event(s) were removed.",
+                    v["updated"], v["purged_events"]
+                );
+            } else {
+                println!(
+                    "{} repositories are now shared with the team.",
+                    v["updated"]
+                );
+            }
+            if let Some(note) = v["server_note"].as_str().filter(|n| !n.is_empty()) {
+                println!("Note: {note}");
+            } else {
+                println!(
+                    "Server visibility updated for {} repositories.",
+                    v["server_synced"]
+                );
+            }
+            println!("New repositories follow sharing.default_visibility (change with: mypulse config set sharing.default_visibility private|team).");
+        }
+        return Ok(());
+    }
     let Some(repo) = args.repo.as_deref() else {
         if args.team || args.private {
             bail!("a repository is required when using --team or --private");
@@ -703,7 +799,8 @@ async fn cmd_share(paths: &AppPaths, args: ShareArgs, json_out: bool) -> Result<
                 );
             }
             println!();
-            println!("Change with: mypulse share <repo> --private | --team");
+            println!("Change one: mypulse share <repo> --private | --team");
+            println!("Change all: mypulse share --all-private | --all-team");
         }
         return Ok(());
     };
@@ -1337,6 +1434,9 @@ fn config_get(cfg: &AppConfig, key: &str) -> Result<Value> {
         }
         "discovery.git_timeout_seconds" => json!(cfg.discovery.git_timeout_seconds),
         "discovery.max_concurrent_git" => json!(cfg.discovery.max_concurrent_git),
+        "discovery.auto_scan_home" => json!(cfg.discovery.auto_scan_home),
+        "discovery.max_scan_dirs" => json!(cfg.discovery.max_scan_dirs),
+        "discovery.scan_time_budget_ms" => json!(cfg.discovery.scan_time_budget_ms),
         "privacy.share_file_paths" => json!(cfg.privacy.share_file_paths),
         "privacy.share_objectives" => json!(cfg.privacy.share_objectives),
         "privacy.share_summaries" => json!(cfg.privacy.share_summaries),
@@ -1360,6 +1460,7 @@ fn config_get(cfg: &AppConfig, key: &str) -> Result<Value> {
         "ai.api_base_url" => json!(cfg.ai.api_base_url.clone().unwrap_or_default()),
         "ai.summary_on_session_finish" => json!(cfg.ai.summary_on_session_finish),
         "ai.max_summary_chars" => json!(cfg.ai.max_summary_chars),
+        "sharing.default_visibility" => json!(cfg.sharing.default_visibility()),
         other => bail!("unknown config key '{other}'"),
     };
     Ok(v)
@@ -1413,6 +1514,9 @@ fn config_set(cfg: &mut AppConfig, key: &str, value: &str) -> Result<()> {
         }
         "discovery.git_timeout_seconds" => cfg.discovery.git_timeout_seconds = num(value)?,
         "discovery.max_concurrent_git" => cfg.discovery.max_concurrent_git = num(value)? as usize,
+        "discovery.auto_scan_home" => cfg.discovery.auto_scan_home = b()?,
+        "discovery.max_scan_dirs" => cfg.discovery.max_scan_dirs = num(value)? as usize,
+        "discovery.scan_time_budget_ms" => cfg.discovery.scan_time_budget_ms = num(value)?,
         "privacy.share_file_paths" => cfg.privacy.share_file_paths = b()?,
         "privacy.share_objectives" => cfg.privacy.share_objectives = b()?,
         "privacy.share_summaries" => cfg.privacy.share_summaries = b()?,
@@ -1451,6 +1555,13 @@ fn config_set(cfg: &mut AppConfig, key: &str, value: &str) -> Result<()> {
         }
         "ai.summary_on_session_finish" => cfg.ai.summary_on_session_finish = b()?,
         "ai.max_summary_chars" => cfg.ai.max_summary_chars = num(value)? as usize,
+        "sharing.default_visibility" => {
+            let v = value.trim().to_ascii_lowercase();
+            if v != "private" && v != "team" {
+                bail!("sharing.default_visibility must be 'private' or 'team'");
+            }
+            cfg.sharing.default_visibility = v;
+        }
         other => bail!("unknown config key '{other}'"),
     }
     Ok(())
@@ -1749,9 +1860,13 @@ async fn main() {
                 print_json(&v);
             } else {
                 println!(
-                    "Discovery complete in {} ms: {} repositories, {} worktrees ({} new, {} removed, {} outside roots)",
-                    v["duration_ms"], v["repositories_seen"], v["worktrees_seen"], v["worktrees_added"], v["worktrees_removed"], v["worktrees_outside_roots"]
+                    "Discovery complete in {} ms: {} repositories, {} worktrees ({} new, {} removed, {} outside roots), {} directories scanned{}",
+                    v["duration_ms"], v["repositories_seen"], v["worktrees_seen"], v["worktrees_added"], v["worktrees_removed"], v["worktrees_outside_roots"], v["dirs_scanned"],
+                    if v["truncated"].as_bool().unwrap_or(false) { " (scan budget reached)" } else { "" }
                 );
+                if let Some(roots) = v["roots_scanned"].as_array() {
+                    println!("  scanned roots: {}", roots.iter().filter_map(|r| r.as_str()).collect::<Vec<_>>().join(", "));
+                }
                 if let Some(errors) = v["errors"].as_array() {
                     for e in errors {
                         println!("  note: {}", e.as_str().unwrap_or(""));

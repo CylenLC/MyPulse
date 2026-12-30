@@ -8,17 +8,6 @@ use serde::{Deserialize, Serialize};
 
 pub const AGENT_VERSION: &str = env!("CARGO_PKG_VERSION");
 
-/// Common development directories probed during `mypulse init`.
-pub const DEFAULT_ROOT_CANDIDATES: [&str; 7] = [
-    "Projects",
-    "Developer",
-    "source_code",
-    "workspace",
-    "repos",
-    "code",
-    "github",
-];
-
 /// Directories that are never scanned or watched, regardless of user config.
 /// Longer entries containing `/` are relative path segments; single-segment
 /// entries match any directory name.
@@ -32,6 +21,22 @@ pub const BUILTIN_HARD_EXCLUDES: [&str; 9] = [
     "checkpoints",
     "outputs",
     ".git/objects",
+];
+
+/// Top-level directories under the home directory that the automatic home
+/// scan never descends into. The first group is system/media data; the second
+/// group is protected by macOS TCC prompts, so an explicit `discovery.roots`
+/// entry is required to opt them back in.
+pub const HOME_SCAN_SKIP_DIRS: [&str; 9] = [
+    "Library",
+    "Applications",
+    "Music",
+    "Movies",
+    "Pictures",
+    "Public",
+    "Desktop",
+    "Documents",
+    "Downloads",
 ];
 
 /// Additional excludes appended to the hard list for new configurations.
@@ -58,6 +63,7 @@ pub struct AppConfig {
     pub watcher: WatcherConfig,
     pub session: SessionConfig,
     pub ai: AiConfig,
+    pub sharing: SharingConfig,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
@@ -87,6 +93,13 @@ pub struct DiscoveryConfig {
     pub repository_reconcile_minutes: u64,
     pub git_timeout_seconds: u64,
     pub max_concurrent_git: usize,
+    /// Automatically scan the whole home directory for git repositories
+    /// (bounded walk; no directory names need to be configured).
+    pub auto_scan_home: bool,
+    /// Upper bound on directories visited by one discovery walk.
+    pub max_scan_dirs: usize,
+    /// Soft time budget for one discovery walk (milliseconds; 0 = no limit).
+    pub scan_time_budget_ms: u64,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
@@ -127,6 +140,39 @@ pub struct WatcherConfig {
 #[serde(default)]
 pub struct SessionConfig {
     pub stale_seconds: u64,
+}
+
+/// Repository sharing defaults. Missing in older config files, which keeps
+/// the legacy `team` default; fresh `mypulse init` configurations set
+/// `private` so new repositories are opt-in for sharing.
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
+#[serde(default)]
+pub struct SharingConfig {
+    /// Visibility applied to newly discovered repositories: `private` | `team`.
+    pub default_visibility: String,
+}
+
+impl SharingConfig {
+    /// Normalized default visibility (`private` or `team`).
+    pub fn default_visibility(&self) -> &'static str {
+        if self
+            .default_visibility
+            .trim()
+            .eq_ignore_ascii_case("private")
+        {
+            "private"
+        } else {
+            "team"
+        }
+    }
+}
+
+impl Default for SharingConfig {
+    fn default() -> Self {
+        SharingConfig {
+            default_visibility: "team".to_string(),
+        }
+    }
 }
 
 /// AI progress-summary settings. The API key is never stored here — it lives
@@ -220,6 +266,9 @@ impl Default for DiscoveryConfig {
             repository_reconcile_minutes: 15,
             git_timeout_seconds: 5,
             max_concurrent_git: 3,
+            auto_scan_home: true,
+            max_scan_dirs: 50_000,
+            scan_time_budget_ms: 2_000,
         }
     }
 }
@@ -304,6 +353,13 @@ impl AppConfig {
         }
         if self.discovery.max_concurrent_git == 0 {
             bail!("discovery.max_concurrent_git must be >= 1");
+        }
+        if self.discovery.max_scan_dirs == 0 {
+            bail!("discovery.max_scan_dirs must be >= 1");
+        }
+        let vis = self.sharing.default_visibility.trim();
+        if !vis.eq_ignore_ascii_case("private") && !vis.eq_ignore_ascii_case("team") {
+            bail!("sharing.default_visibility must be 'private' or 'team'");
         }
         if self.watcher.debounce_seconds > 300 {
             bail!("watcher.debounce_seconds is unreasonably large");
@@ -413,18 +469,6 @@ pub fn restrict_file(_path: &Path) -> Result<()> {
     Ok(())
 }
 
-/// Existing candidate development roots under the user's home directory.
-pub fn detect_default_roots() -> Vec<PathBuf> {
-    let Some(home) = dirs::home_dir() else {
-        return Vec::new();
-    };
-    DEFAULT_ROOT_CANDIDATES
-        .iter()
-        .map(|name| home.join(name))
-        .filter(|p| p.is_dir())
-        .collect()
-}
-
 pub fn os_name() -> &'static str {
     std::env::consts::OS
 }
@@ -448,6 +492,9 @@ mod tests {
         assert_eq!(c.discovery.worktree_reconcile_seconds, 60);
         assert_eq!(c.discovery.repository_reconcile_minutes, 15);
         assert_eq!(c.sync.offline_retention_days, 7);
+        assert!(c.discovery.auto_scan_home);
+        assert_eq!(c.discovery.max_scan_dirs, 50_000);
+        assert_eq!(c.discovery.scan_time_budget_ms, 2_000);
         c.validate().unwrap();
     }
 
@@ -459,6 +506,10 @@ mod tests {
         let cfg = AppConfig::load(&path).unwrap();
         assert_eq!(cfg.server.url, "https://pulse.example.com");
         assert_eq!(cfg.sync.max_batch_size, 100);
+        assert!(cfg.discovery.auto_scan_home, "home auto-scan defaults on");
+        assert!(cfg.discovery.roots.is_empty());
+        // Older config files without a [sharing] section stay team-visible.
+        assert_eq!(cfg.sharing.default_visibility, "team");
         cfg.save(&path).unwrap();
         assert_eq!(AppConfig::load(&path).unwrap(), cfg);
         let text = fs::read_to_string(&path).unwrap();
@@ -469,6 +520,17 @@ mod tests {
     fn rejects_invalid_server_url() {
         let mut cfg = AppConfig::default();
         cfg.server.url = "ftp://bad".into();
+        assert!(cfg.validate().is_err());
+    }
+
+    #[test]
+    fn sharing_default_visibility_validation() {
+        let mut cfg = AppConfig::default();
+        assert_eq!(cfg.sharing.default_visibility(), "team");
+        cfg.sharing.default_visibility = "private".into();
+        assert_eq!(cfg.sharing.default_visibility(), "private");
+        cfg.validate().unwrap();
+        cfg.sharing.default_visibility = "public".into();
         assert!(cfg.validate().is_err());
     }
 }

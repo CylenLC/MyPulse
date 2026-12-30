@@ -260,6 +260,12 @@ main {
   display: block;
 }
 
+/* The `hidden` attribute must win over the `.view` display rule, otherwise
+   switching tabs never hides the other views. */
+.view[hidden] {
+  display: none;
+}
+
 .banner {
   border: 1px solid var(--border);
   border-left: 3px solid var(--accent);

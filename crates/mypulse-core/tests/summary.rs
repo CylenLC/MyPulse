@@ -111,6 +111,7 @@ async fn anthropic_summary_is_generated_with_sdk_and_queued() {
 
     let mut config = AppConfig::default();
     config.discovery.roots = vec![tmp.path().join("code")];
+    config.discovery.auto_scan_home = false;
     config.ai.enabled = true;
     config.ai.provider = "anthropic".into();
     config.ai.api_base_url = Some(base);

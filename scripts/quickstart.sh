@@ -89,7 +89,7 @@ if [ ! -f "$MYPULSE_LOGIN" ]; then
     TOKEN="$("$SERVER_BIN" --db "$SERVER_DB" token create --member "$NAME" | sed -n 's/^enrollment_token: //p')"
   fi
   [ -n "$TOKEN" ] || { echo "failed to obtain an enrollment token" >&2; exit 1; }
-  set -- init --server "$BASE_URL" --token "$TOKEN" --yes
+  set -- init --server "$BASE_URL" --token "$TOKEN" --yes --share-all
   [ -n "$ROOTS" ] && set -- "$@" --roots "$ROOTS"
   MYPULSE_CREDENTIAL_BACKEND=file "$CLI_BIN" --home "$CLIENT_HOME" "$@"
 fi

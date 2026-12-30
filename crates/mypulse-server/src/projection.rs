@@ -371,8 +371,10 @@ fn repository_private_to_other(
     let Some((owner, visibility)) = crate::acl::repository_sharing(conn, repository_id)? else {
         return Ok(false);
     };
-    Ok(visibility == mypulse_protocol::models::RepositoryVisibility::Private
-        && owner.as_deref() != Some(member_id))
+    Ok(
+        visibility == mypulse_protocol::models::RepositoryVisibility::Private
+            && owner.as_deref() != Some(member_id),
+    )
 }
 
 fn ensure_repository(

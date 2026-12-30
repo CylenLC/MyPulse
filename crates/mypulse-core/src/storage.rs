@@ -401,6 +401,17 @@ impl Store {
             .optional()?)
     }
 
+    /// Store a default sharing visibility for a repository only if no explicit
+    /// choice exists yet (used when discovery first registers a repository).
+    pub fn ensure_repo_visibility(&self, repository_id: &str, visibility: &str) -> Result<()> {
+        let conn = self.lock();
+        conn.execute(
+            "INSERT OR IGNORE INTO repo_sharing(repository_id, visibility, updated_at) VALUES(?1,?2,?3)",
+            params![repository_id, visibility, fmt_ts(Utc::now())],
+        )?;
+        Ok(())
+    }
+
     pub fn set_repo_visibility(&self, repository_id: &str, visibility: &str) -> Result<()> {
         let conn = self.lock();
         conn.execute(
