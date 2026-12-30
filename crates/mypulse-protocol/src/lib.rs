@@ -25,6 +25,20 @@ pub const MAX_PAYLOAD_BYTES: usize = 64 * 1024;
 /// Maximum size of the free-form text in a `summary.generated` event.
 pub const MAX_SUMMARY_TEXT_BYTES: usize = 8 * 1024;
 
+/// Percent-encode a string for use in a URL query or path segment.
+pub fn url_encode(input: &str) -> String {
+    let mut out = String::with_capacity(input.len() * 2);
+    for b in input.bytes() {
+        match b {
+            b'A'..=b'Z' | b'a'..=b'z' | b'0'..=b'9' | b'-' | b'.' | b'_' | b'~' => {
+                out.push(b as char)
+            }
+            _ => out.push_str(&format!("%{b:02X}")),
+        }
+    }
+    out
+}
+
 /// Protocol-level errors.
 #[derive(Debug, thiserror::Error, PartialEq, Eq)]
 pub enum ProtocolError {

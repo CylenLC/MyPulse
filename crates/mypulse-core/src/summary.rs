@@ -85,14 +85,17 @@ pub fn remove_api_key(home: &AppPaths, provider: &str) -> Result<bool> {
     Ok(removed)
 }
 
+fn env_api_key() -> Option<String> {
+    let v = std::env::var(AI_KEY_ENV).ok()?;
+    let v = v.trim();
+    (!v.is_empty()).then(|| v.to_string())
+}
+
 /// Load the API key for a provider: `MYPULSE_AI_API_KEY` first, then the
 /// stored 0600 file.
 pub fn load_api_key(home: &AppPaths, provider: &str) -> Result<Option<String>> {
-    if let Ok(v) = std::env::var(AI_KEY_ENV) {
-        let v = v.trim();
-        if !v.is_empty() {
-            return Ok(Some(v.to_string()));
-        }
+    if let Some(key) = env_api_key() {
+        return Ok(Some(key));
     }
     let provider = normalize_provider(provider)?;
     Ok(read_key_map(home)?.get(&provider).cloned())
@@ -100,10 +103,7 @@ pub fn load_api_key(home: &AppPaths, provider: &str) -> Result<Option<String>> {
 
 /// Where the key for a provider comes from: `env`, `file` or `none`.
 pub fn api_key_source(home: &AppPaths, provider: &str) -> &'static str {
-    if std::env::var(AI_KEY_ENV)
-        .map(|v| !v.trim().is_empty())
-        .unwrap_or(false)
-    {
+    if env_api_key().is_some() {
         return "env";
     }
     match normalize_provider(provider)

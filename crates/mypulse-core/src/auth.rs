@@ -6,7 +6,6 @@
 //! `MYPULSE_CREDENTIAL_BACKEND=file`). Credentials never appear in config,
 //! logs or error messages.
 
-use std::path::Path;
 use std::process::{Command, Stdio};
 use std::time::Duration;
 
@@ -465,12 +464,6 @@ pub struct LogoutReport {
     pub server_note: String,
 }
 
-/// Load credentials, falling back to opening the store to identify device id
-/// when only local state is needed.
-pub fn credentials_file_exists(home: &AppPaths) -> bool {
-    Path::new(&home.credentials_file()).exists()
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -528,60 +521,11 @@ mod tests {
 // Browser sign-in (GitHub OAuth via the server + loopback redirect)
 // ---------------------------------------------------------------------------
 
-fn percent_encode(input: &str) -> String {
-    let mut out = String::with_capacity(input.len() * 2);
-    for b in input.bytes() {
-        match b {
-            b'A'..=b'Z' | b'a'..=b'z' | b'0'..=b'9' | b'-' | b'.' | b'_' | b'~' => {
-                out.push(b as char)
-            }
-            _ => out.push_str(&format!("%{b:02X}")),
-        }
-    }
-    out
-}
-
-fn percent_decode(input: &str) -> String {
-    let bytes = input.as_bytes();
-    let mut out: Vec<u8> = Vec::with_capacity(bytes.len());
-    let mut i = 0;
-    while i < bytes.len() {
-        match bytes[i] {
-            b'%' if i + 2 < bytes.len() => {
-                let hex = std::str::from_utf8(&bytes[i + 1..i + 3]).unwrap_or("");
-                match u8::from_str_radix(hex, 16) {
-                    Ok(v) => {
-                        out.push(v);
-                        i += 3;
-                    }
-                    Err(_) => {
-                        out.push(b'%');
-                        i += 1;
-                    }
-                }
-            }
-            b'+' => {
-                out.push(b' ');
-                i += 1;
-            }
-            other => {
-                out.push(other);
-                i += 1;
-            }
-        }
-    }
-    String::from_utf8_lossy(&out).to_string()
-}
-
 fn query_param(target: &str, name: &str) -> Option<String> {
-    let (_, query) = target.split_once('?')?;
-    for pair in query.split('&') {
-        let (k, v) = pair.split_once('=').unwrap_or((pair, ""));
-        if percent_decode(k) == name {
-            return Some(percent_decode(v));
-        }
-    }
-    None
+    let url = reqwest::Url::parse(&format!("http://localhost{target}")).ok()?;
+    url.query_pairs()
+        .find(|(k, _)| k == name)
+        .map(|(_, v)| v.into_owned())
 }
 
 fn open_browser(url: &str) {
@@ -622,7 +566,7 @@ pub async fn oauth_login(
     let start_url = format!(
         "{}?redirect_uri={}",
         endpoint(&config.server.url, "/auth/github/start"),
-        percent_encode(&redirect_uri)
+        mypulse_protocol::url_encode(&redirect_uri)
     );
     println!("Sign in with GitHub to continue:");
     println!("  {start_url}");
@@ -705,12 +649,11 @@ mod oauth_helpers_tests {
     use super::*;
 
     #[test]
-    fn percent_roundtrip_and_query_parsing() {
-        let encoded = percent_encode("http://127.0.0.1:1234/callback?a=b c");
-        assert!(encoded.starts_with("http%3A%2F%2F127.0.0.1%3A1234%2Fcallback%3Fa%3Db%20c"));
+    fn url_encoding_and_query_parsing() {
+        let encoded = mypulse_protocol::url_encode("http://127.0.0.1:1234/callback?a=b c");
         assert_eq!(
-            percent_decode(&encoded),
-            "http://127.0.0.1:1234/callback?a=b c"
+            encoded,
+            "http%3A%2F%2F127.0.0.1%3A1234%2Fcallback%3Fa%3Db%20c"
         );
         assert_eq!(
             query_param("/callback?code=abc_123&x=1", "code").as_deref(),

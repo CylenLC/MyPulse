@@ -680,67 +680,63 @@ async fn cmd_login(paths: &AppPaths, args: LoginArgs, json_out: bool) -> Result<
 }
 
 async fn cmd_share(paths: &AppPaths, args: ShareArgs, json_out: bool) -> Result<()> {
-    match (&args.repo, args.team, args.private) {
-        (None, false, false) => {
-            let v = call(paths, "sharing.list", Value::Null, 10).await?;
-            if json_out {
-                print_json(&v);
-            } else {
-                let items = v["repositories"].as_array().cloned().unwrap_or_default();
-                if items.is_empty() {
-                    println!("No repositories discovered yet. Run `mypulse discover` first.");
-                    return Ok(());
-                }
-                println!("{:<28} {:<10} REMOTE", "REPOSITORY", "VISIBILITY");
-                for r in items {
-                    println!(
-                        "{:<28} {:<10} {}",
-                        short(r["name"].as_str().unwrap_or("-"), 28),
-                        r["visibility"].as_str().unwrap_or("team"),
-                        r["canonical_remote"].as_str().unwrap_or("(local only)")
-                    );
-                }
-                println!();
-                println!("Change with: mypulse share <repo> --private | --team");
+    let Some(repo) = args.repo.as_deref() else {
+        if args.team || args.private {
+            bail!("a repository is required when using --team or --private");
+        }
+        let v = call(paths, "sharing.list", Value::Null, 10).await?;
+        if json_out {
+            print_json(&v);
+        } else {
+            let items = v["repositories"].as_array().cloned().unwrap_or_default();
+            if items.is_empty() {
+                println!("No repositories discovered yet. Run `mypulse discover` first.");
+                return Ok(());
             }
-            Ok(())
-        }
-        (Some(repo), true, _) | (Some(repo), _, true) => {
-            let visibility = if args.private { "private" } else { "team" };
-            let v = call(
-                paths,
-                "sharing.set",
-                json!({"repo": repo, "visibility": visibility}),
-                15,
-            )
-            .await?;
-            if json_out {
-                print_json(&v);
-            } else {
-                let name = v["name"].as_str().unwrap_or(repo);
-                if args.private {
-                    println!(
-                        "{name} is now private on this device: new events are not uploaded and {} pending event(s) were removed.",
-                        v["purged_events"]
-                    );
-                } else {
-                    println!("{name} is now shared with the team.");
-                }
-                if v["server_synced"].as_bool().unwrap_or(false) {
-                    println!("Server visibility updated.");
-                } else if let Some(note) = v["server_note"].as_str().filter(|n| !n.is_empty()) {
-                    println!("Note: {note}");
-                }
+            println!("{:<28} {:<10} REMOTE", "REPOSITORY", "VISIBILITY");
+            for r in items {
+                println!(
+                    "{:<28} {:<10} {}",
+                    short(r["name"].as_str().unwrap_or("-"), 28),
+                    r["visibility"].as_str().unwrap_or("team"),
+                    r["canonical_remote"].as_str().unwrap_or("(local only)")
+                );
             }
-            Ok(())
+            println!();
+            println!("Change with: mypulse share <repo> --private | --team");
         }
-        (None, _, _) => {
-            bail!("a repository is required when using --team or --private")
+        return Ok(());
+    };
+    if !args.team && !args.private {
+        bail!("specify --team or --private (or omit the repository to list sharing state)");
+    }
+    let visibility = if args.private { "private" } else { "team" };
+    let v = call(
+        paths,
+        "sharing.set",
+        json!({"repo": repo, "visibility": visibility}),
+        15,
+    )
+    .await?;
+    if json_out {
+        print_json(&v);
+    } else {
+        let name = v["name"].as_str().unwrap_or(repo);
+        if args.private {
+            println!(
+                "{name} is now private on this device: new events are not uploaded and {} pending event(s) were removed.",
+                v["purged_events"]
+            );
+        } else {
+            println!("{name} is now shared with the team.");
         }
-        (Some(_), false, false) => {
-            bail!("specify --team or --private (or omit the repository to list sharing state)")
+        if v["server_synced"].as_bool().unwrap_or(false) {
+            println!("Server visibility updated.");
+        } else if let Some(note) = v["server_note"].as_str().filter(|n| !n.is_empty()) {
+            println!("Note: {note}");
         }
     }
+    Ok(())
 }
 
 async fn cmd_ai(paths: &AppPaths, cmd: AiCmd, json_out: bool) -> Result<()> {
@@ -900,17 +896,8 @@ async fn cmd_summaries(paths: &AppPaths, args: SummariesArgs, json_out: bool) ->
             // Accept a local repository name as well as a repository id.
             let resolved = Store::open(&paths.db_file())
                 .ok()
-                .and_then(|store| store.list_repositories(true).ok())
-                .and_then(|repos| {
-                    repos
-                        .into_iter()
-                        .find(|r| {
-                            r.name == *repo
-                                || r.name.eq_ignore_ascii_case(repo)
-                                || r.repository_id == *repo
-                        })
-                        .map(|r| r.repository_id)
-                })
+                .and_then(|store| store.find_repository(repo).ok())
+                .map(|r| r.repository_id)
                 .unwrap_or_else(|| repo.clone());
             pairs.append_pair("repository_id", &resolved);
         }

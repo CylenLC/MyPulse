@@ -316,39 +316,21 @@ fn migrate(conn: &mut Connection) -> Result<()> {
             |r| r.get(0),
         )
         .unwrap_or(0);
-    if current < 1 {
+    let migrations: [(i64, &str); 4] = [
+        (1, MIGRATION_V1),
+        (2, MIGRATION_V2),
+        (3, MIGRATION_V3),
+        (4, MIGRATION_V4),
+    ];
+    for (version, sql) in migrations {
+        if current >= version {
+            continue;
+        }
         let tx = conn.transaction()?;
-        tx.execute_batch(MIGRATION_V1)?;
+        tx.execute_batch(sql)?;
         tx.execute(
-            "INSERT INTO schema_migrations(version, applied_at) VALUES(1, ?1)",
-            rusqlite::params![crate::projection::fmt_ts(chrono::Utc::now())],
-        )?;
-        tx.commit()?;
-    }
-    if current < 2 {
-        let tx = conn.transaction()?;
-        tx.execute_batch(MIGRATION_V2)?;
-        tx.execute(
-            "INSERT INTO schema_migrations(version, applied_at) VALUES(2, ?1)",
-            rusqlite::params![crate::projection::fmt_ts(chrono::Utc::now())],
-        )?;
-        tx.commit()?;
-    }
-    if current < 3 {
-        let tx = conn.transaction()?;
-        tx.execute_batch(MIGRATION_V3)?;
-        tx.execute(
-            "INSERT INTO schema_migrations(version, applied_at) VALUES(3, ?1)",
-            rusqlite::params![crate::projection::fmt_ts(chrono::Utc::now())],
-        )?;
-        tx.commit()?;
-    }
-    if current < 4 {
-        let tx = conn.transaction()?;
-        tx.execute_batch(MIGRATION_V4)?;
-        tx.execute(
-            "INSERT INTO schema_migrations(version, applied_at) VALUES(4, ?1)",
-            rusqlite::params![crate::projection::fmt_ts(chrono::Utc::now())],
+            "INSERT INTO schema_migrations(version, applied_at) VALUES(?1, ?2)",
+            rusqlite::params![version, crate::projection::fmt_ts(chrono::Utc::now())],
         )?;
         tx.commit()?;
     }

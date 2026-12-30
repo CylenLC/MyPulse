@@ -8,75 +8,13 @@ use std::time::Duration;
 
 use mypulse_core::config::AppConfig;
 use mypulse_server::config::ServerConfig;
+use mypulse_test_support::{query_value, start_mock_github};
 use reqwest::StatusCode;
-use serde_json::{json, Value};
+use serde_json::Value;
 use tempfile::TempDir;
 
 fn bin() -> &'static str {
     env!("CARGO_BIN_EXE_mypulse")
-}
-
-async fn mock_github_token(
-    axum::extract::Form(form): axum::extract::Form<std::collections::HashMap<String, String>>,
-) -> (StatusCode, axum::Json<Value>) {
-    if form.get("code").map(String::as_str) == Some("good-code")
-        && form.get("client_id").map(String::as_str) == Some("cid")
-        && form.get("client_secret").map(String::as_str) == Some("csecret")
-    {
-        (
-            StatusCode::OK,
-            axum::Json(json!({"access_token": "gho_test_token", "token_type": "bearer"})),
-        )
-    } else {
-        (
-            StatusCode::BAD_REQUEST,
-            axum::Json(json!({"error": "bad_verification_code"})),
-        )
-    }
-}
-
-async fn mock_github_user(headers: axum::http::HeaderMap) -> (StatusCode, axum::Json<Value>) {
-    if headers
-        .get(axum::http::header::AUTHORIZATION)
-        .and_then(|v| v.to_str().ok())
-        == Some("Bearer gho_test_token")
-    {
-        (
-            StatusCode::OK,
-            axum::Json(json!({"login": "octocat", "name": "Octo Cat", "avatar_url": null})),
-        )
-    } else {
-        (
-            StatusCode::UNAUTHORIZED,
-            axum::Json(json!({"message": "Bad credentials"})),
-        )
-    }
-}
-
-async fn start_mock_github() -> String {
-    let app = axum::Router::new()
-        .route(
-            "/login/oauth/access_token",
-            axum::routing::post(mock_github_token),
-        )
-        .route("/user", axum::routing::get(mock_github_user));
-    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
-    let addr = listener.local_addr().unwrap();
-    tokio::spawn(async move {
-        let _ = axum::serve(listener, app).await;
-    });
-    format!("http://{addr}")
-}
-
-fn query_value(url: &str, name: &str) -> Option<String> {
-    let (_, query) = url.split_once('?')?;
-    for pair in query.split('&') {
-        let (k, v) = pair.split_once('=').unwrap_or((pair, ""));
-        if k == name {
-            return Some(v.to_string());
-        }
-    }
-    None
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]

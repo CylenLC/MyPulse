@@ -14,7 +14,7 @@ use axum::routing::{delete, get, patch, post};
 use axum::{Json, Router};
 use chrono::Utc;
 use mypulse_protocol::api::*;
-use mypulse_protocol::{MAX_BATCH_EVENTS, SCHEMA_VERSION};
+use mypulse_protocol::{url_encode, MAX_BATCH_EVENTS, SCHEMA_VERSION};
 use rusqlite::{params, OptionalExtension};
 use serde_json::{json, Value};
 use tokio::sync::mpsc;
@@ -957,19 +957,6 @@ async fn admin_project_access(
 // GitHub OAuth sign-in, browser sessions and desktop login codes
 // ---------------------------------------------------------------------------
 
-fn url_encode(input: &str) -> String {
-    let mut out = String::with_capacity(input.len() * 2);
-    for b in input.bytes() {
-        match b {
-            b'A'..=b'Z' | b'a'..=b'z' | b'0'..=b'9' | b'-' | b'.' | b'_' | b'~' => {
-                out.push(b as char)
-            }
-            _ => out.push_str(&format!("%{b:02X}")),
-        }
-    }
-    out
-}
-
 /// Base URL for this server as seen by the browser (public_url or Host header).
 fn request_base_url(state: &AppState, headers: &HeaderMap) -> String {
     if let Some(public) = &state.config.public_url {
@@ -1028,14 +1015,12 @@ async fn auth_github_start(
     headers: HeaderMap,
     Query(query): Query<HashMap<String, String>>,
 ) -> Result<axum::response::Response, ApiError> {
-    let (Some(client_id), Some(_)) = (
-        state.config.github_client_id.clone(),
-        state.config.github_client_secret.clone(),
-    ) else {
+    if !state.config.oauth_configured() {
         return Err(ApiError::BadRequest(
             "GitHub OAuth is not configured (set MYPULSE_GITHUB_CLIENT_ID and MYPULSE_GITHUB_CLIENT_SECRET)".into(),
         ));
-    };
+    }
+    let client_id = state.config.github_client_id.as_deref().unwrap_or_default();
     let base = request_base_url(&state, &headers);
     let requested_redirect = query
         .get("redirect_uri")
@@ -1056,7 +1041,7 @@ async fn auth_github_start(
     let sep = if authorize.contains('?') { '&' } else { '?' };
     let url = format!(
         "{authorize}{sep}client_id={}&redirect_uri={}&scope={}&state={}",
-        url_encode(&client_id),
+        url_encode(client_id),
         url_encode(&callback),
         url_encode("read:user user:email"),
         url_encode(&oauth_state),
@@ -1072,14 +1057,13 @@ async fn auth_github_callback(
     headers: HeaderMap,
     Query(query): Query<HashMap<String, String>>,
 ) -> Result<axum::response::Response, ApiError> {
-    let (Some(client_id), Some(client_secret)) = (
-        state.config.github_client_id.clone(),
-        state.config.github_client_secret.clone(),
-    ) else {
+    if !state.config.oauth_configured() {
         return Err(ApiError::BadRequest(
             "GitHub OAuth is not configured".into(),
         ));
-    };
+    }
+    let client_id = state.config.github_client_id.as_deref().unwrap_or_default();
+    let client_secret = state.config.github_client_secret.as_deref().unwrap_or_default();
     if let Some(err) = query.get("error") {
         return Err(ApiError::BadRequest(format!(
             "GitHub authorization failed: {err}"
@@ -1113,8 +1097,8 @@ async fn auth_github_callback(
         .post(&state.config.github_oauth_token_url)
         .header("Accept", "application/json")
         .form(&[
-            ("client_id", client_id.as_str()),
-            ("client_secret", client_secret.as_str()),
+            ("client_id", client_id),
+            ("client_secret", client_secret),
             ("code", code),
             ("redirect_uri", callback_url.as_str()),
         ])
@@ -1163,7 +1147,7 @@ async fn auth_github_callback(
     let name = user.get("name").and_then(|v| v.as_str());
     let avatar = user.get("avatar_url").and_then(|v| v.as_str());
 
-    let (member_id, session_token, login_code) = {
+    let (session_token, login_code) = {
         let conn = state.db.lock();
         let member =
             auth::upsert_github_member(&conn, login, name, avatar).map_err(ApiError::Internal)?;
@@ -1172,9 +1156,8 @@ async fn auth_github_callback(
             Some(_) => Some(auth::create_login_code(&conn, &member.id, now)?),
             None => None,
         };
-        (member.id, session_token, login_code)
+        (session_token, login_code)
     };
-    let _ = member_id;
 
     let secure = base.starts_with("https://");
     let cookie = session_cookie_header(&session_token, auth::SESSION_TTL_DAYS * 86_400, secure);

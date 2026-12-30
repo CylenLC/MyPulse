@@ -23,7 +23,7 @@ use crate::session::{
     self, BlockRequest, FinishRequest, StartRequest, TestCompleteRequest, TestStartRequest,
     UpdateRequest,
 };
-use crate::storage::{fmt_ts, RepositoryRow, Store};
+use crate::storage::{fmt_ts, Store};
 use crate::summary;
 use crate::sync;
 use crate::watcher;
@@ -441,20 +441,20 @@ async fn handle_ipc(ctx: Arc<DaemonCtx>, req: IpcRequest) -> IpcResponse {
             async move {
                 let event =
                     summary::generate_and_emit(&rt, &paths, session.as_deref(), scope).await?;
-                match &event.body {
-                    EventBody::SummaryGenerated(p) => Ok(json!({
-                        "generated": true,
-                        "event_id": event.event_id,
-                        "summary_id": p.summary_id,
-                        "scope": p.scope,
-                        "provider": p.provider,
-                        "model": p.model,
-                        "text": p.text,
-                        "repository_id": event.repository_id,
-                        "session_id": event.session_id,
-                    })),
-                    _ => Ok(json!({"generated": true, "event_id": event.event_id})),
-                }
+                let EventBody::SummaryGenerated(p) = &event.body else {
+                    bail!("summary generator returned an unexpected event type");
+                };
+                Ok(json!({
+                    "generated": true,
+                    "event_id": event.event_id,
+                    "summary_id": p.summary_id,
+                    "scope": p.scope,
+                    "provider": p.provider,
+                    "model": p.model,
+                    "text": p.text,
+                    "repository_id": event.repository_id,
+                    "session_id": event.session_id,
+                }))
             }
             .await
         }
@@ -586,6 +586,7 @@ fn list_repositories_json(ctx: &DaemonCtx) -> Result<Value> {
                 .iter()
                 .filter(|w| w.local_repository_id == r.local_repository_id)
                 .collect();
+            let visibility = ctx.rt.repository_visibility(&r.repository_id);
             json!({
                 "repository_id": r.repository_id,
                 "local_repository_id": r.local_repository_id,
@@ -598,8 +599,8 @@ fn list_repositories_json(ctx: &DaemonCtx) -> Result<Value> {
                 "common_dir": r.common_dir,
                 "worktrees": ws.len(),
                 "dirty_worktrees": ws.iter().filter(|w| w.state.has_uncommitted_changes()).count(),
-                "visibility": ctx.rt.store.repo_visibility(&r.repository_id).ok().flatten().unwrap_or_else(|| "team".to_string()),
-                "shared": ctx.rt.shares_repository(&r.repository_id),
+                "visibility": visibility,
+                "shared": visibility != "private",
                 "first_seen_at": r.first_seen_at,
                 "last_seen_at": r.last_seen_at,
             })
@@ -613,13 +614,7 @@ fn sharing_list_json(ctx: &DaemonCtx) -> Result<Value> {
     let items: Vec<Value> = repos
         .iter()
         .map(|r| {
-            let visibility = ctx
-                .rt
-                .store
-                .repo_visibility(&r.repository_id)
-                .ok()
-                .flatten()
-                .unwrap_or_else(|| "team".to_string());
+            let visibility = ctx.rt.repository_visibility(&r.repository_id);
             json!({
                 "repository_id": r.repository_id,
                 "local_repository_id": r.local_repository_id,
@@ -651,34 +646,7 @@ async fn sharing_set_json(ctx: &DaemonCtx, params: Value) -> Result<Value> {
     if visibility != "private" && visibility != "team" {
         bail!("visibility must be 'private' or 'team'");
     }
-    let repos = ctx.rt.store.list_repositories(false)?;
-    let selector_lower = selector.to_ascii_lowercase();
-    let mut matches: Vec<&RepositoryRow> = repos
-        .iter()
-        .filter(|r| {
-            r.local_repository_id == selector
-                || r.repository_id == selector
-                || r.name == selector
-                || r.name.to_ascii_lowercase() == selector_lower
-                || r.main_path == selector
-        })
-        .collect();
-    if matches.is_empty() {
-        bail!("no repository matches '{selector}'");
-    }
-    if matches.len() > 1 {
-        let first = matches[0].repository_id.clone();
-        if matches.iter().all(|r| r.repository_id == first) {
-            matches.truncate(1);
-        } else {
-            let names: Vec<String> = matches.iter().map(|r| r.name.clone()).collect();
-            bail!(
-                "repository selector '{selector}' is ambiguous: {}",
-                names.join(", ")
-            );
-        }
-    }
-    let repo = matches[0];
+    let repo = ctx.rt.store.find_repository(selector)?;
     ctx.rt
         .store
         .set_repo_visibility(&repo.repository_id, visibility)?;

@@ -25,17 +25,13 @@ pub fn repo_visible(conn: &Connection, viewer: &Viewer, repository_id: &str) -> 
         return false;
     };
     // Sharing visibility: a `private` repository is visible only to its owner.
-    let sharing: Option<(String, Option<String>)> = conn
-        .query_row(
-            "SELECT visibility, owner_member_id FROM repositories WHERE repository_id=?1",
-            params![repository_id],
-            |r| Ok((r.get(0)?, r.get(1)?)),
-        )
-        .optional()
+    if let Some((owner, visibility)) = crate::acl::repository_sharing(conn, repository_id)
         .ok()
-        .flatten();
-    if let Some((visibility, owner)) = sharing {
-        if visibility == "private" && owner.as_deref() != Some(member_id.as_str()) {
+        .flatten()
+    {
+        if visibility == RepositoryVisibility::Private
+            && owner.as_deref() != Some(member_id.as_str())
+        {
             return false;
         }
     }
@@ -889,7 +885,7 @@ pub fn build_summaries(
     let mut out = Vec::new();
     let Ok(mut stmt) = conn.prepare(
         "SELECT summary_id, member_id, repository_id, workspace_id, session_id, scope, provider, model, text,
-                period_start, period_end, occurred_at, occurred_us
+                period_start, period_end, occurred_at
          FROM summaries
          WHERE (?1 IS NULL OR repository_id = ?1)
            AND (?2 IS NULL OR member_id = ?2)
@@ -922,11 +918,11 @@ pub fn build_summaries(
                 r.get::<_, Option<String>>(9)?,
                 r.get::<_, Option<String>>(10)?,
                 r.get::<_, String>(11)?,
-                r.get::<_, i64>(12)?,
             ))
         },
     );
     let Ok(rows) = rows else { return out };
+    let mut visibility: HashMap<String, bool> = HashMap::new();
     for row in rows.flatten() {
         let (
             summary_id,
@@ -941,10 +937,12 @@ pub fn build_summaries(
             period_start,
             period_end,
             occurred_at,
-            _occurred_us,
         ) = row;
         if let Some(repo_id) = &repository_id {
-            if !repo_visible(conn, viewer, repo_id) {
+            let visible = *visibility
+                .entry(repo_id.clone())
+                .or_insert_with(|| repo_visible(conn, viewer, repo_id));
+            if !visible {
                 continue;
             }
         }

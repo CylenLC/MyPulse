@@ -5,7 +5,7 @@
 use std::path::{Path, PathBuf};
 use std::sync::Mutex;
 
-use anyhow::{Context, Result};
+use anyhow::{bail, Context, Result};
 use chrono::{DateTime, Utc};
 use mypulse_protocol::events::{ActivityEvent, EventSource, EventType, SessionStatus};
 use mypulse_protocol::models::{TestStatus, WorkSession, WorktreeSnapshot};
@@ -856,6 +856,43 @@ impl Store {
             .query_map([], row_to_repository)?
             .collect::<std::result::Result<Vec<_>, _>>()?;
         Ok(rows)
+    }
+
+    /// Resolve a repository selector (name, id, local id or local path) to a
+    /// single active repository, rejecting unknown or ambiguous selectors.
+    pub fn find_repository(&self, selector: &str) -> Result<RepositoryRow> {
+        let selector = selector.trim();
+        if selector.is_empty() {
+            bail!("repository name or id is required");
+        }
+        let repos = self.list_repositories(false)?;
+        let selector_lower = selector.to_ascii_lowercase();
+        let mut matches: Vec<&RepositoryRow> = repos
+            .iter()
+            .filter(|r| {
+                r.local_repository_id == selector
+                    || r.repository_id == selector
+                    || r.name == selector
+                    || r.name.to_ascii_lowercase() == selector_lower
+                    || r.main_path == selector
+            })
+            .collect();
+        if matches.is_empty() {
+            bail!("no repository matches '{selector}'");
+        }
+        if matches.len() > 1 {
+            let first = matches[0].repository_id.clone();
+            if matches.iter().all(|r| r.repository_id == first) {
+                matches.truncate(1);
+            } else {
+                let names: Vec<String> = matches.iter().map(|r| r.name.clone()).collect();
+                bail!(
+                    "repository selector '{selector}' is ambiguous: {}",
+                    names.join(", ")
+                );
+            }
+        }
+        Ok(matches[0].clone())
     }
 
     pub fn mark_repository_removed(

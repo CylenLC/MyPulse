@@ -368,18 +368,11 @@ fn repository_private_to_other(
     repository_id: &str,
     member_id: &str,
 ) -> Result<bool, rusqlite::Error> {
-    let row: Option<(String, Option<String>)> = conn
-        .query_row(
-            "SELECT visibility, owner_member_id FROM repositories WHERE repository_id=?1",
-            params![repository_id],
-            |r| Ok((r.get(0)?, r.get(1)?)),
-        )
-        .optional()?;
-    Ok(matches!(
-        row,
-        Some((visibility, owner))
-            if visibility == "private" && owner.as_deref() != Some(member_id)
-    ))
+    let Some((owner, visibility)) = crate::acl::repository_sharing(conn, repository_id)? else {
+        return Ok(false);
+    };
+    Ok(visibility == mypulse_protocol::models::RepositoryVisibility::Private
+        && owner.as_deref() != Some(member_id))
 }
 
 fn ensure_repository(
@@ -982,7 +975,6 @@ fn apply_event_tx(
                 "UPDATE repo_local SET repository_id=?1, member_id=?2, updated_at=?3 WHERE device_id=?4 AND local_repository_id=?5",
                 params![repo_id, member_id, now_s, device_id, p.local_repository_id],
             )?;
-            claim_repository_owner(tx, &repo_id, member_id)?;
             let changed = tx.execute(
                 "INSERT INTO repo_local(device_id, local_repository_id, repository_id, member_id, updated_at) VALUES(?1,?2,?3,?4,?5)
                  ON CONFLICT(device_id, local_repository_id) DO UPDATE SET repository_id=excluded.repository_id, member_id=excluded.member_id, updated_at=excluded.updated_at",

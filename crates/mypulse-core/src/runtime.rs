@@ -114,14 +114,24 @@ impl WorkspaceRuntime {
         Ok(())
     }
 
+    /// Local sharing visibility for a repository: `private` or `team`
+    /// (the default when nothing is stored).
+    pub fn repository_visibility(&self, repository_id: &str) -> &'static str {
+        match self.store.repo_visibility(repository_id) {
+            Ok(Some(v)) if v == "private" => "private",
+            _ => "team",
+        }
+    }
+
     /// Whether events for this logical repository may leave the device.
     /// Repositories are shared by default; a `private` repository is never
     /// uploaded (until switched back to `team`).
     pub fn shares_repository(&self, repository_id: &str) -> bool {
-        !matches!(
-            self.store.repo_visibility(repository_id),
-            Ok(Some(v)) if v == "private"
-        )
+        self.repository_visibility(repository_id) != "private"
+    }
+
+    fn repository_shareable(&self, repository_id: Option<&str>) -> bool {
+        repository_id.map_or(true, |id| self.shares_repository(id))
     }
 
     /// Whether state for this workspace may leave the device.
@@ -138,10 +148,8 @@ impl WorkspaceRuntime {
         ctx: EventContext,
         mut body: EventBody,
     ) -> Result<Option<ActivityEvent>> {
-        if let Some(repo_id) = ctx.repository_id.as_deref() {
-            if !self.shares_repository(repo_id) {
-                return Ok(None);
-            }
+        if !self.repository_shareable(ctx.repository_id.as_deref()) {
+            return Ok(None);
         }
         if !privacy::filter_body(&mut body, &self.config.privacy) {
             return Ok(None);
@@ -159,10 +167,8 @@ impl WorkspaceRuntime {
 
     /// Enqueue a pre-built event (used for tests and replay tooling).
     pub fn enqueue_raw(&self, mut event: ActivityEvent) -> Result<Option<ActivityEvent>> {
-        if let Some(repo_id) = event.repository_id.as_deref() {
-            if !self.shares_repository(repo_id) {
-                return Ok(None);
-            }
+        if !self.repository_shareable(event.repository_id.as_deref()) {
+            return Ok(None);
         }
         if !privacy::filter_body(&mut event.body, &self.config.privacy) {
             return Ok(None);

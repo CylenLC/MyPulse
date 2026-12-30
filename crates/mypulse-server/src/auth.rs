@@ -188,14 +188,30 @@ pub fn authenticate_device(
     conn: &Connection,
     headers: &axum::http::HeaderMap,
 ) -> Result<DeviceAuth, ApiError> {
-    let token = bearer_token(headers)
-        .ok_or_else(|| ApiError::Unauthorized("missing bearer token".into()))?;
-    authenticate_device_token(conn, &token)
-        .ok_or_else(|| ApiError::Unauthorized("invalid or revoked device credential".into()))
+    authenticate_device_strict(conn, headers).map_err(|e| match e {
+        ApiError::Internal(detail) => ApiError::Internal(detail),
+        _ => ApiError::Unauthorized("invalid or revoked device credential".into()),
+    })
 }
 
 /// Look up an active device by raw access token.
 pub fn authenticate_device_token(conn: &Connection, token: &str) -> Option<DeviceAuth> {
+    match lookup_device_token(conn, token) {
+        Ok(DeviceTokenLookup::Active(auth)) => Some(auth),
+        _ => None,
+    }
+}
+
+enum DeviceTokenLookup {
+    Active(DeviceAuth),
+    Revoked,
+    Missing,
+}
+
+fn lookup_device_token(
+    conn: &Connection,
+    token: &str,
+) -> Result<DeviceTokenLookup, rusqlite::Error> {
     let hash = sha256_hex(token);
     let row: Option<(String, String, Option<String>)> = conn
         .query_row(
@@ -203,16 +219,15 @@ pub fn authenticate_device_token(conn: &Connection, token: &str) -> Option<Devic
             params![hash],
             |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)),
         )
-        .optional()
-        .ok()
-        .flatten();
-    match row {
-        Some((device_id, member_id, None)) => Some(DeviceAuth {
+        .optional()?;
+    Ok(match row {
+        Some((device_id, member_id, None)) => DeviceTokenLookup::Active(DeviceAuth {
             device_id,
             member_id,
         }),
-        _ => None,
-    }
+        Some(_) => DeviceTokenLookup::Revoked,
+        None => DeviceTokenLookup::Missing,
+    })
 }
 
 /// Authenticate a device bearer token (strict, returns explicit error).
@@ -222,22 +237,14 @@ pub fn authenticate_device_strict(
 ) -> Result<DeviceAuth, ApiError> {
     let token = bearer_token(headers)
         .ok_or_else(|| ApiError::Unauthorized("missing bearer token".into()))?;
-    let hash = sha256_hex(&token);
-    let row: Option<(String, String, Option<String>)> = conn
-        .query_row(
-            "SELECT device_id, member_id, revoked_at FROM devices WHERE token_hash=?1",
-            params![hash],
-            |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)),
-        )
-        .optional()
-        .map_err(|e| ApiError::Internal(e.to_string()))?;
-    match row {
-        Some((device_id, member_id, None)) => Ok(DeviceAuth {
-            device_id,
-            member_id,
-        }),
-        Some(_) => Err(ApiError::Unauthorized("device credential revoked".into())),
-        None => Err(ApiError::Unauthorized("invalid device credential".into())),
+    match lookup_device_token(conn, &token).map_err(|e| ApiError::Internal(e.to_string()))? {
+        DeviceTokenLookup::Active(auth) => Ok(auth),
+        DeviceTokenLookup::Revoked => {
+            Err(ApiError::Unauthorized("device credential revoked".into()))
+        }
+        DeviceTokenLookup::Missing => {
+            Err(ApiError::Unauthorized("invalid device credential".into()))
+        }
     }
 }
 
@@ -248,6 +255,29 @@ pub fn is_admin_token(config: &ServerConfig, headers: &axum::http::HeaderMap) ->
     }
 }
 
+/// Match a raw token against the configured dashboard and admin tokens.
+fn admin_viewer_for_token(config: &ServerConfig, token: &str) -> Option<Viewer> {
+    if let Some(dashboard_token) = &config.dashboard_token {
+        if constant_time_eq(token, dashboard_token) {
+            return Some(Viewer::admin());
+        }
+    }
+    if let Some(admin) = &config.admin_token {
+        if constant_time_eq(token, admin) {
+            return Some(Viewer::admin());
+        }
+    }
+    None
+}
+
+/// True when the request carries the dashboard or admin bearer token.
+fn is_privileged_request(config: &ServerConfig, headers: &axum::http::HeaderMap) -> bool {
+    bearer_token(headers)
+        .as_deref()
+        .and_then(|t| admin_viewer_for_token(config, t))
+        .is_some()
+}
+
 /// Authorize a read endpoint (dashboard, API and SSE).
 pub fn authorize_read(
     conn: &Connection,
@@ -256,46 +286,26 @@ pub fn authorize_read(
     query_token: Option<&str>,
 ) -> Result<Viewer, ApiError> {
     let provided = bearer_token(headers);
-    if let Some(dashboard_token) = &config.dashboard_token {
-        if let Some(t) = provided.as_deref().or(query_token) {
-            if constant_time_eq(t, dashboard_token) {
-                return Ok(Viewer::admin());
-            }
-        }
-    }
     if let Some(t) = provided.as_deref() {
-        if let Some(admin) = &config.admin_token {
-            if constant_time_eq(t, admin) {
-                return Ok(Viewer::admin());
-            }
+        if let Some(viewer) = admin_viewer_for_token(config, t) {
+            return Ok(viewer);
         }
     }
     // Browser session cookie (GitHub OAuth sign-in).
     if let Some(member_id) = session_member(conn, headers) {
         return Ok(Viewer::member(member_id));
     }
-    // Fall back to device credentials when presented.
-    if provided.is_some() {
-        if let Ok(auth) = authenticate_device(conn, headers) {
-            return Ok(Viewer::member(auth.member_id));
-        }
-        return Err(ApiError::Unauthorized("invalid credential".into()));
-    }
-    if let Some(t) = query_token {
-        if let Some(dashboard_token) = &config.dashboard_token {
-            if constant_time_eq(t, dashboard_token) {
-                return Ok(Viewer::admin());
+    // Query tokens (SSE) are checked for admin privileges after the cookie,
+    // matching the historical authorization order.
+    if let Some(t) = provided.as_deref().or(query_token) {
+        if provided.is_none() {
+            if let Some(viewer) = admin_viewer_for_token(config, t) {
+                return Ok(viewer);
             }
         }
-        if let Some(admin) = &config.admin_token {
-            if constant_time_eq(t, admin) {
-                return Ok(Viewer::admin());
-            }
-        }
-        if let Some(auth) = authenticate_device_token(conn, t) {
-            return Ok(Viewer::member(auth.member_id));
-        }
-        return Err(ApiError::Unauthorized("invalid credential".into()));
+        return authenticate_device_token(conn, t)
+            .map(|auth| Viewer::member(auth.member_id))
+            .ok_or_else(|| ApiError::Unauthorized("invalid credential".into()));
     }
     if config.dashboard_token.is_some() {
         return Err(ApiError::Unauthorized("dashboard token required".into()));
@@ -312,15 +322,8 @@ pub fn authorize_device_revoke(
     headers: &axum::http::HeaderMap,
     target_device: &str,
 ) -> Result<(), ApiError> {
-    if is_admin_token(config, headers) {
+    if is_privileged_request(config, headers) {
         return Ok(());
-    }
-    if let Some(t) = bearer_token(headers) {
-        if let Some(dashboard) = &config.dashboard_token {
-            if constant_time_eq(&t, dashboard) {
-                return Ok(());
-            }
-        }
     }
     let auth = authenticate_device(conn, headers)?;
     let target_member: Option<String> = conn
