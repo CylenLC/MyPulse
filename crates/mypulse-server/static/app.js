@@ -423,7 +423,7 @@
         var canToggle = me && (me.is_admin || (me.member && repo.owner_member_id === me.member.id));
         if (canToggle) {
           var shareBtn = el("button", {
-            class: "ghost-btn share-toggle",
+            class: "share-toggle",
             title: "Toggle whether the team can see this repository's progress",
           }, repo.visibility === "team" ? "Shared · click to make private" : "Private · click to share");
           shareBtn.addEventListener("click", function () { toggleSharing(repo, shareBtn); });
