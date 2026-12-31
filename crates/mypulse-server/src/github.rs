@@ -257,16 +257,16 @@ fn handle_event(
             let after = gh_str(payload, &["after"]).unwrap_or("0000000");
             let summary = if count > 0 {
                 format!(
-                    "Pushed {count} commit{} to {}",
-                    if count == 1 { "" } else { "s" },
-                    branch.clone().unwrap_or_else(|| "a branch".into())
+                    "向 {} 推送了 {} 个提交",
+                    branch.clone().unwrap_or_else(|| "某个分支".into()),
+                    count
                 )
             } else if after.chars().all(|c| c == '0') {
-                format!("Deleted branch {}", branch.clone().unwrap_or_default())
+                format!("删除分支 {}", branch.clone().unwrap_or_default())
             } else {
                 format!(
-                    "Pushed to {}",
-                    branch.clone().unwrap_or_else(|| "a branch".into())
+                    "推送到 {}",
+                    branch.clone().unwrap_or_else(|| "某个分支".into())
                 )
             };
             let occurred = payload
@@ -307,11 +307,11 @@ fn handle_event(
                 return Ok(None);
             };
             let summary = match action {
-                "opened" => Some(format!("Opened PR #{number}: {title}")),
-                "reopened" => Some(format!("Reopened PR #{number}: {title}")),
-                "ready_for_review" => Some(format!("PR #{number} ready for review: {title}")),
-                "closed" if merged => Some(format!("Merged PR #{number}: {title}")),
-                "closed" => Some(format!("Closed PR #{number}: {title}")),
+                "opened" => Some(format!("打开 PR #{number}：{title}")),
+                "reopened" => Some(format!("重新打开 PR #{number}：{title}")),
+                "ready_for_review" => Some(format!("PR #{number} 已可评审：{title}")),
+                "closed" if merged => Some(format!("合并 PR #{number}：{title}")),
+                "closed" => Some(format!("关闭 PR #{number}：{title}")),
                 _ => None,
             };
             let Some(summary) = summary else {
@@ -338,9 +338,9 @@ fn handle_event(
                 return Ok(None);
             };
             let summary = match action {
-                "opened" => Some(format!("Opened issue #{number}: {title}")),
-                "closed" => Some(format!("Closed issue #{number}: {title}")),
-                "reopened" => Some(format!("Reopened issue #{number}: {title}")),
+                "opened" => Some(format!("打开 Issue #{number}：{title}")),
+                "closed" => Some(format!("关闭 Issue #{number}：{title}")),
+                "reopened" => Some(format!("重新打开 Issue #{number}：{title}")),
                 _ => None,
             };
             let Some(summary) = summary else {
@@ -378,7 +378,7 @@ fn handle_event(
             let member = member_for_github_login(conn, reviewer);
             Ok(Some((
                 "pull_request_review",
-                format!("Reviewed PR #{pr_number} ({state})"),
+                format!("评审 PR #{pr_number}（{state}）"),
                 json!({"number": pr_number, "title": pr_title, "state": state, "reviewer": reviewer, "url": gh_str(review, &["html_url"])}),
                 parse_gh_time(review.get("submitted_at").and_then(|v| v.as_str())).or(Some(now)),
                 member,

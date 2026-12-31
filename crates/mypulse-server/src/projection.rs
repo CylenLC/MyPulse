@@ -549,8 +549,8 @@ fn describe_session_activity(
     match event_type {
         EventType::SessionStarted => {
             let summary = match &p.objective {
-                Some(obj) => format!("Started work: {obj}"),
-                None => "Started work (objective not reported)".to_string(),
+                Some(obj) => format!("开始工作：{obj}"),
+                None => "开始工作（未上报目标）".to_string(),
             };
             Some(ActivityDraft {
                 kind: "session",
@@ -562,16 +562,16 @@ fn describe_session_activity(
             if p.status == Some(SessionStatus::Stale) {
                 return Some(ActivityDraft {
                     kind: "session",
-                    summary: "Session expired (no recent activity)".to_string(),
+                    summary: "会话已过期（近期无活动）".to_string(),
                     detail: json!({"status": "stale"}),
                 });
             }
             let summary = if let Some(step) = &p.current_step {
-                format!("Step: {step}")
+                format!("步骤：{step}")
             } else if let Some(summary) = &p.latest_summary {
-                format!("Summary: {summary}")
+                format!("摘要：{summary}")
             } else if let Some(obj) = &p.objective {
-                format!("Objective: {obj}")
+                format!("目标：{obj}")
             } else {
                 return None;
             };
@@ -584,9 +584,9 @@ fn describe_session_activity(
         EventType::SessionBlocked => {
             let reasons = p.blockers.clone().unwrap_or_default();
             let summary = if reasons.is_empty() {
-                "Blocked".to_string()
+                "受阻".to_string()
             } else {
-                format!("Blocked: {}", reasons.join("; "))
+                format!("受阻：{}", reasons.join("；"))
             };
             Some(ActivityDraft {
                 kind: "session",
@@ -596,8 +596,8 @@ fn describe_session_activity(
         }
         EventType::SessionCompleted => {
             let summary = match &p.latest_summary {
-                Some(s) => format!("Completed: {s}"),
-                None => "Completed work".to_string(),
+                Some(s) => format!("已完成：{s}"),
+                None => "已完成工作".to_string(),
             };
             Some(ActivityDraft {
                 kind: "session",
@@ -617,20 +617,20 @@ fn describe_activity(event: &ActivityEvent) -> Option<ActivityDraft> {
         EventBody::WorktreeDiscovered(p) => Some(ActivityDraft {
             kind: "worktree",
             summary: match &p.branch {
-                Some(b) => format!("Created worktree on branch {b}"),
-                None => "Created worktree (detached HEAD)".to_string(),
+                Some(b) => format!("创建工作树，分支 {b}"),
+                None => "创建工作树（分离 HEAD）".to_string(),
             },
             detail: json!({"branch": p.branch, "detached": p.detached, "is_main": p.is_main}),
         }),
         EventBody::WorktreeRemoved(_) => Some(ActivityDraft {
             kind: "worktree",
-            summary: "Removed worktree".to_string(),
+            summary: "移除工作树".to_string(),
             detail: json!({}),
         }),
         EventBody::GitBranchChanged(p) => {
             let summary = if p.detached {
                 format!(
-                    "Detached HEAD at {}",
+                    "分离 HEAD 位于 {}",
                     p.head_commit
                         .as_deref()
                         .map(short_hash)
@@ -638,8 +638,8 @@ fn describe_activity(event: &ActivityEvent) -> Option<ActivityDraft> {
                 )
             } else if let Some(branch) = &p.branch {
                 match &p.previous_branch {
-                    Some(prev) if prev != branch => format!("Switched branch: {prev} → {branch}"),
-                    _ => format!("Switched to branch {branch}"),
+                    Some(prev) if prev != branch => format!("切换分支：{prev} → {branch}"),
+                    _ => format!("切换到分支 {branch}"),
                 }
             } else {
                 return None;
@@ -653,7 +653,7 @@ fn describe_activity(event: &ActivityEvent) -> Option<ActivityDraft> {
         EventBody::GitCommitCreated(p) => Some(ActivityDraft {
             kind: "commit",
             summary: format!(
-                "Committed {} ({} files, +{} -{})",
+                "提交 {}（{} 个文件，+{} -{}）",
                 short_hash(&p.commit_hash),
                 p.files_changed,
                 p.insertions,
@@ -682,7 +682,7 @@ fn describe_activity(event: &ActivityEvent) -> Option<ActivityDraft> {
             };
             Some(ActivityDraft {
                 kind: "summary",
-                summary: format!("Shared an AI summary: {preview}"),
+                summary: format!("分享 AI 摘要：{preview}"),
                 detail: json!({
                     "summary_id": p.summary_id,
                     "scope": p.scope,
@@ -693,28 +693,28 @@ fn describe_activity(event: &ActivityEvent) -> Option<ActivityDraft> {
         }
         EventBody::TestCompleted(p) => {
             let outcome_label = match p.outcome {
-                TestOutcome::Passed => "passed",
-                TestOutcome::Failed => "failed",
-                TestOutcome::Unknown => "completed (outcome unknown)",
+                TestOutcome::Passed => "通过",
+                TestOutcome::Failed => "失败",
+                TestOutcome::Unknown => "完成（结果未知）",
             };
             let mut parts: Vec<String> = Vec::new();
             if let Some(n) = p.passed {
-                parts.push(format!("{n} passed"));
+                parts.push(format!("{n} 通过"));
             }
             if let Some(n) = p.failed {
-                parts.push(format!("{n} failed"));
+                parts.push(format!("{n} 失败"));
             }
             if let Some(n) = p.skipped {
-                parts.push(format!("{n} skipped"));
+                parts.push(format!("{n} 跳过"));
             }
             let counts = if parts.is_empty() {
                 String::new()
             } else {
-                format!(": {}", parts.join(", "))
+                format!("：{}", parts.join("，"))
             };
             Some(ActivityDraft {
                 kind: "test",
-                summary: format!("Tests {outcome_label}{counts}"),
+                summary: format!("测试{outcome_label}{counts}"),
                 detail: json!({"outcome": p.outcome, "framework": p.framework, "passed": p.passed, "failed": p.failed, "skipped": p.skipped, "duration_ms": p.duration_ms}),
             })
         }

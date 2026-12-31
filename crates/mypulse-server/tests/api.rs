@@ -757,10 +757,7 @@ async fn test_results_and_activity_timeline_filtering() {
         .iter()
         .find(|i| i["event_type"] == "session.started")
         .unwrap();
-    assert_eq!(
-        started["summary"],
-        "Started work: Implement execution records"
-    );
+    assert_eq!(started["summary"], "开始工作：Implement execution records");
     assert_eq!(started["source"], "claude-code");
     assert_eq!(started["member_name"], "Alice");
     let blocked = items
@@ -775,10 +772,7 @@ async fn test_results_and_activity_timeline_filtering() {
         .iter()
         .find(|i| i["event_type"] == "test.completed")
         .unwrap();
-    assert_eq!(
-        test["summary"],
-        "Tests passed: 42 passed, 0 failed, 1 skipped"
-    );
+    assert_eq!(test["summary"], "测试通过：42 通过，0 失败，1 跳过");
 
     // Test status projected onto the session.
     let (_, sessions) = get_json(&s, "/api/v1/mypulse/sessions", None).await;
@@ -1455,21 +1449,21 @@ async fn github_webhook_verification_mapping_and_dedupe() {
         .iter()
         .map(|i| i["summary"].as_str().unwrap())
         .collect();
-    assert!(summaries.iter().any(|s| s.contains("Merged PR #7")));
+    assert!(summaries.iter().any(|s| s.contains("合并 PR #7")));
     assert!(summaries
         .iter()
-        .any(|s| s.contains("Pushed 1 commit to feat/x")));
-    assert!(summaries.iter().any(|s| s.contains("Opened issue #12")));
-    assert!(summaries.iter().any(|s| s.contains("Reviewed PR #7")));
+        .any(|s| s.contains("向 feat/x 推送了 1 个提交")));
+    assert!(summaries.iter().any(|s| s.contains("打开 Issue #12")));
+    assert!(summaries.iter().any(|s| s.contains("评审 PR #7")));
     let pushed = items
         .iter()
-        .find(|i| i["summary"].as_str().unwrap().contains("Pushed"))
+        .find(|i| i["summary"].as_str().unwrap().contains("推送"))
         .unwrap();
     assert_eq!(pushed["source"], "github");
     assert_eq!(pushed["member_name"], "Alice");
     let merged = items
         .iter()
-        .find(|i| i["summary"].as_str().unwrap().contains("Merged PR"))
+        .find(|i| i["summary"].as_str().unwrap().contains("合并 PR"))
         .unwrap();
     assert_eq!(merged["member_name"], "Alice");
 }
@@ -1583,7 +1577,7 @@ async fn sse_initial_state_incremental_and_resume() {
                 let activity = u
                     .activity
                     .expect("activity attached to timeline-worthy update");
-                assert_eq!(activity.summary, "Started work: Live work");
+                assert_eq!(activity.summary, "开始工作：Live work");
                 saw_update = true;
                 break;
             }
@@ -1715,7 +1709,7 @@ async fn dashboard_assets_and_health() {
     assert!(csp.contains("default-src 'none'"));
     assert!(csp.contains("script-src 'self'"));
     let html = resp.text().await.unwrap();
-    assert!(html.contains("Team Activity"));
+    assert!(html.contains("团队动态"));
     assert!(html.contains("/dashboard/app.js"));
     assert!(
         !html.contains("<script>"),

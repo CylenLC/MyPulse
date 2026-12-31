@@ -611,17 +611,17 @@ async fn two_members_real_repos_end_to_end() {
         .collect();
     assert!(summaries
         .iter()
-        .any(|s| s.starts_with("Started work: Implement execution records")));
-    assert!(summaries.iter().any(|s| s == "Step: Implement storage API"));
+        .any(|s| s.starts_with("开始工作：Implement execution records")));
+    assert!(summaries.iter().any(|s| s == "步骤：Implement storage API"));
     assert!(summaries
         .iter()
-        .any(|s| s.starts_with("Blocked: Waiting for API changes")));
+        .any(|s| s.starts_with("受阻：Waiting for API changes")));
     assert!(summaries
         .iter()
-        .any(|s| s.starts_with("Tests passed: 12 passed, 0 failed")));
+        .any(|s| s.starts_with("测试通过：12 通过，0 失败")));
     assert!(summaries
         .iter()
-        .any(|s| s.starts_with("Created worktree on branch feat/alice-perf")));
+        .any(|s| s.starts_with("创建工作树，分支 feat/alice-perf")));
     assert!(!activity
         .iter()
         .any(|a| a["event_type"] == "git.workspace_changed"));
@@ -812,7 +812,7 @@ async fn two_members_real_repos_end_to_end() {
     let activity = harness.activity().await;
     let pr_item = activity
         .iter()
-        .find(|a| a["summary"] == "Opened PR #101: Add auth flow")
+        .find(|a| a["summary"] == "打开 PR #101：Add auth flow")
         .expect("PR activity");
     assert_eq!(pr_item["source"], "github");
     assert_eq!(pr_item["member_name"], "Bob");

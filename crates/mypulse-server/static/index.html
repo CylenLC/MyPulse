@@ -1,10 +1,10 @@
 <!doctype html>
-<html lang="en">
+<html lang="zh-CN">
   <head>
     <meta charset="utf-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1" />
     <meta name="color-scheme" content="light dark" />
-    <title>Team Activity · MyPulse</title>
+    <title>团队动态 · MyPulse</title>
     <link rel="stylesheet" href="/dashboard/app.css" />
   </head>
   <body>
@@ -15,25 +15,25 @@
             <path d="M2 16h5l4-11 7 20 4-11h6" />
           </svg>
           <span class="brand-name">MyPulse</span>
-          <span class="brand-sub">Team Activity</span>
+          <span class="brand-sub">团队动态</span>
         </div>
-        <nav class="tabs" id="tabs" role="tablist" aria-label="Views">
+        <nav class="tabs" id="tabs" role="tablist" aria-label="视图">
           <button class="tab active" data-view="members" role="tab" aria-selected="true">
-            Members <span class="tab-count" id="count-members">0</span>
+            成员 <span class="tab-count" id="count-members">0</span>
           </button>
           <button class="tab" data-view="projects" role="tab" aria-selected="false">
-            Projects <span class="tab-count" id="count-projects">0</span>
+            项目 <span class="tab-count" id="count-projects">0</span>
           </button>
           <button class="tab" data-view="activity" role="tab" aria-selected="false">
-            Activity <span class="tab-count" id="count-activity">0</span>
+            活动 <span class="tab-count" id="count-activity">0</span>
           </button>
         </nav>
         <div class="topbar-right">
-          <span id="conn" class="conn connecting" role="status">Connecting…</span>
+          <span id="conn" class="conn connecting" role="status">连接中…</span>
           <span id="clock" class="muted"></span>
           <span id="who" class="muted" hidden></span>
-          <button id="logout" class="ghost-btn" title="Sign out" hidden>Sign out</button>
-          <button id="theme" class="ghost-btn" title="Toggle light/dark theme" aria-label="Toggle theme">◐</button>
+          <button id="logout" class="ghost-btn" title="退出登录" hidden>退出登录</button>
+          <button id="theme" class="ghost-btn" title="切换明暗主题" aria-label="切换主题">◐</button>
         </div>
       </div>
     </header>
@@ -46,21 +46,21 @@
     </main>
 
     <footer class="footer">
-      <span><b>AUTO</b> observed from git &amp; filesystem</span>
-      <span><b>REPORTED</b> submitted by sessions, agents or tests</span>
-      <span><b>GITHUB</b> received from GitHub</span>
-      <span>Online devices are not proof of work · Potential overlap is not a merge conflict</span>
+      <span><b>自动</b> 通过 git 与文件系统观测得到</span>
+      <span><b>上报</b> 由会话、智能体或测试提交</span>
+      <span><b>GitHub</b> 从 GitHub 接收</span>
+      <span>设备在线不代表正在工作 · 潜在重叠不等于合并冲突</span>
     </footer>
 
     <div id="auth-overlay" class="overlay" hidden>
       <form id="auth-form" class="auth-box">
-        <h2 id="auth-title">Sign in required</h2>
-        <p class="muted">This MyPulse server requires you to sign in to view the dashboard.</p>
-        <a id="auth-github" class="primary-btn" href="/auth/github/start" hidden>Sign in with GitHub</a>
-        <p id="auth-or" class="muted" hidden>or use a dashboard token</p>
-        <input id="auth-token" type="password" autocomplete="off" placeholder="Dashboard token" aria-label="Dashboard token" />
+        <h2 id="auth-title">需要登录</h2>
+        <p class="muted">此 MyPulse 服务端要求登录后才能查看看板。</p>
+        <a id="auth-github" class="primary-btn" href="/auth/github/start" hidden>使用 GitHub 登录</a>
+        <p id="auth-or" class="muted" hidden>或使用看板令牌</p>
+        <input id="auth-token" type="password" autocomplete="off" placeholder="看板令牌" aria-label="看板令牌" />
         <div class="auth-actions">
-          <button type="submit" class="primary-btn">Open dashboard</button>
+          <button type="submit" class="primary-btn">打开看板</button>
         </div>
         <p id="auth-error" class="error-text" hidden></p>
       </form>

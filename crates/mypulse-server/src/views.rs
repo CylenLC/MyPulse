@@ -731,7 +731,7 @@ pub fn build_overlaps(conn: &Connection, viewer: &Viewer) -> Vec<OverlapItem> {
                         kind: "changed_files".to_string(),
                         detail: if common.len() > shown.len() {
                             format!(
-                                "{} (+{} more)",
+                                "{}（另有 {} 个）",
                                 shown.join(", "),
                                 common.len() - shown.len()
                             )

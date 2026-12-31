@@ -1,13 +1,17 @@
-# Implementation status, verification boundaries and known issues
+# Implementation status, verification boundaries and known issues / 实现状态、验证边界与已知问题
 
 Version: v0.1.0 (protocol v1). Last updated: 2026-12-30.
+
+版本：v0.1.0（协议 v1）。最后更新：2026-12-30。
 
 This document distinguishes **implemented and verified** (automated tests or
 real local measurements), **implemented but not verified in this environment**,
 and **not implemented**. Nothing in this repository was validated against a
 real team of 20 people or a live GitHub/Claude Code/Codex installation.
 
-## Implemented and verified
+本文档区分三类状态：**已实现并已验证**（自动化测试或本地真实测量）、**已实现但未在当前环境验证**、**未实现**。本仓库中的任何内容都尚未针对 20 人的真实团队或真实运行的 GitHub/Claude Code/Codex 环境进行验证。
+
+## Implemented and verified / 已实现并已验证
 
 | Area | Evidence |
 |---|---|
@@ -33,6 +37,30 @@ real team of 20 people or a live GitHub/Claude Code/Codex installation.
 | Reference server CLI (serve, member add/list, token create, device list/revoke, project restrict/open/grant/revoke/list) | used in manual and scripted runs; HTTP admin equivalents tested |
 | Performance harness | `scripts/perf_measure.sh`, `scripts/load_test.py`, results in `docs/performance-report.md` |
 
+| 领域 | 验证依据 |
+|---|---|
+| 工作事件协议 v1（17 种事件类型、强类型信封、数据模型、API 类型、远端地址规范化） | `mypulse-protocol` 测试：线格式、往返编解码、校验、远端地址规范化；生成的 JSON Schema + 17 个样例；Python 跨语言校验器（`tests/cross_language/validate_samples.py`） |
+| 工作区发现（授权根目录、`.git` 目录/文件、克隆、链接工作树、分离 HEAD、尚无提交的仓库、子模块排除、排除目录、符号链接环路、不可读目录、根目录外工作树、缺失根目录保留、移除事件） | `crates/mypulse-core/tests/workspace.rs` 中基于真实 Git 的集成测试 |
+| Git 状态（分支/HEAD/分离状态/ahead-behind/status v2/numstat/提交统计/基于 reflog 的本地提交识别） | 基于真实仓库的单元测试 + 集成测试 |
+| 监听流水线（notify、过滤、防抖、突发聚合、单飞、分支/提交/文件事件、链接工作树公共目录监听、新仓库自动发现、溢出重扫路径） | 真实文件系统集成测试 |
+| 工作树/仓库对账（新增/移除工作树、state_changed 的 ahead/behind、缺失仓库） | 集成测试 |
+| 隐私过滤（统一清洗、各开关、相对路径校验、暂停屏蔽） | 单元测试 + 集成测试；e2e 断言不会上传绝对路径/令牌/提示词 |
+| SQLite 本地注册表 + 发件箱（重开后序列号保持单调、合并不影响生命周期事件、保留与容量裁剪、死信） | 单元测试 |
+| 守护进程运行时、锁文件、私有 socket + 对端 uid 校验、IPC 方法、status/doctor（离线与在线）、优雅关闭 | IPC 单元测试、e2e（`doctor` 全部通过、status、启停、通过锁防止重复启动） |
+| CLI 命令（init、login、logout、start、stop、restart、status、doctor、discover、repositories、worktrees、sessions、config show/get/set、pause、resume、sync status/flush、session、test、hook） | e2e 测试覆盖除 `install`/`uninstall` 之外的全部命令 |
+| 设备注册、一次性注册令牌、令牌哈希存储、重新注册时轮换令牌、吊销（管理员/自身/同成员设备，跨成员禁止） | 服务端 API 测试 + e2e |
+| 幂等批量入库（重复、序列冲突、设备不匹配、逐条校验、批次上限、ack_sequence） | 服务端 API 测试 |
+| 迟到事件保护与快照权威性（状态排序、过期会话、工作区停用） | 服务端 API 测试 |
+| SSE（state 帧、实时更新、通过 `since` 与 `Last-Event-ID` 回放、`since=0`、空洞→全量 state 路径代码、按 ACL 过滤的帧） | 服务端 API 测试 + e2e 实时更新 |
+| 项目 ACL（`restrict`/`open`/`grant`/`revoke`、过滤读接口与 SSE） | 服务端 API 测试 + e2e |
+| 潜在重叠检测（变更文件、规范化 issue、同分支、相关分支、忽略默认分支、跨成员与同成员场景） | 服务端 API 测试 + e2e |
+| GitHub webhook（HMAC-SHA256、投递去重、push / pull_request / issues / pull_request_review / check_run / workflow_run、成员归属、仓库关联） | 使用本地签名负载的服务端 API 测试 + e2e |
+| 同步引擎（快照、批次、刷出、指数退避+抖动、心跳、暂停/恢复快照、unauthorized 时保留队列、凭据热加载） | e2e（吊销/刷出路径）、`sync_faults` 测试（服务端停机→排队→恢复、存在待发事件时 SIGKILL、ACK 丢失重投）+ 抖动单元测试 |
+| 会话管理器与适配器（并行会话、恢复时不重复 started、阻塞/恢复、结束、测试状态、过期失效、经 stdin 的 Claude Code hooks、Codex notify 负载、通用适配器） | 集成测试 + e2e |
+| 团队动态看板（成员/项目/活动视图、来源徽标、重叠提示、明暗主题、SSE、401 令牌输入弹窗） | 静态资源 HTTP 测试、CSP 断言、数据集/SSE e2e 断言、`node --check`；**无自动化浏览器渲染测试** |
+| 参考服务端 CLI（serve、member add/list、token create、device list/revoke、project restrict/open/grant/revoke/list） | 在手动与脚本化运行中使用；HTTP 管理接口等价物已测试 |
+| 性能测试工具 | `scripts/perf_measure.sh`、`scripts/load_test.py`，结果见 `docs/performance-report.md` |
+
 Test count (this machine, macOS arm64): **75 automated tests** via
 `cargo test --workspace` (protocol 15, core unit 32, core integration 11,
 server unit 2, server API 12, CLI end-to-end 1, CLI fault-injection 2) — all
@@ -40,7 +68,9 @@ green; `cargo clippy --workspace --all-targets -- -D warnings` and
 `cargo fmt --check` clean. Raw performance artifacts are stored in
 `docs/perf-results/`.
 
-## Implemented but not verified in this environment
+测试数量（本机，macOS arm64）：通过 `cargo test --workspace` 运行共 **75 个自动化测试**（协议 15、core 单元 32、core 集成 11、server 单元 2、server API 12、CLI 端到端 1、CLI 故障注入 2），全部通过；`cargo clippy --workspace --all-targets -- -D warnings` 与 `cargo fmt --check` 均无告警。原始性能测试产物保存在 `docs/perf-results/`。
+
+## Implemented but not verified in this environment / 已实现但未在当前环境验证
 
 - **launchd / systemd user service installation** — unit/plist rendering is
   unit-tested; `mypulse install` was not executed against a live
@@ -68,7 +98,16 @@ green; `cargo clippy --workspace --all-targets -- -D warnings` and
 - **Real multi-machine pilot** — the two-member scenario ran as two separate
   `--home` "devices" with two real daemon processes on one host (loopback HTTP).
 
-## Not implemented (v0.1 scope boundaries)
+- **launchd / systemd 用户服务安装** — unit/plist 的生成已有单元测试，但当前环境未在真实的 launchd/systemd 会话中执行过 `mypulse install`（它会在本机注册真实的登录代理）。请以已测试通过的 `mypulse start` 作为替代方案。
+- **macOS Keychain / Linux Secret Service 凭据后端** — 封装层调用标准的 `security` / `secret-tool` 命令并自动选择；但测试只覆盖了 `file-0600` 后端（`MYPULSE_CREDENTIAL_BACKEND=file`）。Keychain CLI 会把密钥作为命令行参数传入（同一用户可通过进程列表短暂看到）。
+- **Linux 构建与测试** — 代码通过 `cfg(unix)` 保持跨平台，CI 中也定义了 Ubuntu 任务，但本地只执行过 macOS。
+- **真实 GitHub API 轮询兜底** — 已实现（PR、issue、最新 Actions 运行）并复用已用样例验证的 webhook 映射代码，但从未调用过 `api.github.com`（当前环境无凭据）。
+- **真实 Claude Code / Codex 进程** — 适配器已有单元测试和 e2e 的 stdin/argv hook 路径覆盖，但未运行过真实的 Claude Code 或 Codex 二进制，请用你实际安装的版本确认 hook/notify 字段名。
+- **看板的浏览器渲染** — HTML/CSS/JS 已通过 HTTP 提供并断言，JS 语法已检查，所有数据/SSE 接口均已测试，但未执行无头浏览器的截图/交互测试。
+- **GitHub Runner 上的 CI 工作流** — 已编写 `.github/workflows/ci.yml`，但当前环境未在 GitHub 上实际执行。
+- **真实多机试点** — 双成员场景是在同一台主机上以两个独立 `--home` 的“设备”和两个真实守护进程运行（回环 HTTP）。
+
+## Not implemented (v0.1 scope boundaries) / 未实现（v0.1 范围边界）
 
 - Windows client support (deferred by specification; platform-specific code is
   guarded by `cfg(unix)`).
@@ -85,7 +124,15 @@ green; `cargo clippy --workspace --all-targets -- -D warnings` and
   re-rendered only when their data hash changes (push-driven, not polled).
   DOM is patched per section, not per entity.
 
-## Known issues / limitations
+- Windows 客户端支持（规范中延后；平台相关代码由 `cfg(unix)` 保护）。
+- 智能体调度/远程控制、代码同步、P2P、区块链、聊天、AI 日报、GitLab/GitCode、生产力评分（明确超出范围）。
+- 自动更新与图形化安装程序。
+- 服务端数据保留任务（仅提供手动 SQL 说明；`stream_log` 回放上限为 5,000 条更新，超过后回退为发送新的 `state` 帧）。
+- 多租户团队（每个服务端仅支持一个团队；仅有项目级 ACL）。
+- 语义级（基于 LLM）冲突检测（明确超出范围；重叠仅是基于启发式的潜在重叠提示）。
+- 看板实时更新的粒度：时间线条目通过 SSE 原地追加；成员/项目面板在 250 毫秒防抖后重新请求 `/state`，仅当数据哈希变化时才重新渲染（推送驱动而非轮询）。DOM 按区块打补丁，而非按实体。
+
+## Known issues / limitations / 已知问题与限制
 
 1. **Reconciliation cost scales with workspaces** — every 60 s each repo runs
    `git worktree list` and each worktree a `git status` (numstat only when
@@ -134,7 +181,22 @@ green; `cargo clippy --workspace --all-targets -- -D warnings` and
 14. **Hook failures are silent by default** — by design hooks exit 0; use
     `MYPULSE_HOOK_STRICT=1` while setting them up.
 
-## Next steps
+1. **对账开销随工作区数量线性增长** — 每 60 秒每个仓库执行一次 `git worktree list`，每个工作树执行一次 `git status`（仅当存在受跟踪改动时才执行 numstat）。在 M1 Pro 上，25 个空闲工作区实测空闲 CPU 为 0.420%（60 秒运行包含一次对账周期；21 秒无定时任务窗口内为 0.141%）——低于 0.5% 目标但余量较小。工作区数量极大时，监听范围受 `watcher.max_watched_workspaces`（默认 200）限制，但对账仍会遍历所有活跃工作区。
+2. **`daemon.log` 持续增长** — `mypulse start` 会把守护进程输出重定向到 `<home>/daemon.log`，且不做轮转。请使用 launchd/systemd 或定期截断。
+3. **Keychain 命令行参数暴露** — 见上文；对按用户颁发的令牌尚可接受，但建议后续版本改为通过 stdin 写入。
+4. **看板令牌出现在 URL 中** — 启用 `MYPULSE_DASHBOARD_TOKEN` 后，由于 EventSource 无法设置请求头，页面会通过 `?token=` 传参。请在反向代理上避免记录查询字符串，或在代理层注入该请求头。
+5. **未配置令牌时看板完全开放** — 仅适用于回环/可信网络；共享部署请务必设置 `MYPULSE_DASHBOARD_TOKEN`。
+6. **项目 ACL 范围** — 受限项目对未授权成员的设备令牌读接口和 SSE 更新均不可见；管理员/看板视图（运维或看板令牌）有意可见所有项目。成员姓名、设备以及不关联仓库的会话对团队可见。
+7. **重叠检测依赖共享的相对文件路径** — 关闭 `privacy.share_file_paths` 后不再产生文件重叠原因（issue/分支原因仍然有效）。路径仅按精确的相对路径字符串比较。
+8. **历史顺序** — 时间线按服务端接收游标排序；`occurred_at` 用于展示，并在单台设备内用于后写胜出的状态判定。设备间较大的时钟偏差不会破坏投影，但可能让时间线时间戳看起来乱序。
+9. **快照仅包含开放会话** — 在客户端暂停/离线期间结束的会话，恢复后会在服务端显示为 `stale` 而非 `completed`（并且“会话已过期”时间线条目只对事件记录，不对快照记录）。除此之外不会重复或丢失状态。
+10. **修改配置需要重启** — `mypulse config set` 不会热加载守护进程；请执行 `mypulse restart`（暂停/恢复则会实时生效）。
+11. **`mypulse init` 非交互模式** — 在既没有 `--yes` 也没有 TTY 时，它会直接采用检测到的根目录而不是失败退出；自动化场景请显式传入 `--roots` 或 `--yes`。
+12. **SQLite 服务端单写入者** — 互斥锁保护单个连接并配有全局入库锁；足以支撑团队规模（见压测），但不具备水平扩展能力。
+13. **序列号空洞** — 在分配序列号与写入之间发生崩溃，以及原地合并，都会在设备序列中留下空洞。`ack_sequence` 是已持久化的最大序列号，并非连续的确认水位线。
+14. **Hook 默认静默失败** — 按设计 hooks 始终以 0 退出；配置调试时可设置 `MYPULSE_HOOK_STRICT=1`。
+
+## Next steps / 后续计划
 
 1. Run the full suite and CI on Linux/macOS runners; fix any platform drift.
 2. Live pilot with two real users on separate machines over HTTPS; measure a
@@ -149,3 +211,11 @@ green; `cargo clippy --workspace --all-targets -- -D warnings` and
    (auth adapter + route mounting) per ADR-0005 / `docs/deployment.md` §9.
 7. Add server-side retention job and log rotation; optionally switch Keychain
    secret input to stdin.
+
+1. 在 Linux/macOS 的 Runner 上运行完整测试套件与 CI，修复任何平台差异。
+2. 由两名真实用户在不同机器上通过 HTTPS 开展试点，测量真实工作日的流量与延迟。
+3. 在真实的 launchd/systemd 用户会话中验证 `mypulse install`，并实际测试 Keychain 与 Secret Service 后端。
+4. 对照当前版本确认 Claude Code 的 hook 名称与 Codex 的 `notify` 负载，字段有变化时调整适配器。
+5. 在测试组织中配置 GitHub App，用真实令牌验证 webhook 投递与轮询兜底。
+6. 按 ADR-0005 / `docs/deployment.md` 第 9 节，将参考服务端模块集成到现有实验室看板中（认证适配 + 路由挂载）。
+7. 增加服务端数据保留任务与日志轮转；可选将 Keychain 密钥输入改为 stdin。

@@ -1,4 +1,4 @@
-# MyPulse Work Event Protocol v1
+# MyPulse Work Event Protocol v1 / MyPulse 工作事件协议 v1
 
 Machine-readable contract: [`schemas/v1/activity-event.schema.json`](../schemas/v1/activity-event.schema.json)
 (combined, `oneOf` per event type), [`schemas/v1/events/*.schema.json`](../schemas/v1/events),
@@ -9,7 +9,9 @@ The schema files are generated from `crates/mypulse-protocol` by
 for drift in CI. Cross-language fixtures are validated by
 `tests/cross_language/validate_samples.py` (Python standard library only).
 
-## Envelope
+机器可读契约：[`schemas/v1/activity-event.schema.json`](../schemas/v1/activity-event.schema.json)（合并版，每种事件类型一个 `oneOf` 分支）、[`schemas/v1/events/*.schema.json`](../schemas/v1/events)、[`schemas/v1/models.schema.json`](../schemas/v1/models.schema.json)（读模型），以及 [`schemas/v1/examples/`](../schemas/v1/examples) 中每种事件类型各一份的确定性样例。Schema 文件由 `crates/mypulse-protocol` 通过 `cargo run -p mypulse-protocol --bin export-schemas -- schemas/v1` 生成，并在 CI 中校验是否发生漂移。跨语言样例由 `tests/cross_language/validate_samples.py` 校验（仅依赖 Python 标准库）。
+
+## Envelope / 事件信封
 
 ```json
 {
@@ -54,11 +56,28 @@ for drift in CI. Cross-language fixtures are validated by
 | `source` | Provenance enum: `git-watcher`, `repository-discovery`, `worktree-discovery`, `session-cli`, `claude-code`, `codex`, `daemon`, `test-reporter`, `generic-ipc`, `manual`, `github`. |
 | `payload` | Event-type-specific object (see below). |
 
+| 字段 | 含义 |
+|---|---|
+| `schema_version` | 本文档对应 `1`。其他取值会被拒绝。 |
+| `event_id` | 全局唯一 UUID（推荐 UUID v7），是服务端的幂等键。 |
+| `event_type` | 下文 17 种事件类型之一，必须与 `payload` 匹配。 |
+| `device_id` | 在注册**之前**于本地生成并持久化的稳定 UUID，必须与认证设备一致。 |
+| `repository_id` | 同一远端所有克隆共享的逻辑仓库 ID：`repo_<SHA-256("mypulse-repository-v1:" + canonical_remote) 的前 16 位十六进制>`；无远端的仓库为 `local_<uuid>`。绝不由目录名或分支名派生。 |
+| `local_repository_id` | 设备内每个克隆的不透明 ID（`lr_<uuid>`）。 |
+| `workspace_id` | 工作树 ID（`ws_<uuid>`），对工作树路径保持稳定。 |
+| `session_id` | 工作会话 ID（`sess_<uuid>`），`session.*` 事件必填。 |
+| `sequence` | 设备级严格单调递增的正整数（在发件箱事务中分配；崩溃或合并后允许且预期出现空洞）。 |
+| `occurred_at` | 事件发生时的客户端时钟时间（RFC 3339 UTC）。服务端接收时间单独存储，绝不替换它。 |
+| `source` | 来源枚举：`git-watcher`、`repository-discovery`、`worktree-discovery`、`session-cli`、`claude-code`、`codex`、`daemon`、`test-reporter`、`generic-ipc`、`manual`、`github`。 |
+| `payload` | 因事件类型而异的对象（见下文）。 |
+
 Context fields may be `null` when not applicable. Events should stay well under
 the 64 KiB payload limit (server body limit 8 MiB per request, max 100 events
 per batch).
 
-## Event types
+上下文类字段在不适用时可为 `null`。事件负载应远小于 64 KiB 上限（服务端请求体上限 8 MiB，单批最多 100 条事件）。
+
+## Event types / 事件类型
 
 | `event_type` | Payload fields | Notes |
 |---|---|---|
@@ -80,7 +99,27 @@ per batch).
 | `test.started` | `framework?`, `target?` | |
 | `test.completed` | `framework?`, `target?`, `outcome` (`passed`/`failed`/`unknown`), `passed?`, `failed?`, `skipped?`, `duration_ms?`, `summary?` | Timeline: "Tests passed: 12 passed, 0 failed". |
 
-### Session payload
+| `event_type` | 负载字段 | 说明 |
+|---|---|---|
+| `device.heartbeat` | `agent_version`、`paused`、`pending_events`、`online_since` | 可合并；默认每 60 秒一次。不出现在时间线上。 |
+| `device.state_snapshot` | `device{name,os,arch,agent_version}`、`paused`、`repositories[]`、`workspaces[]`、`sessions[]`、`generated_at` | 设备完整视图；通常发送到 `POST /snapshots`。 |
+| `repository.discovered` | `local_repository_id`、`name`、`canonical_remote?`、`host?`、`owner?`、`has_remote`、`worktree_count` | 信封中必须包含 `repository_id`。远端地址会被规范化并去除凭据。 |
+| `repository.removed` | `local_repository_id`、`reason`（`deleted`、`moved`、`excluded`、`missing_from_scan`） | |
+| `worktree.discovered` | `local_repository_id`、`branch?`、`head_commit?`、`detached`、`is_main`、`outside_authorized_roots` | 必须包含 `workspace_id`。时间线文案为“创建了工作树 …”。 |
+| `worktree.removed` | `local_repository_id`、`reason` | |
+| `worktree.state_changed` | `branch?`、`head_commit?`、`detached`、`ahead?`、`behind?`、`modified_files`、`staged_files`、`untracked_files`、`added_lines`、`deleted_lines`、`has_uncommitted_changes`、`changed_files[]`、`last_activity_at?` | 对账（60 秒）事件。`ahead/behind` 是相对本地远端跟踪分支的计数，可能已过时。 |
+| `git.branch_changed` | `previous_branch?`、`branch?`、`detached`、`head_commit?` | 时间线文案：“切换到分支 …” / “分离 HEAD …”。 |
+| `git.head_changed` | `previous_head?`、`head_commit?`、`branch?`、`detached` | 不出现在时间线上（与提交事件配对）。 |
+| `git.workspace_changed` | `branch?`、`detached`、`modified_files`、`staged_files`、`untracked_files`、`added_lines`、`deleted_lines`、`has_uncommitted_changes`、`changed_files[]`、`last_activity_at?` | 可合并；仅在未提交改动的指标变化时发出。永不进入时间线。 |
+| `git.commit_created` | `commit_hash`、`parent_hash?`、`branch?`、`files_changed`、`insertions`、`deletions` | 仅针对本地创建的提交（reflog 主题以 `commit` 开头），不包含拉取/检出。 |
+| `session.started` | 会话负载（见下文） | 必须包含 `session_id`。 |
+| `session.updated` | 会话负载 | 也用于过期失效（`status: "stale"`）。 |
+| `session.blocked` | 带 `blockers[]` 的会话负载 | |
+| `session.completed` | 带 `ended_at` 及可选 `latest_summary` 的会话负载 | |
+| `test.started` | `framework?`、`target?` | |
+| `test.completed` | `framework?`、`target?`、`outcome`（`passed`/`failed`/`unknown`）、`passed?`、`failed?`、`skipped?`、`duration_ms?`、`summary?` | 时间线文案：“测试通过：12 通过，0 失败”。 |
+
+### Session payload / 会话负载
 
 `source`, `objective?`, `current_step?`, `status?` (`active`, `blocked`,
 `completed`, `stale`), `latest_summary?`, `blockers?[]`, `related_issue?`,
@@ -89,7 +128,9 @@ unchanged" on the server. Text fields are already privacy-scrubbed by the
 client; absent semantics are never invented (`objective` omitted = "not
 reported").
 
-## Delivery semantics
+包含 `source`、`objective?`、`current_step?`、`status?`（`active`、`blocked`、`completed`、`stale`）、`latest_summary?`、`blockers?[]`、`related_issue?`、`related_pr?`、`updated_at?`、`ended_at?`。省略的可选字段在服务端表示“保持不变”。文本字段在客户端已做隐私清洗；缺失的语义绝不臆造（省略 `objective` 即表示“未上报”）。
+
+## Delivery semantics / 投递语义
 
 - **At-least-once** from client to server. The client keeps events in a SQLite
   outbox until the server acknowledges them as `accepted` or `duplicate`.
@@ -113,7 +154,15 @@ reported").
 - **Transport**: JSON over HTTPS (HTTP is acceptable only for loopback/dev),
   `Authorization: Bearer <device access token>`.
 
-## Validation rules enforced by the server
+- **至少一次投递**（客户端 → 服务端）。客户端将事件保存在 SQLite 发件箱中，直到服务端确认其为 `accepted` 或 `duplicate`。
+- **幂等性**：同一设备重复发送相同的 `event_id` 返回 `duplicate` 且不做任何修改；其他设备发送相同 `event_id` 会被拒绝；使用不同 `event_id` 复用已存在的 `(device_id, sequence)` 会以 `sequence_conflict` 被拒绝。
+- **顺序**：服务端接受乱序与迟到事件。历史记录始终入库；只有当 `(occurred_at_micros, sequence)` 大于或等于已存储的排序元组时，才更新工作区/会话的当前状态。快照使用 `(generated_at, i64::MAX)` 参与排序。
+- **批量**：`POST /api/v1/mypulse/events/batch` 每批最多接收 100 条事件，返回逐条结果（`accepted` / `duplicate` / `rejected` 及 `reason`）、`ack_sequence`（该设备已持久化的最大序列号）和 `server_time`。某个格式错误的事件只会拒绝该条本身。
+- **快照**对发送设备在 `generated_at` 时刻的状态具有权威性：快照中缺失的工作区会被停用，缺失的开放会话会变为 `stale`（除非已有更新的事件生效）。
+- **时间**：保留 `occurred_at`，服务端额外记录 `received_at`。时钟偏差较大的设备只在其自身事件范围内依赖排序元组。
+- **传输**：通过 HTTPS 传输 JSON（HTTP 仅允许回环/开发环境），认证头为 `Authorization: Bearer <设备访问令牌>`。
+
+## Validation rules enforced by the server / 服务端强制执行的校验规则
 
 1. `schema_version == 1`, `event_id`/`device_id` non-nil, `sequence >= 1`.
 2. `event.device_id` equals the authenticated device.
@@ -123,7 +172,13 @@ reported").
    payload is ignored.
 5. Request body must be JSON ≤ 8 MiB, at most 100 events per batch.
 
-## Models
+1. `schema_version == 1`，`event_id`/`device_id` 非空，`sequence >= 1`。
+2. `event.device_id` 必须等于已认证设备。
+3. 特定事件类型要求的上下文（`repository.discovered` 的 `repository_id`，`worktree.discovered` 的 `workspace_id`，`session.*` 的 `session_id`）。
+4. 成员身份完全来自凭据；负载中任何成员字段都会被忽略。
+5. 请求体必须是 JSON 且不超过 8 MiB，单批最多 100 条事件。
+
+## Models / 数据模型
 
 Core entities and read models are defined in
 `crates/mypulse-protocol/src/models.rs` and exported to
@@ -131,9 +186,13 @@ Core entities and read models are defined in
 `LocalRepository` (local only), `Worktree`/`WorkspaceState`, `WorkSession`,
 `ActivityItem`, `OverlapItem`, `DashboardState`, `StreamUpdate`.
 
-## Versioning
+核心实体与读模型定义在 `crates/mypulse-protocol/src/models.rs`，并导出到 `schemas/v1/models.schema.json`，包括：`Member`、`Device`、`Repository`、`LocalRepository`（仅本地）、`Worktree`/`WorkspaceState`、`WorkSession`、`ActivityItem`、`OverlapItem`、`DashboardState`、`StreamUpdate`。
+
+## Versioning / 版本演进
 
 v1 is frozen. Compatible additions (new optional payload fields, new source
 values handled as strings by old clients) may land within v1; breaking changes
 require `schema_version: 2`, a new schema directory and a new API version
 prefix.
+
+v1 已冻结。兼容性新增（新的可选负载字段、旧客户端按字符串处理的新来源值）可在 v1 内加入；破坏性变更需要 `schema_version: 2`、新的 Schema 目录以及新的 API 版本前缀。

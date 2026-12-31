@@ -6,9 +6,13 @@ work sessions and coding-agent activity — on one shared, push-updated dashboar
 without changing anyone's development workflow and without collecting source
 code, diffs, prompts or personal activity.
 
+**面向小型团队的实时工程动态感知工具。** MyPulse 在一块共享的、可推送更新的看板上展示每位成员正在做什么——仓库、工作树（worktree）、分支、未提交改动、工作会话以及编码智能体的活动——既不改变任何人的开发工作流，也不采集源代码、diff、提示词或个人活动。
+
 MyPulse is independent from MyRuntime (it does not schedule or control agents
 and does not modify MyRuntime). It is not a project-management system and not
 employee monitoring software.
+
+MyPulse 独立于 MyRuntime（它不调度或控制智能体，也不会修改 MyRuntime）。它既不是项目管理系统，也不是员工监控软件。
 
 ```text
 Developer devices (macOS, Linux)                         Central server
@@ -22,38 +26,51 @@ Developer devices (macOS, Linux)                         Central server
 └──────────────────────────────────────────┘
 ```
 
-## Highlights
+## Highlights / 核心特性
 
 - **Automatic workspace discovery** — authorized roots, git-native repository
   identity (normalized remote, never directory/branch names), linked worktrees,
   multiple clones, unborn repos, detached HEAD, submodules, symlink-loop and
   permission-error safety, outside-root worktrees recognized but not shared by
   default.
+- **自动发现工作区** — 支持授权根目录、基于 Git 的仓库标识（使用规范化后的远端地址，绝不用目录名或分支名）、链接的工作树、同一仓库的多个克隆、尚无提交的仓库、分离头指针（detached HEAD）、子模块、符号链接环路与权限错误的安全处理；根目录之外的工作树会被识别但默认不上报共享。
+
 - **Low-overhead watching** — OS filesystem notifications (`notify`), relevance
   filtering, 2 s debounce, single-flight git refresh, bounded git subprocess
   concurrency and timeouts, state-diff-only events, reconciliation timers and
   overflow recovery.
+- **低开销监听** — 使用操作系统文件系统通知（`notify`）、相关性过滤、2 秒防抖、同一工作区单飞（single-flight）Git 刷新、有界并发的 Git 子进程与超时控制、仅上报状态差异事件，并具备对账定时器与溢出恢复能力。
+
 - **Unified work sessions** — human CLI sessions, Claude Code hooks, Codex
   notify, generic stdio adapter; parallel sessions; stale-session expiry; test
   result reporting; honest "objective not reported" instead of invented
   semantics; no LLM calls.
+- **统一的工作会话** — 支持人工 CLI 会话、Claude Code hooks、Codex notify 以及通用 stdio 适配器；支持并行会话、过期会话自动失效、测试结果上报；未上报目标时如实显示“未上报目标”而非臆测语义；不调用任何 LLM。
+
 - **Reliable sync** — SQLite outbox, device-monotonic sequences, UUID v7 event
   ids, at-least-once batches with idempotent server ingestion, exponential
   backoff with jitter, offline retention, heartbeats, full snapshots, late-event
   protection and pause/resume.
+- **可靠同步** — SQLite 发件箱（outbox）、设备单调递增序列号、UUID v7 事件 ID、至少一次投递的批量上报配合幂等的服务端入库、带抖动的指数退避、离线保留、心跳、全量快照、迟到事件保护以及暂停/恢复。
+
 - **Privacy by construction** — central filter before the outbox; no source
   code, diffs, absolute paths, prompts, tool logs or secrets ever leave the
   device; independent switches for relative file paths, objectives and
   summaries; OS-native credential storage; per-project ACLs.
+- **默认隐私保护（Privacy by construction）** — 在进入发件箱之前统一过滤；源代码、diff、绝对路径、提示词、工具日志或密钥永远不会离开设备；相对文件路径、目标描述与摘要各自拥有独立开关；使用操作系统原生凭据存储；支持按项目的 ACL。
+
 - **Team Activity dashboard** — Members / Projects / Activity Timeline views,
   SSE initial state + incremental updates + reconnect replay, light/dark theme,
   explicit provenance badges (`AUTO` / `REPORTED` / `GITHUB`), potential overlap
   hints (never labelled conflicts).
+- **团队动态看板（Team Activity）** — 提供成员 / 项目 / 活动时间线三个视图，支持 SSE 初始状态 + 增量更新 + 断线重连回放、明暗主题、明确的数据来源徽标（`AUTO` / `REPORTED` / `GITHUB`）以及潜在重叠提示（绝不标记为冲突）。
+
 - **GitHub integration** — verified, deduplicated webhooks for push, PR, issue,
   PR review, check run and workflow run; optional low-frequency REST polling
   fallback; member ↔ GitHub login linking.
+- **GitHub 集成** — 对 push、PR、issue、PR review、check run 和 workflow run 提供带签名校验与去重的 webhook；可选的低频 REST 轮询兜底；支持成员与 GitHub 账号的绑定。
 
-## Repository layout
+## Repository layout / 仓库结构
 
 ```text
 crates/
@@ -72,7 +89,22 @@ tests/cross_language/ Python validator for protocol fixtures
 examples/config.toml  annotated client configuration
 ```
 
-## Quick start (local, two “devices”)
+```text
+crates/
+  mypulse-protocol/   Work Event Protocol v1、数据模型、API 类型、Schema 导出工具
+  mypulse-core/       配置、隐私过滤、git、发现、存储、监听、会话、适配器、认证、同步、IPC、服务、守护进程
+  mypulse-daemon/     后台守护进程二进制
+  mypulse-cli/        `mypulse` 命令行客户端（含端到端测试）
+  mypulse-server/     参考服务端 + 内嵌看板资源（static/）
+schemas/v1/           生成的 JSON Schema 与 17 个样例夹具
+docs/                 ADR、协议、API、架构、部署、接入、集成、排障、任务、性能、状态文档
+integrations/         Claude Code hooks、Codex notify、通用 stdio 适配器
+scripts/              安装/卸载、开发服务器、性能测量、压测脚本
+tests/cross_language/ 协议样例的 Python 校验器
+examples/config.toml  带注释的客户端配置示例
+```
+
+## Quick start (local, two “devices”) / 快速开始（本机模拟两台“设备”）
 
 ```sh
 cargo build --release
@@ -105,7 +137,9 @@ For real machines use `mypulse init` without `--home` (platform data dir) and
 `mypulse login`/`mypulse install`; see [docs/client-onboarding.md](docs/client-onboarding.md).
 Server deployment and TLS/ACL/GitHub setup: [docs/deployment.md](docs/deployment.md).
 
-## CLI overview
+在真实机器上使用时，请不带 `--home` 运行 `mypulse init`（使用平台数据目录），并配合 `mypulse login` / `mypulse install`；详见 [docs/client-onboarding.md](docs/client-onboarding.md)。服务端部署以及 TLS/ACL/GitHub 配置见 [docs/deployment.md](docs/deployment.md)。
+
+## CLI overview / CLI 概览
 
 ```text
 mypulse init | login | logout | install | uninstall | start | stop | restart
@@ -125,7 +159,9 @@ All commands accept `--json`; `mypulse --home DIR` overrides the home directory
 [`examples/config.toml`](examples/config.toml)); credentials live in the macOS
 Keychain, Linux Secret Service, or a 0600 fallback file.
 
-## Protocol & API
+所有命令均支持 `--json`；`mypulse --home DIR` 可覆盖主目录（也可设置环境变量 `MYPULSE_HOME`）。配置保存在 `config.toml`（见 [`examples/config.toml`](examples/config.toml)）；凭据保存在 macOS Keychain、Linux Secret Service，或权限为 0600 的兜底文件中。
+
+## Protocol & API / 协议与 API
 
 - Protocol: [docs/protocol.md](docs/protocol.md), JSON Schemas and fixtures in
   [`schemas/v1/`](schemas/v1), cross-language validator in
@@ -134,7 +170,11 @@ Keychain, Linux Secret Service, or a 0600 fallback file.
   `crates/mypulse-protocol/src/api.rs`.
 - Design decisions: [docs/adr/](docs/adr).
 
-## Testing
+- 协议：[docs/protocol.md](docs/protocol.md)，JSON Schema 与样例夹具位于 [`schemas/v1/`](schemas/v1)，跨语言校验器位于 `tests/cross_language/validate_samples.py`。
+- HTTP API 与 SSE：[docs/api.md](docs/api.md)，冻结的数据类型位于 `crates/mypulse-protocol/src/api.rs`。
+- 设计决策：[docs/adr/](docs/adr)。
+
+## Testing / 测试
 
 ```sh
 cargo fmt --all -- --check
@@ -150,19 +190,23 @@ idempotency, late events, snapshots, ACL, SSE replay, GitHub webhooks,
 overlaps) and a full end-to-end test with a real server, two daemons, real
 repositories and CLI commands (`crates/mypulse-cli/tests/e2e.rs`).
 
-## Documentation
+测试套件包含基于真实 Git 的集成测试（发现、工作树、监听、对账、隐私、会话、适配器）、服务端 API 测试（认证、幂等、迟到事件、快照、ACL、SSE 回放、GitHub webhook、重叠检测），以及使用真实服务端、两个守护进程、真实仓库和 CLI 命令的完整端到端测试（`crates/mypulse-cli/tests/e2e.rs`）。
 
-- [Architecture](docs/architecture.md)
-- [Protocol v1](docs/protocol.md) · [API reference](docs/api.md)
-- [Server deployment](docs/deployment.md) · [Client onboarding](docs/client-onboarding.md)
-- [Integrations (Claude Code, Codex, generic)](docs/integrations.md)
-- [Troubleshooting](docs/troubleshooting.md)
-- [Task breakdown](docs/tasks.md) · [Performance report](docs/performance-report.md) · [Implementation status & known issues](docs/status.md)
-- [ADRs](docs/adr/)
+## Documentation / 文档
 
-## Status
+- [Architecture](docs/architecture.md) / [架构](docs/architecture.md)
+- [Protocol v1](docs/protocol.md) / [协议 v1](docs/protocol.md) · [API reference](docs/api.md) / [API 参考](docs/api.md)
+- [Server deployment](docs/deployment.md) / [服务端部署](docs/deployment.md) · [Client onboarding](docs/client-onboarding.md) / [客户端接入](docs/client-onboarding.md)
+- [Integrations (Claude Code, Codex, generic)](docs/integrations.md) / [集成（Claude Code、Codex、通用适配器）](docs/integrations.md)
+- [Troubleshooting](docs/troubleshooting.md) / [故障排查](docs/troubleshooting.md)
+- [Task breakdown](docs/tasks.md) / [任务拆解](docs/tasks.md) · [Performance report](docs/performance-report.md) / [性能报告](docs/performance-report.md) · [Implementation status & known issues](docs/status.md) / [实现状态与已知问题](docs/status.md)
+- [ADRs](docs/adr/) / [架构决策记录](docs/adr/)
+
+## Status / 当前状态
 
 v0.1.0 implementation status, verification boundaries and known limitations are
 tracked in [docs/status.md](docs/status.md). Measured performance numbers and
 their methodology are in [docs/performance-report.md](docs/performance-report.md);
 targets are not presented as achieved results.
+
+v0.1.0 的实现状态、验证边界与已知限制记录在 [docs/status.md](docs/status.md)。实测性能数据及其测量方法见 [docs/performance-report.md](docs/performance-report.md)；目标值不会被表述为已达成结果。
