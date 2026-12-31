@@ -379,8 +379,10 @@ Field notes / 字段说明:
 Measured on the development machine (Apple M1 Pro / 10 cores / 16 GiB / macOS
 arm64, release binaries, all processes loopback on one host). The 10-user
 column comes from the 32-minute soak against PR #9 identity/presence binaries;
-raw summary + 5 s samples are in
-[`docs/team-simulator/soak-10users.json`](team-simulator/soak-10users.json).
+aggregate metrics are in
+[`docs/team-simulator/soak-10users.json`](team-simulator/soak-10users.json)
+(raw 5 s monitor samples were trimmed from the committed artifact; CPU/RSS
+figures below were measured on that instrumented first soak only).
 
 | Metric | 5 users / 7 agents default (`--seed 42 --speed 1.5`) | 10 users / 14 agents soak (`--seed 42 --speed 1`, 32 min) |
 |---|---|---|
@@ -591,7 +593,7 @@ MYPULSE_SIM_SKIP_INTEGRATION=1 python3 -m unittest discover -s tests/team_simula
 | `examples/team-sim.example.json` | Example custom team config |
 | `docs/team-simulator.md` | This guide |
 | `docs/team-simulator/screenshots/*.png` | Live Dashboard screenshots (members / projects / activity) captured against PR #9 binaries with presence labels |
-| `docs/team-simulator/soak-10users.json` | Summary + 5 s samples from the 10-user 32-minute soak |
+| `docs/team-simulator/soak-10users.json` | Aggregate summary of the 10-user 32-minute soak (instrumented, PR #9 binaries) + `merged_main_soak` record for the 30.4-minute merged-binary validation; raw 5 s monitor samples trimmed to keep the PR lean |
 | `.gitignore` | ignores `/.team-sim/` |
 
 **Reused capabilities from verification / 复用现有验证基础设施**:
