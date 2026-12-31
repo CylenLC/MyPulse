@@ -114,7 +114,7 @@
           ]
         },
         "state_reason": {
-          "description": "Short machine-readable reason for the current state, e.g. `hook_prompt_submitted`, `hook_turn_stopped`, `hook_session_end`, `process_exited`, `inactivity_timeout`.",
+          "description": "Short machine-readable reason for the current state, e.g. `hook_prompt_submitted`, `hook_turn_stopped`, `hook_session_end`, `process_exited`, `inactivity_timeout`, `provider_disabled`.",
           "type": [
             "string",
             "null"

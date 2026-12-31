@@ -272,6 +272,37 @@ python3 scripts/verify_coding_activity.py \
 
 Final archived run: **11/11 scenarios PASS, 0 FAIL, 0 BLOCKED**:
 
+### 9.0 Token-free re-verification mode (--no-model) / 零消耗回归模式
+
+After the PR #9 integration, the harness gained `--no-model`: tool turns are
+simulated by feeding the exact hook payloads the real tools deliver
+(`SessionStart` → `UserPromptSubmit` → `Stop` → `SessionEnd`, plus resume
+`source=resume`) to the same `mypulse hook` entry point, so the full
+hook → daemon → aggregator → outbox → server → dashboard chain is re-verified
+with **zero Claude Code / Codex model tokens consumed**. Honest boundaries:
+
+- What is verified in this mode: hook ingestion, state machine, aggregation,
+  privacy, provider switches, daemon restart recovery, server projection,
+  dashboard evidence, performance.
+- What is NOT re-verified: that the real Claude Code / Codex binaries fire
+  these hooks during real model turns (already proven by the archived
+  real-tool run above and not re-run per user request to avoid token
+  consumption), and abnormal-exit process detection (`BLOCKED` — requires
+  killing a real tool process; covered by the archived real-tool run).
+
+Integration re-run (post-merge, migration v6 + presence fixes):
+
+```sh
+python3 scripts/verify_coding_activity.py --no-model \
+  --output docs/verification/coding-activity/no-model/results.json
+```
+
+Result: **10/11 PASS, 1 BLOCKED (`abnormal_exit`, by design), 0 FAIL** —
+archived in
+[`docs/verification/coding-activity/no-model/`](verification/coding-activity/no-model/results.json).
+The `--no-model` mode is the recommended default for CI and repeat runs; the
+real-tool run is the one-time tool-integration proof.
+
 | Scenario | Result / evidence |
 |---|---|
 | Single Claude Code session | Real turn `-p "Reply with exactly: OK"` → hooks observed sequence `started(active, hook_session_start)` → `updated(active, hook_prompt_submitted)` → `updated(idle, hook_turn_stopped)` → `completed(completed, hook_session_end)`, all `observed/high`; session linked to alpha main workspace; summary `Claude Code 会话已结束 · 项目 alpha 的 main 分支`; 4 events for the turn; prompt text and absolute paths absent from server events |
@@ -290,10 +321,14 @@ Final archived run: **11/11 scenarios PASS, 0 FAIL, 0 BLOCKED**:
 ### 9.1 Performance comparison / 性能对比
 
 Measured on the live daemon (release binaries, default `coding.poll_seconds=10`,
-idle isolated workspaces, 20 s sample windows, idle CPU time / wall time via
-macOS libproc):
+idle isolated workspaces, 20 s sample windows per configuration, idle CPU time
+/ wall time via macOS libproc). **Baseline / 对照组 = coding providers
+disabled; treatment / 实验组 = coding providers enabled.** Delta is always
+`treatment − baseline`（正值 = 启用 AI 采集后增加）. Raw numbers come from the
+archived run in `docs/verification/coding-activity/results.json`
+(`scenarios.performance.evidence`, `idle_with_coding_providers_*`).
 
-| Metric | Coding providers enabled | Coding providers disabled | Delta |
+| Metric | Treatment: providers **enabled** | Baseline: providers **disabled** | Delta (enabled − disabled) |
 |---|---|---|---|
 | Final archived run: daemon RSS avg | 13.14 MiB | 11.63 MiB | **+1.51 MiB** |
 | Final archived run: idle CPU | 0.0015 % | 0.0011 % | +0.0004 pp |
@@ -302,6 +337,24 @@ macOS libproc):
 | Hook callback (`mypulse hook claude-code`, spawn + IPC + parse, 20 samples) | avg 10.11 ms, p50 9.97 ms, p95 11.89 ms | — | earlier runs: avg 8.1–22.3 ms |
 | Events emitted per normal one-turn real session | 4 (Claude), 4 (Codex) | — | no per-token/per-tool-call events |
 | Default hooks installed | 5 Claude events (4 lifecycle + Notification permission_prompt), 4 Codex events | — | no PreToolUse/PostToolUse hooks |
+
+- **Idle CPU** is the daemon's CPU time over the 20 s window as a percentage
+  of wall time, daemon otherwise idle. Active-turn CPU was not measured
+  separately; hook callbacks are synchronous few-ms operations per lifecycle
+  event (4 per turn), not per token.
+- **Network upload overhead**（估算）: each coding event is one batched
+  activity event; the `session.started`/`session.updated` JSON envelopes with
+  coding metadata are ~0.6–1.2 KiB on the wire (see
+  `schemas/v1/examples/session.*.json`). At 4 events per turn this is a few
+  KiB per AI turn, and identical-state refreshes are coalesced to at most one
+  event per minute per session.
+- **Concurrency**: measurements above are single-daemon, idle workspaces.
+  Multiple concurrent AI sessions share the same observer tick
+  (`coding.poll_seconds=10`); per-session cost is one row update + at most one
+  coalesced event per minute, not one polling loop per session.
+- Small-sample caveat: these are single-run, idle-machine numbers on one
+  macOS arm64 machine; they establish order of magnitude only, not tight
+  bounds.
 
 CPU deltas at idle are near measurement noise; both configurations stayed well
 under the 0.5 % idle target. Hook callback overhead is a few milliseconds per

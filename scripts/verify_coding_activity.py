@@ -43,6 +43,7 @@ import threading
 import time
 import urllib.error
 import urllib.request
+import uuid
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
@@ -315,6 +316,33 @@ def now_iso() -> str:
     return dt.datetime.now(dt.timezone.utc).isoformat()
 
 
+class ScenarioBlocked(Exception):
+    """Raised by a scenario that cannot run in the current mode (e.g.
+    --no-model): reported as BLOCKED, not FAIL."""
+
+
+class SimProc:
+    """Minimal process-like handle for `--no-model` simulated tool turns."""
+
+    def __init__(self, thread: threading.Thread, record: dict):
+        self._thread = thread
+        self._record = record
+        self.returncode = None
+
+    def poll(self):
+        if self._thread.is_alive():
+            return None
+        if self.returncode is None:
+            self.returncode = 1 if self._record.get("error") else 0
+        return self.returncode
+
+    def wait(self, timeout=None):
+        self._thread.join(timeout)
+        if not self._thread.is_alive() and self.returncode is None:
+            self.returncode = 1 if self._record.get("error") else 0
+        return self.returncode
+
+
 class LiveHarness:
     def __init__(self, args):
         self.args = args
@@ -350,6 +378,7 @@ class LiveHarness:
         self.beta = self.projects / "beta"
         self.seen_native_ids: set[str] = set()
         self.tools = {"claude": "", "codex": ""}
+        self.no_model = bool(getattr(args, "no_model", False))
 
     # -- environment ------------------------------------------------------
     def base_env(self, extra: dict | None = None) -> dict:
@@ -377,7 +406,7 @@ class LiveHarness:
     def codex_env(self) -> dict:
         return self.base_env({"CODEX_HOME": str(self.cx_home), "MOCK_API_KEY": "local-mock-key"})
 
-    def run(self, cmd, env=None, cwd=None, timeout=120):
+    def run(self, cmd, env=None, cwd=None, timeout=120, input=None):
         return subprocess.run(
             [str(c) for c in cmd],
             env=env or self.base_env(),
@@ -385,6 +414,7 @@ class LiveHarness:
             capture_output=True,
             text=True,
             timeout=timeout,
+            input=input,
         )
 
     def mp(self, *args, json_out=True, env=None, timeout=60):
@@ -705,11 +735,61 @@ wire_api = "responses"
         return ids
 
     # -- real tool runners ------------------------------------------------
+    def _hook(self, adapter: str, payload: dict, cwd: Path):
+        """Invoke the same `mypulse hook` entry point the installed hooks use."""
+        cmd = [self.mypulse, "--home", str(self.home), "hook", adapter]
+        return self.run(cmd, env=self.base_env(), cwd=cwd, timeout=30, input=json.dumps(payload))
+
+    def sim_run(self, adapter: str, cwd: Path, resume_native: str | None = None):
+        """Simulate one full tool turn by feeding hook payloads directly.
+
+        Zero model tokens: no Claude Code / Codex process is started, the
+        lifecycle hooks the real tools would deliver are sent instead.
+        """
+        sid = resume_native or f"sim-{adapter}-{uuid.uuid4().hex[:12]}"
+        src = "resume" if resume_native else "startup"
+        self._hook(adapter, {"hook_event_name": "SessionStart", "session_id": sid, "cwd": str(cwd), "source": src}, cwd)
+        self._hook(adapter, {"hook_event_name": "UserPromptSubmit", "session_id": sid, "cwd": str(cwd)}, cwd)
+        self._hook(adapter, {"hook_event_name": "Stop", "session_id": sid, "cwd": str(cwd)}, cwd)
+        self._hook(adapter, {"hook_event_name": "SessionEnd", "session_id": sid, "cwd": str(cwd), "reason": "exit"}, cwd)
+        return subprocess.CompletedProcess([], 0, "OK\n", "")
+
+    def sim_spawn(self, adapter: str, cwd: Path, hold_seconds: float) -> "SimProc":
+        """Background variant of sim_run holding the session open (`hold_seconds`)
+        between prompt submission and turn end."""
+        record: dict = {"sid": None, "error": None}
+
+        def worker():
+            try:
+                sid = f"sim-{adapter}-{uuid.uuid4().hex[:12]}"
+                record["sid"] = sid
+                self._hook(adapter, {"hook_event_name": "SessionStart", "session_id": sid, "cwd": str(cwd)}, cwd)
+                self._hook(adapter, {"hook_event_name": "UserPromptSubmit", "session_id": sid, "cwd": str(cwd)}, cwd)
+                if hold_seconds:
+                    time.sleep(hold_seconds)
+                self._hook(adapter, {"hook_event_name": "Stop", "session_id": sid, "cwd": str(cwd)}, cwd)
+                self._hook(adapter, {"hook_event_name": "SessionEnd", "session_id": sid, "cwd": str(cwd), "reason": "exit"}, cwd)
+            except Exception as e:  # noqa: BLE001 — recorded for diagnostics
+                record["error"] = str(e)
+
+        t = threading.Thread(target=worker, daemon=True)
+        t.start()
+        return SimProc(t, record)
+
     def run_claude(self, cwd: Path, prompt: str = "Reply with exactly: OK", timeout: float = 120, extra=None):
+        if self.no_model:
+            resume = None
+            if extra and "--resume" in extra:
+                idx = extra.index("--resume")
+                if idx + 1 < len(extra):
+                    resume = extra[idx + 1]
+            return self.sim_run("claude-code", cwd, resume_native=resume)
         cmd = ["claude", "-p", prompt, "--output-format", "text"] + (extra or [])
         return self.run(cmd, env=self.claude_env(), cwd=cwd, timeout=timeout)
 
     def spawn_claude(self, cwd: Path, prompt: str):
+        if self.no_model:
+            return self.sim_spawn("claude-code", cwd, hold_seconds=4.0), None
         out = open(self.logs / f"claude-bg-{time.time_ns()}.log", "w")
         proc = subprocess.Popen(
             ["claude", "-p", prompt, "--output-format", "text"],
@@ -722,6 +802,8 @@ wire_api = "responses"
         return proc, out
 
     def run_codex(self, cwd: Path, timeout: float = 120):
+        if self.no_model:
+            return self.sim_run("codex", cwd)
         cmd = [
             "codex",
             "exec",
@@ -734,6 +816,8 @@ wire_api = "responses"
         return self.run(cmd, env=self.codex_env(), cwd=cwd, timeout=timeout)
 
     def spawn_codex(self, cwd: Path):
+        if self.no_model:
+            return self.sim_spawn("codex", cwd, hold_seconds=20.0), None
         out = open(self.logs / f"codex-bg-{time.time_ns()}.log", "w")
         cmd = [
             "codex",
@@ -755,6 +839,13 @@ wire_api = "responses"
         return proc, out
 
     def kill_group(self, proc):
+        if not hasattr(proc, "pid"):
+            # Simulated turn (--no-model): nothing to kill; wait for the worker.
+            try:
+                proc.wait(timeout=10)
+            except Exception:
+                pass
+            return
         try:
             os.killpg(proc.pid, signal.SIGKILL)
         except ProcessLookupError:
@@ -777,6 +868,9 @@ wire_api = "responses"
         try:
             evidence = fn(check) or {}
             status = "PASS"
+        except ScenarioBlocked as e:
+            status = "BLOCKED"
+            evidence = {"reason": str(e)}
         except Exception as e:  # noqa: BLE001
             status = "FAIL"
             evidence = {"error": str(e)}
@@ -806,9 +900,21 @@ wire_api = "responses"
             self.tools[tool] = (proc.stdout or proc.stderr).strip().splitlines()[0] if proc.returncode == 0 else "unknown"
         self.results["versions"] = self.tools
         self.results["backend_note"] = (
-            "Claude Code: real installed binary against the developer's configured model endpoint. "
-            "Codex: real installed binary + real hooks against a local scripted OpenAI Responses-compatible endpoint "
-            "because the local ChatGPT plan hit its usage limit; no Codex conversation content was sent anywhere."
+            (
+                "--no-model mode: NO Claude Code / Codex model tokens consumed. "
+                "Tool turns are simulated by feeding the exact hook payloads the "
+                "real tools deliver to the same `mypulse hook` entry point; the "
+                "real-tool run (Claude Code real model turns, Codex real binary "
+                "+ hooks with a local scripted endpoint) is archived in "
+                "docs/verification/coding-activity/results.json. abnormal_exit "
+                "requires a real process and is BLOCKED here."
+            )
+            if self.no_model
+            else (
+                "Claude Code: real installed binary against the developer's configured model endpoint. "
+                "Codex: real installed binary + real hooks against a local scripted OpenAI Responses-compatible endpoint "
+                "because the local ChatGPT plan hit its usage limit; no Codex conversation content was sent anywhere."
+            )
         )
 
         # Seed tracked native ids with any pre-existing sessions.
@@ -1173,6 +1279,15 @@ wire_api = "responses"
         return None
 
     def sc_abnormal_exit(self, check):
+        if self.no_model:
+            # Abnormal-exit detection needs a real tool process that is
+            # SIGKILLed mid-turn; simulated hooks have no process to kill.
+            # This scenario is covered by the archived real-tool run in
+            # docs/verification/coding-activity/ (results.json).
+            raise ScenarioBlocked(
+                "no-model mode: requires killing a real Claude/Codex process; "
+                "covered by the archived real-tool evidence"
+            )
         c_before = self.new_native_ids("claude-code")
         x_before = self.new_native_ids("codex")
         self.mock.set_delay(45)
@@ -1272,7 +1387,8 @@ wire_api = "responses"
             check("recovered without duplicate session", len(rows) == 1 and rows[0]["session_id"] == before_id, [(r["session_id"], r["status"]) for r in rows])
             check("recovered session still open", rows[0]["status"] == "active", rows[0]["status"])
             proc.wait(timeout=40)
-            out.close()
+            if out:
+                out.close()
         finally:
             self.mock.set_delay(0)
             if proc.poll() is None:
@@ -1520,6 +1636,15 @@ def main():
     ap.add_argument("--bin-dir", default=str(ROOT / "target" / "release"))
     ap.add_argument("--output", default="")
     ap.add_argument("--scenarios", default="all", choices=["all", "core", "control"])
+    ap.add_argument(
+        "--no-model",
+        action="store_true",
+        help="Do not start real Claude Code / Codex model turns (zero token "
+        "consumption). Hook lifecycles are driven by feeding synthetic hook "
+        "payloads to the same `mypulse hook` entry point the real tools "
+        "invoke; scenarios that require killing a real tool process are "
+        "reported BLOCKED instead of silently faked.",
+    )
     ap.add_argument("--keep", action="store_true")
     ap.add_argument("--strict", action="store_true")
     args = ap.parse_args()
@@ -1530,7 +1655,13 @@ def main():
     finally:
         h.close()
         out_dir = Path(args.output) if args.output else None
+        out_file = None
         if out_dir:
+            if out_dir.suffix == ".json":
+                # Allow an explicit results file path (e.g. a no-model run
+                # archived next to, not over, the real-tool evidence).
+                out_file = out_dir
+                out_dir = out_dir.parent
             ensure_dir(out_dir)
             # Redact machine-specific absolute paths from archived evidence.
             raw = json.dumps(h.results, ensure_ascii=False, default=lambda o: sorted(o) if isinstance(o, set) else str(o))
@@ -1540,7 +1671,7 @@ def main():
                 (str(Path.home()), "<home>"),
             ):
                 raw = raw.replace(needle, placeholder)
-            (out_dir / "results.json").write_text(json.dumps(json.loads(raw), indent=2, ensure_ascii=False))
+            (out_file or out_dir / "results.json").write_text(json.dumps(json.loads(raw), indent=2, ensure_ascii=False))
             for log in h.logs.glob("*"):
                 try:
                     shutil.copy2(log, out_dir / log.name)

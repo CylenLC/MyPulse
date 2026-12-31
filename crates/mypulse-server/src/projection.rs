@@ -1169,6 +1169,43 @@ pub fn ingest_event(
 
     let draft = apply_event_tx(&tx, member_id, device_id, event, now)?;
 
+    // Trusted repository attribution for activity/timeline items and stream
+    // updates on session events: resolve through the projected workspace
+    // bound to the event, then through the device's clone mapping; only fall
+    // back to the client-supplied repository id when the server has no
+    // projected identity yet. Otherwise AI coding metadata (branch names,
+    // summaries) could be attached to a wider-visible project by claiming a
+    // repository id in the event envelope.
+    let is_session_event = matches!(
+        event.body,
+        EventBody::SessionStarted(_)
+            | EventBody::SessionUpdated(_)
+            | EventBody::SessionBlocked(_)
+            | EventBody::SessionCompleted(_)
+    );
+    let activity_repo_id = if is_session_event {
+        event
+            .workspace_id
+            .as_deref()
+            .and_then(|ws| get_workspace(&tx, ws).ok().flatten())
+            .map(|w| w.repository_id)
+            .or_else(|| {
+                event.local_repository_id.as_deref().and_then(|local| {
+                    tx.query_row(
+                        "SELECT repository_id FROM repo_local WHERE device_id=?1 AND local_repository_id=?2",
+                        params![device_id, local],
+                        |r| r.get::<_, String>(0),
+                    )
+                    .optional()
+                    .ok()
+                    .flatten()
+                })
+            })
+            .or_else(|| event.repository_id.clone())
+    } else {
+        event.repository_id.clone()
+    };
+
     let mut activity: Option<ActivityItem> = None;
     if let Some(d) = &draft {
         activity = Some(record_activity(
@@ -1176,7 +1213,7 @@ pub fn ingest_event(
             d,
             Some(&event.event_id.to_string()),
             Some(member_id),
-            event.repository_id.as_deref(),
+            activity_repo_id.as_deref(),
             event.workspace_id.as_deref(),
             event.session_id.as_deref(),
             event_type.as_str(),
@@ -1188,12 +1225,12 @@ pub fn ingest_event(
     let update = record_stream(
         &tx,
         Some(member_id),
-        event.repository_id.as_deref(),
+        activity_repo_id.as_deref(),
         StreamUpdate {
             cursor: 0,
             kind: event_kind(event_type).to_string(),
             event_type: event_type.as_str().to_string(),
-            repository_id: event.repository_id.clone(),
+            repository_id: activity_repo_id.clone(),
             workspace_id: event.workspace_id.clone(),
             session_id: event.session_id.clone(),
             member_id: Some(member_id.to_string()),
@@ -1814,9 +1851,24 @@ fn apply_event_tx(
             let Some(sid) = event.session_id.clone() else {
                 return Ok(None);
             };
-            let effective_repo = match event.repository_id.as_deref() {
-                Some(r) => Some(effective_repository_id(tx, event, r)?),
-                None => None,
+            // Resolve the repository through the projected workspace when the
+            // event is bound to one: the workspace's repository is the
+            // server-trusted clone identity (discovery/migration already
+            // passed the private-visibility checks). Only fall back to the
+            // clone mapping / client-supplied repository id when no projected
+            // workspace exists yet. This mirrors the snapshot path and keeps
+            // AI coding metadata (branch, summary) from being attached to a
+            // wider-visible project.
+            let effective_repo = match event
+                .workspace_id
+                .as_deref()
+                .and_then(|ws| get_workspace(tx, ws).ok().flatten())
+            {
+                Some(w) => Some(w.repository_id),
+                None => match event.repository_id.as_deref() {
+                    Some(r) => Some(effective_repository_id(tx, event, r)?),
+                    None => None,
+                },
             };
             let existing = get_session(tx, &sid)?;
             let mut row = match existing {

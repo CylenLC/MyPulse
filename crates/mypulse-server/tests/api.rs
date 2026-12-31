@@ -2774,6 +2774,7 @@ fn coding_meta(
     }
 }
 
+#[allow(clippy::too_many_arguments)]
 fn coding_session_event(
     dev: Uuid,
     seq: u64,
@@ -2822,8 +2823,14 @@ async fn device_presence_distinguishes_ai_coding_states_from_user_work() {
 
     // 1. Only an active AI session -> working.
     let active = coding_session_event(
-        dev, 2, at(20), "sess_ai_1", "started",
-        CodingActivityState::Active, StateEvidence::Observed, "hook_prompt_submitted",
+        dev,
+        2,
+        at(20),
+        "sess_ai_1",
+        "started",
+        CodingActivityState::Active,
+        StateEvidence::Observed,
+        "hook_prompt_submitted",
     );
     let (_, body) = post_batch(&s, &m.token, &[active]).await;
     assert_eq!(body["results"][0]["status"], "accepted", "{body}");
@@ -2831,15 +2838,29 @@ async fn device_presence_distinguishes_ai_coding_states_from_user_work() {
 
     // 2. Only an idle AI session -> idle (AI idle does NOT mean the user works).
     let idle = coding_session_event(
-        dev, 3, at(30), "sess_ai_1", "updated",
-        CodingActivityState::Idle, StateEvidence::Inferred, "registry_status_idle",
+        dev,
+        3,
+        at(30),
+        "sess_ai_1",
+        "updated",
+        CodingActivityState::Idle,
+        StateEvidence::Inferred,
+        "registry_status_idle",
     );
     let (_, body) = post_batch(&s, &m.token, &[idle]).await;
     assert_eq!(body["results"][0]["status"], "accepted", "{body}");
     assert_eq!(presence_of(&s, &m.token, dev).await, "idle");
 
     // 3. AI idle but the user is working (plain, non-coding session) -> working.
-    let user_work = session_started(dev, 4, at(40), "repo_p", "ws_p", "sess_user", Some("manual fixes"));
+    let user_work = session_started(
+        dev,
+        4,
+        at(40),
+        "repo_p",
+        "ws_p",
+        "sess_user",
+        Some("manual fixes"),
+    );
     let (_, body) = post_batch(&s, &m.token, &[user_work]).await;
     assert_eq!(body["results"][0]["status"], "accepted", "{body}");
     assert_eq!(presence_of(&s, &m.token, dev).await, "working");
@@ -2849,7 +2870,10 @@ async fn device_presence_distinguishes_ai_coding_states_from_user_work() {
     done.updated_at = Some(at(45));
     done.ended_at = Some(at(45));
     let user_done = make_event(
-        dev, 5, at(45), EventSource::ClaudeCode,
+        dev,
+        5,
+        at(45),
+        EventSource::ClaudeCode,
         ctx(Some("repo_p"), Some("ws_p"), Some("sess_user")),
         EventBody::SessionCompleted(done),
     );
@@ -2859,16 +2883,28 @@ async fn device_presence_distinguishes_ai_coding_states_from_user_work() {
 
     // 4. Multiple AI sessions: at least one active -> working.
     let second_active = coding_session_event(
-        dev, 6, at(50), "sess_ai_2", "started",
-        CodingActivityState::Active, StateEvidence::Observed, "hook_prompt_submitted",
+        dev,
+        6,
+        at(50),
+        "sess_ai_2",
+        "started",
+        CodingActivityState::Active,
+        StateEvidence::Observed,
+        "hook_prompt_submitted",
     );
     let (_, body) = post_batch(&s, &m.token, &[second_active]).await;
     assert_eq!(body["results"][0]["status"], "accepted", "{body}");
     assert_eq!(presence_of(&s, &m.token, dev).await, "working");
     // Both sessions idle again -> idle.
     let second_idle = coding_session_event(
-        dev, 7, at(55), "sess_ai_2", "updated",
-        CodingActivityState::Idle, StateEvidence::Observed, "hook_turn_stopped",
+        dev,
+        7,
+        at(55),
+        "sess_ai_2",
+        "updated",
+        CodingActivityState::Idle,
+        StateEvidence::Observed,
+        "hook_turn_stopped",
     );
     let (_, body) = post_batch(&s, &m.token, &[second_idle]).await;
     assert_eq!(body["results"][0]["status"], "accepted", "{body}");
@@ -2877,8 +2913,14 @@ async fn device_presence_distinguishes_ai_coding_states_from_user_work() {
     // 5. All AI sessions completed, no other work -> idle. Completed is only
     //    produced from explicit end evidence (hook_session_end).
     let completed = coding_session_event(
-        dev, 8, at(60), "sess_ai_2", "updated",
-        CodingActivityState::Completed, StateEvidence::Observed, "hook_session_end",
+        dev,
+        8,
+        at(60),
+        "sess_ai_2",
+        "updated",
+        CodingActivityState::Completed,
+        StateEvidence::Observed,
+        "hook_session_end",
     );
     let (_, body) = post_batch(&s, &m.token, &[completed]).await;
     assert_eq!(body["results"][0]["status"], "accepted", "{body}");
@@ -2891,8 +2933,14 @@ async fn device_presence_distinguishes_ai_coding_states_from_user_work() {
     assert_eq!(presence_of(&s, &m.token, dev).await, "stopped");
     // Even a fresh active AI session must not resurrect a stopped device.
     let after_stop = coding_session_event(
-        dev, 10, at(80), "sess_ai_3", "started",
-        CodingActivityState::Active, StateEvidence::Observed, "hook_prompt_submitted",
+        dev,
+        10,
+        at(80),
+        "sess_ai_3",
+        "started",
+        CodingActivityState::Active,
+        StateEvidence::Observed,
+        "hook_prompt_submitted",
     );
     let (_, body) = post_batch(&s, &m.token, &[after_stop]).await;
     assert_eq!(body["results"][0]["status"], "accepted", "{body}");
@@ -3655,6 +3703,225 @@ async fn migration_and_snapshot_cannot_widen_private_repository_into_existing_te
         .find(|r| r["repository_id"] == "repo_old")
         .unwrap();
     assert_eq!(old_repo["visibility"], "private");
+}
+
+/// AI coding sessions must follow the same trusted identity mapping as plain
+/// sessions: a delayed coding event (or a snapshot) that claims a migrated
+/// repository id cannot attach AI metadata (tool, branch, activity summary)
+/// to a wider-visible project, and other members can never read the private
+/// project's AI sessions.
+#[tokio::test]
+async fn coding_sessions_follow_trusted_identity_and_acl_after_migration() {
+    let s = start_server().await;
+    let alice = new_member_device(&s, "Alice", "alice", None, "alice-dev").await;
+    let bob = new_member_device(&s, "Bob", "bob", None, "bob-dev").await;
+    let ad = alice.device_id;
+    let bd = bob.device_id;
+
+    // Bob owns an existing team project `repo_new`.
+    let (_, body) = post_batch(
+        &s,
+        &bob.token,
+        &[
+            repo_discovered(bd, 1, at(1), "repo_new", "lr_bob", "new-name"),
+            worktree_discovered(bd, 2, at(2), "repo_new", "ws_bob", "main"),
+        ],
+    )
+    .await;
+    assert!(body["results"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .all(|r| r["status"] == "accepted"));
+
+    // Alice owns a private project `repo_old` with a workspace.
+    let (_, body) = post_batch(
+        &s,
+        &alice.token,
+        &[
+            repo_discovered(ad, 1, at(1), "repo_old", "lr_local", "old-name"),
+            worktree_discovered(ad, 2, at(2), "repo_old", "ws_alice", "feat/secret"),
+        ],
+    )
+    .await;
+    assert!(body["results"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .all(|r| r["status"] == "accepted"));
+    let (status, _) = patch_visibility(&s, &alice.token, "repo_old", "private").await;
+    assert_eq!(status, StatusCode::OK);
+
+    // Migration into Bob's team project is refused server-side: the clone
+    // stays on the protected old identity.
+    let migrated = repo_migrated(ad, 3, at(3), "repo_new", "repo_old", "new-name");
+    let new_wt = worktree_discovered(ad, 4, at(4), "repo_new", "ws_alice", "feat/secret");
+    let (_, body) = post_batch(&s, &alice.token, &[migrated, new_wt]).await;
+    assert!(body["results"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .all(|r| r["status"] == "accepted"));
+
+    // Delayed coding event: the daemon already re-associated locally and
+    // claims `repo_new`, but carries the stable local_repository_id. The
+    // server must resolve it through its own clone mapping back to
+    // `repo_old` — the AI session (branch + summary) stays private.
+    let mut payload = session_payload(None, None, Some(SessionStatus::Active));
+    payload.source = EventSource::ClaudeCode;
+    payload.coding = Some(CodingSessionMeta {
+        tool: CodingTool::ClaudeCode,
+        activity_state: Some(CodingActivityState::Active),
+        state_evidence: Some(StateEvidence::Observed),
+        state_reason: Some("hook_prompt_submitted".into()),
+        confidence: Some(Confidence::High),
+        activity_source: Some("claude-code.hooks".into()),
+        activity_summary: Some("正在项目 old-name 的 feat/secret 分支使用 Claude Code 开发".into()),
+        ..coding_meta(
+            CodingActivityState::Active,
+            StateEvidence::Observed,
+            "hook_prompt_submitted",
+            at(5),
+        )
+    });
+    payload.updated_at = Some(at(5));
+    let delayed = make_event(
+        ad,
+        5,
+        at(5),
+        EventSource::ClaudeCode,
+        ctx(Some("repo_new"), Some("ws_alice"), Some("sess_ai_secret")),
+        EventBody::SessionStarted(payload),
+    );
+    let (_, body) = post_batch(&s, &alice.token, &[delayed]).await;
+    assert_eq!(body["results"][0]["status"], "accepted", "{body}");
+
+    let (_, bob_state) = get_json(&s, "/api/v1/mypulse/state", Some(&bob.token)).await;
+    let bob_text = bob_state.to_string();
+    assert!(
+        !bob_text.contains("sess_ai_secret")
+            && !bob_text.contains("feat/secret")
+            && !bob_text.contains("old-name")
+            && !bob_text.contains("ws_alice"),
+        "delayed coding event leaked into team project: {bob_text}"
+    );
+    let (_, alice_state) = get_json(&s, "/api/v1/mypulse/state", Some(&alice.token)).await;
+    let sess = alice_state["sessions"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|x| x["session_id"] == "sess_ai_secret")
+        .expect("coding session kept under private project");
+    assert_eq!(sess["repository_id"], "repo_old");
+    assert_eq!(sess["coding"]["tool"], "claude-code");
+    assert_eq!(sess["coding"]["activity_state"], "active");
+
+    // Snapshot carrying an AI coding session bound to the workspace: the
+    // repository is resolved through the projected workspace (repo_old), not
+    // the client-claimed one.
+    let snapshot = DeviceStateSnapshotPayload {
+        device: DeviceDescriptor {
+            name: "alice-dev".into(),
+            os: "macos".into(),
+            arch: "aarch64".into(),
+            agent_version: "0.1.0".into(),
+        },
+        paused: false,
+        repositories: vec![RepositoryDescriptor {
+            local_repository_id: "lr_local".into(),
+            repository_id: "repo_new".into(),
+            name: "new-name".into(),
+            canonical_remote: Some("github.com/acme/new-name".into()),
+            host: Some("github.com".into()),
+            owner: Some("acme".into()),
+            has_remote: true,
+            worktree_count: 1,
+        }],
+        workspaces: vec![WorktreeSnapshot {
+            workspace_id: "ws_alice".into(),
+            local_repository_id: "lr_local".into(),
+            branch: Some("feat/secret".into()),
+            head_commit: None,
+            detached: false,
+            is_main: true,
+            ahead: None,
+            behind: None,
+            modified_files: 0,
+            staged_files: 0,
+            untracked_files: 0,
+            added_lines: 0,
+            deleted_lines: 0,
+            has_uncommitted_changes: false,
+            changed_files: vec![],
+            last_activity_at: Some(at(50)),
+            outside_authorized_roots: false,
+            active: true,
+        }],
+        sessions: vec![WorkSession {
+            session_id: "sess_ai_snapshot".into(),
+            workspace_id: Some("ws_alice".into()),
+            repository_id: Some("repo_new".into()),
+            member_id: None,
+            device_id: None,
+            source: EventSource::ClaudeCode,
+            objective: None,
+            current_step: None,
+            status: SessionStatus::Active,
+            latest_summary: None,
+            blockers: vec![],
+            related_issue: None,
+            related_pr: None,
+            test_status: None,
+            coding: Some(CodingSessionMeta {
+                tool: CodingTool::Codex,
+                activity_state: Some(CodingActivityState::Idle),
+                state_evidence: Some(StateEvidence::Inferred),
+                state_reason: Some("registry_status_idle".into()),
+                confidence: Some(Confidence::Medium),
+                activity_source: Some("codex.rollout-metadata".into()),
+                activity_summary: Some("Codex 会话空闲 · feat/secret".into()),
+                ..coding_meta(
+                    CodingActivityState::Idle,
+                    StateEvidence::Inferred,
+                    "registry_status_idle",
+                    at(50),
+                )
+            }),
+            started_at: at(49),
+            updated_at: at(50),
+            ended_at: None,
+        }],
+        generated_at: at(50),
+        generation: None,
+    };
+    let resp = s
+        .http
+        .post(s.url("/api/v1/mypulse/snapshots"))
+        .bearer_auth(&alice.token)
+        .json(&SnapshotRequest {
+            schema_version: SCHEMA_VERSION,
+            snapshot,
+        })
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(resp.status(), StatusCode::OK);
+    let (_, bob_state) = get_json(&s, "/api/v1/mypulse/state", Some(&bob.token)).await;
+    let bob_text = bob_state.to_string();
+    assert!(
+        !bob_text.contains("sess_ai_snapshot") && !bob_text.contains("Codex 会话空闲"),
+        "snapshot coding session leaked into team project: {bob_text}"
+    );
+    let (_, alice_state) = get_json(&s, "/api/v1/mypulse/state", Some(&alice.token)).await;
+    let sess = alice_state["sessions"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|x| x["session_id"] == "sess_ai_snapshot")
+        .expect("snapshot coding session retained");
+    assert_eq!(sess["repository_id"], "repo_old");
+    assert_eq!(sess["coding"]["tool"], "codex");
+    assert_eq!(sess["coding"]["activity_state"], "idle");
 }
 
 #[tokio::test]

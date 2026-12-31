@@ -397,6 +397,86 @@ async fn parallel_tools_and_multiple_worktrees_stay_distinct() {
     );
 }
 
+/// One synthetic hook payload carrying every class of sensitive field. The
+/// full local chain (adapter → coding aggregator → session store → outbox)
+/// must stay metadata-only: no prompt text, assistant replies, API keys,
+/// environment variables, shell commands or source code ever reach the event
+/// stream that is uploaded to the server.
+#[tokio::test]
+async fn hook_payload_with_synthetic_secrets_stays_metadata_only() {
+    let env = make_env(|_| {});
+    let repo = setup_repo(&env, "secrets-lab").await;
+    discover_full(&env.rt).await;
+
+    const SECRET_MARKERS: [&str; 8] = [
+        "sk-live-9f8e7d6c5b4a3210feed",
+        "ghp_ZZZsyntheticToken123456",
+        "MY_SECRET_ENV_VAR=super-secret-value",
+        "DROP TABLE users; --",
+        "secret-prompt-body-12345",
+        "secret-assistant-reply-67890",
+        "fn synthetic_source_snippet() -> u8 { 42 }",
+        "secret-shell-command-echo",
+    ];
+
+    let payloads = [
+        serde_json::json!({
+            "hook_event_name": "UserPromptSubmit",
+            "session_id": "cc-secrets",
+            "cwd": repo.to_string_lossy(),
+            "prompt": "secret-prompt-body-12345",
+            "env": {"MY_SECRET_ENV_VAR": "super-secret-value"},
+            "api_key": "sk-live-9f8e7d6c5b4a3210feed",
+            "command": "secret-shell-command-echo",
+            "source": "fn synthetic_source_snippet() -> u8 { 42 }"
+        }),
+        serde_json::json!({
+            "hook_event_name": "Stop",
+            "session_id": "cc-secrets",
+            "cwd": repo.to_string_lossy(),
+            "last_assistant_message": "secret-assistant-reply-67890",
+            "transcript_path": "/Users/nobody/.claude/secret-transcript.jsonl",
+            "sql": "DROP TABLE users; --",
+            "token": "ghp_ZZZsyntheticToken123456"
+        }),
+    ];
+    for payload in &payloads {
+        adapters::run_adapter(
+            &env.rt,
+            "claude-code",
+            AdapterInput {
+                payload: payload.clone(),
+                ..Default::default()
+            },
+        )
+        .await
+        .unwrap();
+    }
+
+    // Outbox (what would be uploaded) and the local session store must be
+    // free of every synthetic secret.
+    let outbox = serde_json::to_string(&outbox_events(&env.store)).unwrap();
+    let sessions = format!("{:?}", env.store.list_sessions(true).unwrap());
+    for marker in SECRET_MARKERS {
+        assert!(!outbox.contains(marker), "outbox leaked {marker}: {outbox}");
+        assert!(
+            !sessions.contains(marker),
+            "session store leaked {marker}: {sessions}"
+        );
+    }
+    // The aggregation still worked: one coding session with observed states.
+    let sessions = env.store.list_sessions(true).unwrap();
+    assert_eq!(sessions.len(), 1);
+    let meta = sessions[0].coding.as_ref().expect("coding meta present");
+    assert_eq!(meta.tool, CodingTool::ClaudeCode);
+    assert_eq!(meta.activity_state, Some(CodingActivityState::Idle));
+    // Absolute local paths must not travel either.
+    assert!(
+        !outbox.contains(&repo.to_string_lossy().to_string()),
+        "outbox leaked absolute repo path"
+    );
+}
+
 #[tokio::test]
 async fn provider_toggle_project_switch_and_ignore_rules() {
     let env = make_env(|c| {
