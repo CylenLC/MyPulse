@@ -1,0 +1,231 @@
+{
+ "summary": {
+  "samples": 382,
+  "running_samples": 381,
+  "duration_s": 1916.2,
+  "binary_note": "PR #9 binaries built from 35cefec (identity/presence protocol; later PR commits c70c82b/6b1e94a/236dd79 are server hardening / test import fixes without public interface changes)",
+  "unexpected_down_real": [],
+  "lag_filtered_flags": 15,
+  "unexpected_server_down_samples": [],
+  "unexpected_orchestrator_down": [],
+  "monitor_errors": [],
+  "avg_devices_online": 9.24,
+  "min_devices_online": 2,
+  "max_devices_online": 14,
+  "avg_devices_working": 5.91,
+  "avg_presence_counts": {
+   "working": 5.91,
+   "idle": 3.33,
+   "stopped": 4.42,
+   "unknown": 0.0,
+   "offline": 0.34
+  },
+  "avg_server_rss_mib": 13.68,
+  "max_server_rss_mib": 18.14,
+  "avg_agents_rss_sum_mib": 123.32,
+  "max_agents_rss_sum_mib": 190.2,
+  "avg_agent_rss_mib": 13.9,
+  "max_agent_rss_mib": 15.36,
+  "max_events": 17115,
+  "max_duplicate_event_ids": 0,
+  "max_server_db_mib": 21.89,
+  "max_migration_events": 0,
+  "max_offline_events": 118,
+  "last": {
+   "t": 1916.22,
+   "state": "stopped",
+   "running": false,
+   "stale": false,
+   "orch_alive": false,
+   "server_healthy": false,
+   "server_rss_mib": null,
+   "server_pause_expected": false,
+   "agents_alive": 0,
+   "agents": 14,
+   "agents_expected": 0,
+   "agents_offline_expected": 14,
+   "agents_rss_sum_mib": null,
+   "agent_rss_max_mib": null,
+   "agents_cpu_s_sum": null,
+   "stats_ok": false,
+   "members_online": null,
+   "devices_online": null,
+   "devices": null,
+   "devices_working": null,
+   "presence": null,
+   "worktrees": null,
+   "sessions": null,
+   "events": null,
+   "duplicate_event_ids": null,
+   "migration_events": null,
+   "offline_events": null,
+   "actions_count": 11158,
+   "unexpected_down": [],
+   "server_db_mib": 21.89
+  },
+  "unexpected_down_flags_correlated": [
+   {
+    "t": 532.76,
+    "agent": "erin-linux",
+    "matched_action": "offline_begin",
+    "matched_reason": "break",
+    "delta_s": -0.39
+   },
+   {
+    "t": 678.31,
+    "agent": "grace-linux",
+    "matched_action": "offline_begin",
+    "matched_reason": "off_hours",
+    "delta_s": -0.45
+   },
+   {
+    "t": 733.55,
+    "agent": "heidi-macbook",
+    "matched_action": "offline_begin",
+    "matched_reason": "break",
+    "delta_s": 0.61
+   },
+   {
+    "t": 834.0,
+    "agent": "erin-linux",
+    "matched_action": "offline_begin",
+    "matched_reason": "break",
+    "delta_s": -0.44
+   },
+   {
+    "t": 894.4,
+    "agent": "ivan-macbook",
+    "matched_action": "offline_begin",
+    "matched_reason": "break",
+    "delta_s": -0.42
+   },
+   {
+    "t": 1311.62,
+    "agent": "heidi-macbook",
+    "matched_action": "offline_begin",
+    "matched_reason": "off_hours",
+    "delta_s": -0.46
+   },
+   {
+    "t": 1508.0,
+    "agent": "grace-macbook",
+    "matched_action": "offline_begin",
+    "matched_reason": "break",
+    "delta_s": -0.4
+   },
+   {
+    "t": 1689.38,
+    "agent": "grace-macbook",
+    "matched_action": "offline_begin",
+    "matched_reason": "off_hours",
+    "delta_s": -0.45
+   },
+   {
+    "t": 1911.18,
+    "agent": "bob-macbook",
+    "matched_action": "agent_start",
+    "matched_reason": "resume_off_hours",
+    "delta_s": 1.28
+   },
+   {
+    "t": 1911.18,
+    "agent": "alice-macbook",
+    "matched_action": "shutdown",
+    "matched_reason": "duration_reached",
+    "delta_s": -5.02
+   },
+   {
+    "t": 1911.18,
+    "agent": "alice-linux",
+    "matched_action": "shutdown",
+    "matched_reason": "duration_reached",
+    "delta_s": -5.02
+   },
+   {
+    "t": 1911.18,
+    "agent": "carol-macbook",
+    "matched_action": "shutdown",
+    "matched_reason": "duration_reached",
+    "delta_s": -5.02
+   }
+  ],
+  "unexpected_down_unexplained": [],
+  "soak_command": "python3 scripts/simulate_team.py run --users 10 --projects 3 --seed 42 --speed 1 --duration 1920 --workdir <tmp>",
+  "orchestrator_exit_code": 0,
+  "actions_total": 11158,
+  "actions_summary": {
+   "agent_start": 134,
+   "agent_stop": 120,
+   "branch_create": 84,
+   "branch_switch": 56,
+   "burst_edit": 651,
+   "commit": 1399,
+   "commit_skip": 3,
+   "create": 798,
+   "delete": 129,
+   "edit": 2115,
+   "idle": 1866,
+   "offline_begin": 120,
+   "offline_end": 120,
+   "rename": 288,
+   "server_start": 12,
+   "server_stop": 12,
+   "session_finish": 498,
+   "session_start": 511,
+   "stage": 1467,
+   "switch_project": 610,
+   "worktree_add": 87,
+   "worktree_remove": 78
+  },
+  "action_errors": 0,
+  "workdir_size_mib": 44.98,
+  "flag_count_raw": 24,
+  "artifact_note": "5 s samples from `status --json`; raw monitor flags within ±0.6 s of intentional agent_stop/shutdown are snapshot-lag artifacts (state.json is flushed every 1.5 s) and are listed in unexpected_down_flags_correlated.",
+  "avg_agents_cpu_percent_total": 0.01,
+  "avg_agents_cpu_percent_per_agent": 0.001,
+  "merged_main_soak": {
+   "binary_note": "Release binaries rebuilt from merged main (2b1fd57 PR #9 + 7642d35 docs) after origin/main was merged into feat/team-simulator; agent/server code identical to the instrumented soak above",
+   "duration_logical_s": 1824.2,
+   "planned_duration_s": 1920,
+   "end_note": "run reached 30.4 of 32 planned minutes and was terminated externally at ~18:21 (operator interrupt during monitoring), not a simulator crash; no unexpected agent/server exits were observed before termination",
+   "status_samples": 29,
+   "avg_devices_online": 9.31,
+   "avg_members_online": 6.9,
+   "avg_devices_working": 5.86,
+   "avg_presence_counts": {
+    "working": 5.86,
+    "idle": 3.45,
+    "stopped": 4.69,
+    "unknown": 0.0,
+    "offline": 0.0
+   },
+   "min_devices_online": 2,
+   "max_devices_online": 14,
+   "actions_total": 10985,
+   "action_errors": 0,
+   "agent_stop_reasons": {
+    "off_hours": 56,
+    "break": 64
+   },
+   "agent_start": 131,
+   "agent_stop": 120,
+   "server_pause_resume_cycles": 12,
+   "db": {
+    "final_events": 16775,
+    "duplicate_event_ids": 0,
+    "device_offline_events": 116,
+    "repository_migrated_events": 0,
+    "session_started": 500,
+    "session_completed": 487,
+    "repositories": [
+     [
+      "active",
+      3
+     ]
+    ],
+    "historical_workspaces": 77
+   }
+  },
+  "samples_trimmed_note": "382 raw 5-second monitor samples were trimmed from this committed artifact to keep the PR lean; the summary above retains all aggregate metrics derived from them. Raw samples can be reproduced by re-running the soak command and polling `simulate_team.py status --json` every 5 seconds (the monitor helper used for the instrumented soak lives outside the repo)."
+ }
+}

@@ -1,0 +1,66 @@
+{
+  "name": "tiny-collab",
+  "seed": 7,
+  "projects": [
+    {
+      "name": "atlas",
+      "template": "python",
+      "description": "团队协作后端服务",
+      "remote": "https://github.com/mypulse-sim/atlas.git",
+      "worktrees": [
+        {"device": "alice-macbook", "project": "atlas", "branch": "feat/export", "slug": "export"}
+      ]
+    },
+    {
+      "name": "orbit",
+      "template": "typescript",
+      "description": "团队动态看板前端",
+      "remote": "https://github.com/mypulse-sim/orbit.git"
+    }
+  ],
+  "users": [
+    {
+      "handle": "alice",
+      "name": "Alice Chen",
+      "activity": 1.1,
+      "pace": [3.0, 7.0],
+      "idle": [1.5, 4.5],
+      "work_hours": [6, 23],
+      "work_phase": 0.5,
+      "preferred_project": "atlas",
+      "offline_prob": 0.05,
+      "devices": [
+        {
+          "label": "macbook",
+          "projects": [
+            {"project": "atlas", "branch": "feat/auth"},
+            {"project": "orbit", "branch": "feat/board"}
+          ]
+        },
+        {
+          "label": "linux",
+          "projects": [
+            {"project": "orbit", "branch": "docs/guide"}
+          ]
+        }
+      ]
+    },
+    {
+      "handle": "bob",
+      "name": "Bob Li",
+      "activity": 0.9,
+      "work_hours": [5, 23],
+      "work_phase": 0.45,
+      "preferred_project": "atlas",
+      "offline_prob": 0.06,
+      "devices": [
+        {
+          "label": "macbook",
+          "projects": [
+            {"project": "atlas", "branch": "fix/sync"}
+          ]
+        }
+      ]
+    }
+  ]
+}
