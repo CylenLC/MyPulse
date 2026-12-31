@@ -26,10 +26,12 @@ pub fn test_runtime(
         std::time::Duration::from_secs(config.discovery.git_timeout_seconds.max(1)),
         config.discovery.max_concurrent_git.max(1),
     );
+    let generation = store.next_presence_generation().unwrap_or(1);
     runtime::WorkspaceRuntime::new(
         std::sync::Arc::new(config),
         store,
         runner,
         chrono::Utc::now(),
+        generation,
     )
 }

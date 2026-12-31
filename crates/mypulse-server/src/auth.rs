@@ -29,7 +29,7 @@ fn random_hex(bytes: usize) -> String {
 }
 
 pub fn new_member_id() -> String {
-    format!("mem_{}", &random_hex(6))
+    format!("mem_{}", random_hex(6))
 }
 
 /// One-time enrollment token (shown once; only its hash is stored).
