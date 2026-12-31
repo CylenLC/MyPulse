@@ -446,14 +446,16 @@ MYPULSE_SIM_SKIP_INTEGRATION=1 python3 -m unittest discover -s tests/team_simula
     `merged_into`, post-migration commits mapped to the new id,
     `device.offline` + heartbeat `generation` events, and `status` presence
     fields (`devices_working == presence.working`).
-- **Regression**: `scripts/verify_e2e.py` was not modified by line B; running
-  `python3 scripts/verify_e2e.py --phase multi --no-build` passes **B1–B9
-  (9/9 PASS)** on the pre-PR-#9 binaries (and is re-run on latest `main` after
-  syncing PR #9 — see compatibility note below).
-- **PR #9 compatibility**: all 17 tests (14 unit + 3 integration) pass against
-  binaries built from PR #9 (`feat/identity-presence`), including the new
-  presence/migration integration test. Details and remaining risks are in
-  §11.
+- **Regression**: `scripts/verify_e2e.py` was not modified by line B. After
+  PR #9 merged into `main` (`2b1fd57`), `origin/main` was merged into
+  `feat/team-simulator` and release binaries were rebuilt; running
+  `python3 scripts/verify_e2e.py --phase all --no-build` on the merged tree
+  passes **34/34 PASS** (A/B/C all phases, 0 FAIL).
+- **PR #9 compatibility**: before merge, all 17 tests passed against binaries
+  built from PR #9 (`35cefec`); after merging `origin/main` (`2b1fd57`,
+  including `c70c82b`/`6b1e94a`/`236dd79`) and rebuilding, all **17/17 tests
+  pass** (14 unit + 3 integration, including the presence/migration probe
+  test). Details and remaining risks are in §11.
 - **Soak**: 10 users / 14 real agents, seed 42, speed 1, 32 minutes continuous
   (1920 s wall; monitor sampled 1916 s / 381 running samples) against PR #9
   identity/presence binaries with the final tuned work-window phases. Result:
@@ -599,11 +601,12 @@ MYPULSE_SIM_SKIP_INTEGRATION=1 python3 -m unittest discover -s tests/team_simula
   member), agent config keys and `offline_timeout` test override.
 - Same process liveness approach (macOS `libproc` because `ps` is not always
   permitted), `wait_for` polling, SSE client and cleanup conventions.
-- `scripts/verify_e2e.py` and `scripts/capture_dashboard.py` are reused as-is
-  for regression verification and screenshot capture; `verify_e2e.py` was not
-  rewritten. `scripts/mypulse_harness.py` is the small common helper module for
-  the simulator; if `verify_e2e.py` is later committed to `main`, it can
-  optionally import the same helpers in a follow-up.
+- `scripts/verify_e2e.py` and `scripts/capture_dashboard.py` (now on `main`
+  after PR #9 merged) are reused as-is for regression verification and
+  screenshot capture; `verify_e2e.py` was not rewritten.
+  `scripts/mypulse_harness.py` is the small common helper module for the
+  simulator; `verify_e2e.py` can optionally import the same helpers in a
+  follow-up to avoid duplication.
 
 **Issues / follow-ups recorded for other lines / 记录给其他开发线的问题**:
 
@@ -643,19 +646,28 @@ Checked against PR #9 (`fix/identity-presence`, `docs/identity-presence.md`);
 was modified by line B.** Only `scripts/simulate_team.py`, the test suite,
 example/docs/screenshots and `.gitignore` were changed.
 
-**Remaining integration risks / 剩余集成风险**
+**Merge status & remaining integration risks / 合并状态与剩余集成风险**
 
-- PR #9 was still open while this was validated: the presence/migration
-  integration test and all 17 tests passed against binaries built from PR #9
-  (`35cefec`). A later PR head (`c70c82b`) hardens server-side migration ACL,
-  v5 lifecycle backfill and generation recovery without changing the public
-  interfaces consumed here; binaries must be rebuilt from the merged `main`
-  and the full test suite plus `verify_e2e.py` re-run once PR #9 is merged.
-- Presence timing depends on isolated test timings (heartbeat 2 s, offline
-  timeout 6 s). With shipped defaults (60 s / 180 s) the probe downtimes would
-  need to be longer to observe `unknown`/`offline`.
-- Migration ACL-rejection paths and partial multi-clone migrations are not
-  exercised by simulator probes (server-side tests in PR #9 cover them).
-- Desktop (line C) and coding-activity (line D) must consume `presence`,
-  `workspace_id` and `local_repository_id` independently; the simulator only
-  provides the real multi-state/migration data stream for them.
+- PR #9 merged into `main` as `2b1fd57` (including the later server-side
+  hardening commits `c70c82b`, `6b1e94a`, `236dd79`). `origin/main` was merged
+  into `feat/team-simulator`, release binaries were rebuilt, and on the merged
+  tree:
+  - `python3 -m unittest discover -s tests/team_simulator -v` → **17/17 OK**
+    (including `identity-presence` presence/migration probe test);
+  - `python3 scripts/verify_e2e.py --phase all --no-build` → **34/34 PASS**.
+- Remaining integration risks:
+  - Presence timing depends on isolated test timings (heartbeat 2 s, offline
+    timeout 6 s). With shipped defaults (60 s / 180 s) probe downtimes would
+    need to be longer to observe `unknown` / `offline`.
+  - Migration ACL-rejection paths (private → existing team project),
+    migrate-away-and-back cycles and partial multi-clone migrations are
+    covered by server/core tests in PR #9, not by simulator probes; the
+    simulator migrates a solo project once.
+  - Desktop (line C) and coding-activity (line D) must consume `presence`,
+    `workspace_id` and `local_repository_id` in their own code; the simulator
+    only provides the real multi-state/migration data stream and tests for
+    them.
+  - Soak evidence was collected against PR #9 binaries built from `35cefec`
+    (public interface identical to merged `2b1fd57`); the merged binaries were
+    validated by the full test suite + `verify_e2e.py --phase all` (34/34),
+    not by another 32-minute soak.
