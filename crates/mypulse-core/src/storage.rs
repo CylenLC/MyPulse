@@ -1579,7 +1579,7 @@ mod tests {
     #[test]
     fn repository_and_workspace_registry_roundtrip() {
         let (_dir, store) = test_store();
-        let now = Utc::now();
+        let now = now_micros();
         let repo = RepositoryRow {
             local_repository_id: "lr1".into(),
             repository_id: "repo_x".into(),
@@ -1633,10 +1633,17 @@ mod tests {
         assert_eq!(store.list_workspaces(true).unwrap().len(), 1);
     }
 
+    /// Storage serializes timestamps at microsecond precision (`fmt_ts`), so
+    /// normalize the clock reading before a roundtrip equality check —
+    /// `Utc::now()` has nanosecond resolution on Linux and would never match.
+    fn now_micros() -> DateTime<Utc> {
+        parse_ts(&fmt_ts(Utc::now()))
+    }
+
     #[test]
     fn session_roundtrip() {
         let (_dir, store) = test_store();
-        let now = Utc::now();
+        let now = now_micros();
         let s = SessionRow {
             session_id: "s1".into(),
             workspace_id: Some("ws1".into()),
