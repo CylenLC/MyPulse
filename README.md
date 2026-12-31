@@ -182,6 +182,7 @@ cargo clippy --workspace --all-targets -- -D warnings
 cargo test --workspace
 cargo run -q -p mypulse-protocol --bin export-schemas -- schemas/v1 --check
 python3 tests/cross_language/validate_samples.py
+python3 -m unittest discover -s tests/team_simulator -v   # team simulator (real-binary tests skip if not built)
 ```
 
 The suite includes real-Git integration tests (discovery, worktrees, watcher,
@@ -199,6 +200,7 @@ repositories and CLI commands (`crates/mypulse-cli/tests/e2e.rs`).
 - [Server deployment](docs/deployment.md) / [服务端部署](docs/deployment.md) · [Client onboarding](docs/client-onboarding.md) / [客户端接入](docs/client-onboarding.md)
 - [Integrations (Claude Code, Codex, generic)](docs/integrations.md) / [集成（Claude Code、Codex、通用适配器）](docs/integrations.md)
 - [Troubleshooting](docs/troubleshooting.md) / [故障排查](docs/troubleshooting.md)
+- [Team activity simulator (lightweight dev tool)](docs/team-simulator.md) / [团队活动模拟器（轻量开发工具）](docs/team-simulator.md)
 - [Task breakdown](docs/tasks.md) / [任务拆解](docs/tasks.md) · [Performance report](docs/performance-report.md) / [性能报告](docs/performance-report.md) · [Implementation status & known issues](docs/status.md) / [实现状态与已知问题](docs/status.md)
 - [ADRs](docs/adr/) / [架构决策记录](docs/adr/)
 
