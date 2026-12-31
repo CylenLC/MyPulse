@@ -665,9 +665,21 @@ impl ActivityEvent {
                 if p.agent_version.is_empty() {
                     return Err(ProtocolError::InvalidField("payload.agent_version"));
                 }
+                if let Some(generation) = p.generation {
+                    if generation == 0 || generation > i64::MAX as u64 {
+                        return Err(ProtocolError::InvalidField("payload.generation"));
+                    }
+                }
+            }
+            EventBody::DeviceStateSnapshot(p) => {
+                if let Some(generation) = p.generation {
+                    if generation == 0 || generation > i64::MAX as u64 {
+                        return Err(ProtocolError::InvalidField("payload.generation"));
+                    }
+                }
             }
             EventBody::DeviceOffline(p) => {
-                if p.generation == 0 {
+                if p.generation == 0 || p.generation > i64::MAX as u64 {
                     return Err(ProtocolError::InvalidField("payload.generation"));
                 }
             }

@@ -73,6 +73,11 @@ workspace；同一 clone 的多个 worktree 共享 `local_repository_id` 与 `re
 - 迁移事件在单个 SQLite 事务中：写入新仓库元数据（复制旧仓库的 visibility/owner）、
   更新 `repo_local`、重定位该 clone 的全部工作区与会话、归档旧项目行；读取方不会观察
   到短暂的“双活跃项目”。
+- **ACL 冲突保护**：若源仓库为 `private`，目标仓库已存在且为更宽可见性（如 `team`）或
+  属于其他 owner 且有活跃工作区，服务端拒绝该迁移重指向（事件入库但不改变投影），
+  snapshot 隐式迁移同样跳过；仅当目标不存在、为同 owner 私有、或无活跃工作区的同
+  owner/无主占位行时才允许，并强制复制源仓库的私有 ACL。非 owner 对他人私有仓库发起
+  迁移会被拒绝 `repository_private`。
 
 ## 4. 仓库生命周期（ISSUE-4）
 
@@ -168,7 +173,12 @@ CLI/daemon 生命周期接口兼容新增：
   `migration_copies_private_visibility_and_owner`、
   `placeholder_repository_is_hidden_until_metadata_arrives`、
   `removed_repository_is_hidden_but_history_remains_resolvable`、
-  `device_presence_states_and_generation_ordering`。
+  `device_presence_states_and_generation_ordering`、
+  `stale_migration_event_does_not_revert_newer_identity`、
+  `migration_and_snapshot_cannot_widen_private_repository_into_existing_team`、
+  `identity_migration_cycle_reactivates_original_without_merged_into_loop`。
+- `crates/mypulse-server/src/db.rs`：`v4_db_upgrades_backfills_lifecycle_and_presence_defaults`；
+  `crates/mypulse-core/src/storage.rs`：`presence_generation_is_monotonic_and_recovers_from_corruption`。
 - `crates/mypulse-protocol/tests/schemas.rs`：20 个事件 schema/fixture 漂移检查通过。
 - `scripts/verify_e2e.py --phase all`：A18b 修复通过；A11 正常退出后立即离线（B7
   实测 0.00s）；其余场景与多用户阶段全部通过。

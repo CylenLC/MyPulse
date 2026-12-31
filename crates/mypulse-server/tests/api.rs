@@ -3153,3 +3153,298 @@ async fn stale_migration_event_does_not_revert_newer_identity() {
         .unwrap();
     assert_eq!(all_events, 5);
 }
+
+#[tokio::test]
+async fn migration_and_snapshot_cannot_widen_private_repository_into_existing_team() {
+    let s = start_server().await;
+    let alice = new_member_device(&s, "Alice", "alice", None, "alice-dev").await;
+    let bob = new_member_device(&s, "Bob", "bob", None, "bob-dev").await;
+    let ad = alice.device_id;
+    let bd = bob.device_id;
+
+    // Bob owns an existing team project `repo_new`.
+    let (_, body) = post_batch(
+        &s,
+        &bob.token,
+        &[
+            repo_discovered(bd, 1, at(1), "repo_new", "lr_bob", "new-name"),
+            worktree_discovered(bd, 2, at(2), "repo_new", "ws_bob", "main"),
+        ],
+    )
+    .await;
+    assert!(body["results"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .all(|r| r["status"] == "accepted"));
+
+    // Alice owns a private project `repo_old` with a workspace containing secret work.
+    let (_, body) = post_batch(
+        &s,
+        &alice.token,
+        &[
+            repo_discovered(ad, 1, at(1), "repo_old", "lr_local", "old-name"),
+            worktree_discovered(ad, 2, at(2), "repo_old", "ws_alice", "feat/secret"),
+            workspace_changed(
+                ad,
+                3,
+                at(3),
+                "repo_old",
+                "ws_alice",
+                1,
+                &["secret/alice.rs"],
+            ),
+        ],
+    )
+    .await;
+    assert!(body["results"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .all(|r| r["status"] == "accepted"));
+    let (status, body) = patch_visibility(&s, &alice.token, "repo_old", "private").await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+
+    // Attempt to migrate Alice's private clone into Bob's existing team project.
+    let migrated = repo_migrated(ad, 4, at(4), "repo_new", "repo_old", "new-name");
+    let new_wt = worktree_discovered(ad, 5, at(5), "repo_new", "ws_alice", "feat/secret");
+    let (_, body) = post_batch(&s, &alice.token, &[migrated, new_wt]).await;
+    assert!(body["results"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .all(|r| r["status"] == "accepted"));
+
+    // Bob must not see Alice's workspace/metadata; it stays under her private old project.
+    let (_, bob_state) = get_json(&s, "/api/v1/mypulse/state", Some(&bob.token)).await;
+    let bob_text = bob_state.to_string();
+    assert!(
+        !bob_text.contains("ws_alice")
+            && !bob_text.contains("secret/alice.rs")
+            && !bob_text.contains("old-name"),
+        "private migration leaked into team project: {bob_text}"
+    );
+    let bob_wt: Vec<&str> = bob_state["worktrees"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|w| w["workspace_id"].as_str().unwrap())
+        .collect();
+    assert_eq!(bob_wt, vec!["ws_bob"]);
+    let (_, alice_state) = get_json(&s, "/api/v1/mypulse/state", Some(&alice.token)).await;
+    let alice_wt = alice_state["worktrees"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|w| w["workspace_id"] == "ws_alice")
+        .expect("alice workspace retained");
+    assert_eq!(alice_wt["repository_id"], "repo_old");
+    let old_repo = alice_state["repositories"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|r| r["repository_id"] == "repo_old")
+        .expect("old private repo still active");
+    assert_eq!(old_repo["visibility"], "private");
+    assert_eq!(old_repo["owner_member_id"], alice.member_id.as_str());
+
+    // The same protection applies to an implicit snapshot migration.
+    let snapshot = DeviceStateSnapshotPayload {
+        device: DeviceDescriptor {
+            name: "alice-dev".into(),
+            os: "macos".into(),
+            arch: "aarch64".into(),
+            agent_version: "0.1.0".into(),
+        },
+        paused: false,
+        repositories: vec![RepositoryDescriptor {
+            local_repository_id: "lr_local".into(),
+            repository_id: "repo_new".into(),
+            name: "new-name".into(),
+            canonical_remote: Some("github.com/acme/new-name".into()),
+            host: Some("github.com".into()),
+            owner: Some("acme".into()),
+            has_remote: true,
+            worktree_count: 1,
+        }],
+        workspaces: vec![WorktreeSnapshot {
+            workspace_id: "ws_alice".into(),
+            local_repository_id: "lr_local".into(),
+            branch: Some("feat/secret".into()),
+            head_commit: Some("1111111111111111111111111111111111111111".into()),
+            detached: false,
+            is_main: true,
+            ahead: None,
+            behind: None,
+            modified_files: 1,
+            staged_files: 0,
+            untracked_files: 0,
+            added_lines: 2,
+            deleted_lines: 0,
+            has_uncommitted_changes: true,
+            changed_files: vec!["secret/alice.rs".into()],
+            last_activity_at: Some(at(50)),
+            outside_authorized_roots: false,
+            active: true,
+        }],
+        sessions: vec![WorkSession {
+            session_id: "sess_alice_secret".into(),
+            workspace_id: Some("ws_alice".into()),
+            repository_id: Some("repo_new".into()),
+            member_id: None,
+            device_id: None,
+            source: EventSource::SessionCli,
+            objective: Some("Secret snapshot objective".into()),
+            current_step: None,
+            status: SessionStatus::Active,
+            latest_summary: None,
+            blockers: vec![],
+            related_issue: None,
+            related_pr: None,
+            test_status: None,
+            started_at: at(49),
+            updated_at: at(50),
+            ended_at: None,
+        }],
+        generated_at: at(50),
+        generation: None,
+    };
+    let resp = s
+        .http
+        .post(s.url("/api/v1/mypulse/snapshots"))
+        .bearer_auth(&alice.token)
+        .json(&SnapshotRequest {
+            schema_version: SCHEMA_VERSION,
+            snapshot,
+        })
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(resp.status(), StatusCode::OK);
+    let (_, bob_state) = get_json(&s, "/api/v1/mypulse/state", Some(&bob.token)).await;
+    assert!(!bob_state.to_string().contains("ws_alice"));
+    assert!(!bob_state.to_string().contains("Secret snapshot objective"));
+    let (_, alice_state) = get_json(&s, "/api/v1/mypulse/state", Some(&alice.token)).await;
+    let alice_wt = alice_state["worktrees"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|w| w["workspace_id"] == "ws_alice")
+        .unwrap();
+    assert_eq!(alice_wt["repository_id"], "repo_old");
+    assert_eq!(alice_wt["modified_files"], 1);
+    let old_repo = alice_state["repositories"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|r| r["repository_id"] == "repo_old")
+        .unwrap();
+    assert_eq!(old_repo["visibility"], "private");
+}
+
+#[tokio::test]
+async fn identity_migration_cycle_reactivates_original_without_merged_into_loop() {
+    let s = start_server().await;
+    let alice = new_member_device(&s, "Alice", "alice", None, "dev").await;
+    let dev = alice.device_id;
+    let base = vec![
+        repo_discovered(dev, 1, at(1), "repo_a", "lr_local", "name-a"),
+        worktree_discovered(dev, 2, at(2), "repo_a", "ws_1", "main"),
+        session_started(dev, 3, at(3), "repo_a", "ws_1", "sess_a", Some("Work at A")),
+    ];
+    let (_, body) = post_batch(&s, &alice.token, &base).await;
+    assert!(body["results"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .all(|r| r["status"] == "accepted"));
+
+    // A -> B -> C; make B private before moving to C so C carries privacy.
+    let to_b = repo_migrated(dev, 4, at(4), "repo_b", "repo_a", "name-b");
+    let wt_b = worktree_discovered(dev, 5, at(5), "repo_b", "ws_1", "main");
+    let (_, body) = post_batch(&s, &alice.token, &[to_b, wt_b]).await;
+    assert!(body["results"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .all(|r| r["status"] == "accepted"));
+    let (status, body) = patch_visibility(&s, &alice.token, "repo_b", "private").await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    let to_c = repo_migrated(dev, 6, at(6), "repo_c", "repo_b", "name-c");
+    let wt_c = worktree_discovered(dev, 7, at(7), "repo_c", "ws_1", "main");
+    let (_, body) = post_batch(&s, &alice.token, &[to_c, wt_c]).await;
+    assert!(body["results"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .all(|r| r["status"] == "accepted"));
+    // C -> A returns to the original historical row; A had no active
+    // workspaces and same owner so it can safely become private again.
+    let to_a = repo_migrated(dev, 8, at(8), "repo_a", "repo_c", "name-a");
+    let wt_a = worktree_discovered(dev, 9, at(9), "repo_a", "ws_1", "main");
+    let (_, body) = post_batch(&s, &alice.token, &[to_a, wt_a]).await;
+    assert!(body["results"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .all(|r| r["status"] == "accepted"));
+
+    let (_, state) = get_json(&s, "/api/v1/mypulse/state", Some(&alice.token)).await;
+    let repos = state["repositories"].as_array().unwrap();
+    assert_eq!(repos.len(), 1, "{repos:?}");
+    assert_eq!(repos[0]["repository_id"], "repo_a");
+    assert_eq!(repos[0]["name"], "name-a");
+    assert_eq!(repos[0]["visibility"], "private");
+    assert_eq!(repos[0]["owner_member_id"], alice.member_id.as_str());
+    assert_eq!(state["worktrees"].as_array().unwrap().len(), 1);
+    assert_eq!(state["worktrees"][0]["repository_id"], "repo_a");
+    let historical = state["activity"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|a| a["summary"].as_str() == Some("开始工作：Work at A"))
+        .expect("historical activity retained");
+    assert_eq!(historical["repository_id"], "repo_a");
+
+    let conn = s.server.state.db.lock();
+    let chain = |start: &str| -> Vec<String> {
+        let mut out = Vec::new();
+        let mut cur = Some(start.to_string());
+        while let Some(id) = cur {
+            assert!(out.len() < 10, "merged_into cycle detected at {id}");
+            let next: Option<String> = conn
+                .query_row(
+                    "SELECT merged_into FROM repositories WHERE repository_id=?1",
+                    rusqlite::params![id],
+                    |r| r.get(0),
+                )
+                .unwrap();
+            out.push(id);
+            cur = next;
+        }
+        out
+    };
+    let a_chain = chain("repo_a");
+    assert_eq!(a_chain, vec!["repo_a"]);
+    let b_chain = chain("repo_b");
+    assert_eq!(b_chain, vec!["repo_b", "repo_c", "repo_a"]);
+    let c_chain = chain("repo_c");
+    assert_eq!(c_chain, vec!["repo_c", "repo_a"]);
+    let lifecycles: Vec<(String, String, Option<String>)> = conn
+        .prepare(
+            "SELECT repository_id, lifecycle, merged_into FROM repositories ORDER BY repository_id",
+        )
+        .unwrap()
+        .query_map([], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)))
+        .unwrap()
+        .collect::<rusqlite::Result<_>>()
+        .unwrap();
+    assert_eq!(
+        lifecycles,
+        vec![
+            ("repo_a".into(), "active".into(), None),
+            ("repo_b".into(), "historical".into(), Some("repo_c".into())),
+            ("repo_c".into(), "historical".into(), Some("repo_a".into())),
+        ]
+    );
+}

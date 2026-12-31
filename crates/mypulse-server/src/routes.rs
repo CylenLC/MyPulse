@@ -320,6 +320,15 @@ async fn ingest_snapshot(
             "snapshot.device.name is required".into(),
         ));
     }
+    if req
+        .snapshot
+        .generation
+        .is_some_and(|g| g == 0 || g > i64::MAX as u64)
+    {
+        return Err(ApiError::BadRequest(
+            "snapshot.generation is out of range".into(),
+        ));
+    }
     let _write = state.write_lock.lock().await;
     let update = {
         let mut conn = state.db.lock();

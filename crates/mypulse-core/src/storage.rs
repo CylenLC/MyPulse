@@ -386,26 +386,35 @@ impl Store {
         self.meta_set("online_since", &fmt_ts(at))
     }
 
-    /// Allocate the next daemon run generation. If the local meta value is
-    /// missing or corrupt, fall back to 1 and continue monotonically.
+    /// Allocate the next daemon run generation. The value is persisted and
+    /// strictly increasing across restarts; it is also floored by the current
+    /// wall-clock millisecond so a corrupt/missing meta value or a restored
+    /// older local database cannot regress below a server's stored generation.
     pub fn next_presence_generation(&self) -> Result<u64> {
         let mut conn = self.lock();
         let tx = conn.transaction()?;
-        let current: i64 = tx
+        let raw: Option<String> = tx
             .query_row(
-                "SELECT CAST(value AS INTEGER) FROM meta WHERE key='presence_generation'",
+                "SELECT value FROM meta WHERE key='presence_generation'",
                 [],
                 |r| r.get(0),
             )
-            .optional()?
+            .optional()?;
+        let stored = raw
+            .as_deref()
+            .and_then(|v| v.trim().parse::<i64>().ok())
+            .filter(|v| *v > 0)
+            .map(|v| v as u64)
             .unwrap_or(0);
-        let next = current.saturating_add(1).max(1);
+        let now_ms = Utc::now().timestamp_millis().max(1) as u64;
+        let max_i64 = i64::MAX as u64;
+        let next = stored.saturating_add(1).max(now_ms).clamp(1, max_i64);
         tx.execute(
             "INSERT INTO meta(key, value) VALUES('presence_generation', ?1) ON CONFLICT(key) DO UPDATE SET value=excluded.value",
             params![next.to_string()],
         )?;
         tx.commit()?;
-        Ok(next as u64)
+        Ok(next)
     }
 
     /// Drop pending graceful-offline notices left over from a previous daemon
@@ -1679,5 +1688,28 @@ mod tests {
         let ws = got.to_work_session();
         assert_eq!(ws.session_id, "s1");
         assert_eq!(ws.test_status.unwrap().passed, Some(3));
+    }
+    #[test]
+    fn presence_generation_is_monotonic_and_recovers_from_corruption() {
+        let (_dir, store) = test_store();
+        let first = store.next_presence_generation().unwrap();
+        let second = store.next_presence_generation().unwrap();
+        assert!(second > first);
+        // A regressed/old value (e.g. restored backup) still advances above
+        // the current wall-clock floor instead of going backwards.
+        store.meta_set("presence_generation", "5").unwrap();
+        let restored = store.next_presence_generation().unwrap();
+        assert!(restored > 1_600_000_000_000, "generation={restored}");
+        // Corrupt/overflow values must recover to a valid increasing value.
+        store
+            .meta_set("presence_generation", "not-a-number")
+            .unwrap();
+        let corrupt = store.next_presence_generation().unwrap();
+        assert!(corrupt > 1_600_000_000_000, "generation={corrupt}");
+        store
+            .meta_set("presence_generation", "999999999999999999999999")
+            .unwrap();
+        let huge = store.next_presence_generation().unwrap();
+        assert!(huge > 1_600_000_000_000 && huge <= i64::MAX as u64);
     }
 }

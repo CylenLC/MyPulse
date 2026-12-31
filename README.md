@@ -199,7 +199,6 @@ repositories and CLI commands (`crates/mypulse-cli/tests/e2e.rs`).
 - [Server deployment](docs/deployment.md) / [服务端部署](docs/deployment.md) · [Client onboarding](docs/client-onboarding.md) / [客户端接入](docs/client-onboarding.md)
 - [Integrations (Claude Code, Codex, generic)](docs/integrations.md) / [集成（Claude Code、Codex、通用适配器）](docs/integrations.md)
 - [Troubleshooting](docs/troubleshooting.md) / [故障排查](docs/troubleshooting.md)
-- [Verification report (single-host E2E & multi-instance probe)](docs/verification-report.md) / [验证报告（单机端到端与多实例探测）](docs/verification-report.md)
 - [Task breakdown](docs/tasks.md) / [任务拆解](docs/tasks.md) · [Performance report](docs/performance-report.md) / [性能报告](docs/performance-report.md) · [Implementation status & known issues](docs/status.md) / [实现状态与已知问题](docs/status.md)
 - [ADRs](docs/adr/) / [架构决策记录](docs/adr/)
 

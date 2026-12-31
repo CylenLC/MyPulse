@@ -548,6 +548,79 @@ fn effective_repository_id(
     Ok(mapped)
 }
 
+#[derive(Debug, Clone)]
+struct RepoAclInfo {
+    owner_member_id: Option<String>,
+    visibility: Option<String>,
+    shared_at: Option<String>,
+    canonical_remote: Option<String>,
+}
+
+fn fetch_repo_acl(
+    conn: &Connection,
+    repository_id: &str,
+) -> Result<Option<RepoAclInfo>, rusqlite::Error> {
+    conn.query_row(
+        "SELECT owner_member_id, visibility, shared_at, canonical_remote
+         FROM repositories WHERE repository_id=?1",
+        params![repository_id],
+        |r| {
+            Ok(RepoAclInfo {
+                owner_member_id: r.get(0)?,
+                visibility: r.get(1)?,
+                shared_at: r.get(2)?,
+                canonical_remote: r.get(3)?,
+            })
+        },
+    )
+    .optional()
+}
+
+/// A migration/re-point must never widen visibility of a private repository.
+/// Moving a private source is allowed only when the target is absent, is
+/// private for the same owner, or has no active workspaces and belongs to the
+/// same owner (or is an unowned metadata placeholder) so that its ACL can be
+/// replaced with the source's private ACL.
+fn migration_acl_allowed(
+    conn: &Connection,
+    old_repository_id: &str,
+    new_repository_id: &str,
+    member_id: &str,
+) -> Result<bool, rusqlite::Error> {
+    let Some(old) = fetch_repo_acl(conn, old_repository_id)? else {
+        return Ok(true);
+    };
+    if old.visibility.as_deref() != Some("private") {
+        return Ok(true);
+    }
+    let old_owner = old.owner_member_id.as_deref().unwrap_or(member_id);
+    if old_owner != member_id {
+        return Ok(false);
+    }
+    let Some(new) = fetch_repo_acl(conn, new_repository_id)? else {
+        return Ok(true);
+    };
+    if new.visibility.as_deref() == Some("private")
+        && new.owner_member_id.as_deref() == Some(old_owner)
+    {
+        return Ok(true);
+    }
+    let active_workspaces: i64 = conn.query_row(
+        "SELECT COUNT(*) FROM workspaces WHERE repository_id=?1 AND active=1",
+        params![new_repository_id],
+        |r| r.get(0),
+    )?;
+    if active_workspaces == 0 {
+        if new.owner_member_id.as_deref() == Some(old_owner) {
+            return Ok(true);
+        }
+        if new.owner_member_id.is_none() && new.canonical_remote.is_none() {
+            return Ok(true);
+        }
+    }
+    Ok(false)
+}
+
 /// Re-point all workspaces/sessions of one local clone from the old logical
 /// repository id to the new one and archive the old project row when it has no
 /// remaining active workspaces. Historical event/activity rows keep their
@@ -957,6 +1030,17 @@ pub fn ingest_event(
             ));
         }
     }
+    if let EventBody::RepositoryMigrated(p) = &event.body {
+        if repository_private_to_other(&tx, &p.previous_repository_id, member_id)? {
+            return Ok((
+                IngestOutcome {
+                    status: IngestStatus::Rejected,
+                    reason: Some("repository_private".into()),
+                },
+                None,
+            ));
+        }
+    }
     let event_type = event.event_type();
     let payload_json = serde_json::to_string(&event.body).unwrap_or_else(|_| "{}".into());
     tx.execute(
@@ -1230,25 +1314,21 @@ fn apply_event_tx(
                 // Delayed older migration cannot override newer identity.
                 return Ok(None);
             }
-            struct OldRepoMeta {
-                owner_member_id: Option<String>,
-                visibility: Option<String>,
-                shared_at: Option<String>,
+            let previous_actual = mapping
+                .as_ref()
+                .map(|(id, _, _)| id.clone())
+                .filter(|id| id != &new_id)
+                .unwrap_or_else(|| p.previous_repository_id.clone());
+            if !migration_acl_allowed(tx, &previous_actual, &new_id, member_id)? {
+                // Refuse to widen a private repository into an existing project
+                // with broader visibility / another owner. Leave the clone on
+                // its old identity mapping so subsequent events stay protected.
+                return Ok(None);
             }
-            let old_meta: Option<OldRepoMeta> = tx
-                .query_row(
-                    "SELECT owner_member_id, visibility, shared_at
-                     FROM repositories WHERE repository_id=?1",
-                    params![p.previous_repository_id],
-                    |r| {
-                        Ok(OldRepoMeta {
-                            owner_member_id: r.get(0)?,
-                            visibility: r.get(1)?,
-                            shared_at: r.get(2)?,
-                        })
-                    },
-                )
-                .optional()?;
+            let old_acl = fetch_repo_acl(tx, &previous_actual)?;
+            let old_is_private = old_acl
+                .as_ref()
+                .is_some_and(|m| m.visibility.as_deref() == Some("private"));
             let existing_new: Option<(Option<String>, Option<String>, Option<String>)> = tx
                 .query_row(
                     "SELECT canonical_remote, owner_member_id, visibility FROM repositories WHERE repository_id=?1",
@@ -1257,15 +1337,15 @@ fn apply_event_tx(
                 )
                 .optional()?;
             if existing_new.is_none() {
-                let owner_member = old_meta
+                let owner_member = old_acl
                     .as_ref()
                     .and_then(|m| m.owner_member_id.clone())
                     .unwrap_or_else(|| member_id.to_string());
-                let visibility = old_meta
+                let visibility = old_acl
                     .as_ref()
                     .and_then(|m| m.visibility.clone())
                     .unwrap_or_else(|| "team".to_string());
-                let shared_at = old_meta.as_ref().and_then(|m| m.shared_at.clone());
+                let shared_at = old_acl.as_ref().and_then(|m| m.shared_at.clone());
                 tx.execute(
                     "INSERT INTO repositories(repository_id, name, canonical_remote, host, owner, has_remote, first_seen_at, updated_at,
                         owner_member_id, visibility, shared_at, lifecycle, merged_into)
@@ -1303,20 +1383,17 @@ fn apply_event_tx(
                         new_id
                     ],
                 )?;
-                if let Some(OldRepoMeta {
-                    owner_member_id: old_owner_member,
-                    visibility: old_visibility,
-                    shared_at: old_shared_at,
-                    ..
-                }) = &old_meta
-                {
-                    if was_placeholder {
+                if let Some(old_acl) = &old_acl {
+                    if was_placeholder || old_is_private {
                         tx.execute(
                             "UPDATE repositories SET owner_member_id=?1, visibility=?2, shared_at=?3 WHERE repository_id=?4",
                             params![
-                                old_owner_member.as_deref().unwrap_or(member_id),
-                                old_visibility,
-                                old_shared_at,
+                                old_acl
+                                    .owner_member_id
+                                    .as_deref()
+                                    .unwrap_or(member_id),
+                                old_acl.visibility.as_deref().unwrap_or("team"),
+                                old_acl.shared_at,
                                 new_id
                             ],
                         )?;
@@ -1324,7 +1401,10 @@ fn apply_event_tx(
                         tx.execute(
                             "UPDATE repositories SET owner_member_id=?1 WHERE repository_id=?2 AND owner_member_id IS NULL",
                             params![
-                                old_owner_member.as_deref().unwrap_or(member_id),
+                                old_acl
+                                    .owner_member_id
+                                    .as_deref()
+                                    .unwrap_or(member_id),
                                 new_id
                             ],
                         )?;
@@ -1353,11 +1433,6 @@ fn apply_event_tx(
                     ord.seq
                 ],
             )?;
-            let previous_actual = mapping
-                .as_ref()
-                .map(|(id, _, _)| id.clone())
-                .filter(|id| id != &new_id)
-                .unwrap_or_else(|| p.previous_repository_id.clone());
             repoint_clone_identity(
                 tx,
                 device_id,
@@ -1892,38 +1967,6 @@ fn apply_snapshot_tx(
         if repository_private_to_other(tx, &repo.repository_id, member_id)? {
             continue;
         }
-        local_to_repo.insert(repo.local_repository_id.clone(), repo.repository_id.clone());
-        let existing: Option<String> = tx
-            .query_row(
-                "SELECT name FROM repositories WHERE repository_id=?1",
-                params![repo.repository_id],
-                |r| r.get(0),
-            )
-            .optional()?;
-        if existing.is_none() {
-            tx.execute(
-                "INSERT INTO repositories(repository_id, name, canonical_remote, host, owner, has_remote, first_seen_at, updated_at, owner_member_id, lifecycle)
-                 VALUES(?1,?2,?3,?4,?5,?6,?7,?8,?9,'active')",
-                params![
-                    repo.repository_id,
-                    repo.name,
-                    repo.canonical_remote,
-                    repo.host,
-                    repo.owner,
-                    repo.has_remote as i64,
-                    fmt_ts(snap.generated_at),
-                    now_s,
-                    member_id,
-                ],
-            )?;
-        } else {
-            tx.execute(
-                "UPDATE repositories SET name=?1, canonical_remote=COALESCE(?2, canonical_remote), host=COALESCE(?3, host),
-                    owner=COALESCE(?4, owner), has_remote=?5, updated_at=?6, lifecycle='active', merged_into=NULL WHERE repository_id=?7",
-                params![repo.name, repo.canonical_remote, repo.host, repo.owner, repo.has_remote as i64, now_s, repo.repository_id],
-            )?;
-            claim_repository_owner(tx, &repo.repository_id, member_id)?;
-        }
         let mapping: Option<(String, i64, i64)> = tx
             .query_row(
                 "SELECT repository_id, updated_us, updated_sequence FROM repo_local
@@ -1936,35 +1979,106 @@ fn apply_snapshot_tx(
             .as_ref()
             .map(|(_, us, seq)| ord.newer_than(*us, *seq))
             .unwrap_or(true);
-        if mapping_fresh {
-            let previous = mapping.as_ref().map(|(id, _, _)| id.clone());
+        if !mapping_fresh {
+            continue;
+        }
+        let previous_id = mapping.as_ref().map(|(id, _, _)| id.clone());
+        let mut old_acl_for_copy: Option<RepoAclInfo> = None;
+        if let Some(old_id) = previous_id.as_ref() {
+            if old_id != &repo.repository_id {
+                if !migration_acl_allowed(tx, old_id, &repo.repository_id, member_id)? {
+                    // Keep the clone on its old protected identity; the
+                    // workspace loop falls back to repo_local and stays private.
+                    continue;
+                }
+                if let Some(acl) = fetch_repo_acl(tx, old_id)? {
+                    if acl.visibility.as_deref() == Some("private") {
+                        old_acl_for_copy = Some(acl);
+                    }
+                }
+            }
+        }
+        local_to_repo.insert(repo.local_repository_id.clone(), repo.repository_id.clone());
+        let existing: Option<String> = tx
+            .query_row(
+                "SELECT name FROM repositories WHERE repository_id=?1",
+                params![repo.repository_id],
+                |r| r.get(0),
+            )
+            .optional()?;
+        if existing.is_none() {
+            let owner_member = old_acl_for_copy
+                .as_ref()
+                .and_then(|m| m.owner_member_id.clone())
+                .unwrap_or_else(|| member_id.to_string());
+            let visibility = old_acl_for_copy
+                .as_ref()
+                .and_then(|m| m.visibility.clone())
+                .unwrap_or_else(|| "team".to_string());
+            let shared_at = old_acl_for_copy.as_ref().and_then(|m| m.shared_at.clone());
             tx.execute(
-                "INSERT INTO repo_local(device_id, local_repository_id, repository_id, member_id, updated_at, updated_us, updated_sequence)
-                 VALUES(?1,?2,?3,?4,?5,?6,?7)
-                 ON CONFLICT(device_id, local_repository_id) DO UPDATE SET
-                    repository_id=excluded.repository_id, member_id=excluded.member_id,
-                    updated_at=excluded.updated_at, updated_us=excluded.updated_us,
-                    updated_sequence=excluded.updated_sequence",
+                "INSERT INTO repositories(repository_id, name, canonical_remote, host, owner, has_remote, first_seen_at, updated_at, owner_member_id, visibility, shared_at, lifecycle)
+                 VALUES(?1,?2,?3,?4,?5,?6,?7,?8,?9,?10,?11,'active')",
                 params![
-                    device_id,
-                    repo.local_repository_id,
                     repo.repository_id,
-                    member_id,
+                    repo.name,
+                    repo.canonical_remote,
+                    repo.host,
+                    repo.owner,
+                    repo.has_remote as i64,
+                    fmt_ts(snap.generated_at),
                     now_s,
-                    ord.us,
-                    ord.seq
+                    owner_member,
+                    visibility,
+                    shared_at,
                 ],
             )?;
-            if let Some(old_id) = previous {
-                if old_id != repo.repository_id {
-                    repoint_clone_identity(
-                        tx,
-                        device_id,
-                        &repo.local_repository_id,
-                        &old_id,
-                        &repo.repository_id,
-                    )?;
-                }
+        } else {
+            tx.execute(
+                "UPDATE repositories SET name=?1, canonical_remote=COALESCE(?2, canonical_remote), host=COALESCE(?3, host),
+                    owner=COALESCE(?4, owner), has_remote=?5, updated_at=?6, lifecycle='active', merged_into=NULL WHERE repository_id=?7",
+                params![repo.name, repo.canonical_remote, repo.host, repo.owner, repo.has_remote as i64, now_s, repo.repository_id],
+            )?;
+            if let Some(acl) = &old_acl_for_copy {
+                tx.execute(
+                    "UPDATE repositories SET owner_member_id=?1, visibility=?2, shared_at=?3 WHERE repository_id=?4",
+                    params![
+                        acl.owner_member_id.as_deref().unwrap_or(member_id),
+                        acl.visibility.as_deref().unwrap_or("private"),
+                        acl.shared_at,
+                        repo.repository_id
+                    ],
+                )?;
+            } else {
+                claim_repository_owner(tx, &repo.repository_id, member_id)?;
+            }
+        }
+        tx.execute(
+            "INSERT INTO repo_local(device_id, local_repository_id, repository_id, member_id, updated_at, updated_us, updated_sequence)
+             VALUES(?1,?2,?3,?4,?5,?6,?7)
+             ON CONFLICT(device_id, local_repository_id) DO UPDATE SET
+                repository_id=excluded.repository_id, member_id=excluded.member_id,
+                updated_at=excluded.updated_at, updated_us=excluded.updated_us,
+                updated_sequence=excluded.updated_sequence",
+            params![
+                device_id,
+                repo.local_repository_id,
+                repo.repository_id,
+                member_id,
+                now_s,
+                ord.us,
+                ord.seq
+            ],
+        )?;
+        if let Some(old_id) = previous_id {
+            if old_id != repo.repository_id {
+                repoint_clone_identity(
+                    tx,
+                    device_id,
+                    &repo.local_repository_id,
+                    &old_id,
+                    &repo.repository_id,
+                )?;
             }
         }
     }
@@ -2046,7 +2160,17 @@ fn apply_snapshot_tx(
 
     let mut seen_sessions: std::collections::HashSet<String> = std::collections::HashSet::new();
     for s in &snap.sessions {
-        if let Some(repo_id) = &s.repository_id {
+        // Resolve the session's repository through its projected workspace so
+        // a snapshot cannot attach a session to a broader-visible project when
+        // the workspace itself stayed on a protected old identity.
+        let effective_repo = match &s.workspace_id {
+            Some(ws_id) => match get_workspace(tx, ws_id)? {
+                Some(w) => Some(w.repository_id),
+                None => continue,
+            },
+            None => s.repository_id.clone(),
+        };
+        if let Some(repo_id) = &effective_repo {
             if repository_private_to_other(tx, repo_id, member_id)? {
                 continue;
             }
@@ -2057,7 +2181,7 @@ fn apply_snapshot_tx(
             None => SessionDbRow {
                 session_id: s.session_id.clone(),
                 workspace_id: s.workspace_id.clone(),
-                repository_id: s.repository_id.clone(),
+                repository_id: effective_repo.clone(),
                 member_id: member_id.to_string(),
                 device_id: device_id.to_string(),
                 source: s.source,
@@ -2080,7 +2204,7 @@ fn apply_snapshot_tx(
             continue;
         }
         row.workspace_id = s.workspace_id.clone();
-        row.repository_id = s.repository_id.clone();
+        row.repository_id = effective_repo.clone();
         row.member_id = member_id.to_string();
         row.device_id = device_id.to_string();
         row.source = s.source;

@@ -292,6 +292,40 @@ ALTER TABLE devices ADD COLUMN presence_heartbeat_at TEXT;
 ALTER TABLE devices ADD COLUMN presence_event_us INTEGER NOT NULL DEFAULT 0;
 ALTER TABLE devices ADD COLUMN presence_sequence INTEGER NOT NULL DEFAULT 0;
 ALTER TABLE devices ADD COLUMN heartbeat_interval_seconds INTEGER;
+
+-- Backfill lifecycle for pre-v5 rows: repositories with no active workspace
+-- but durable local history become historical (and are hidden from the
+-- current project list), completely unreferenced rows become orphan. Rows
+-- with GitHub-only data stay active. Existing active workspaces stay active.
+UPDATE repositories SET lifecycle = 'historical'
+WHERE lifecycle = 'active'
+  AND NOT EXISTS (
+      SELECT 1 FROM workspaces w
+      WHERE w.repository_id = repositories.repository_id AND w.active = 1
+  )
+  AND NOT EXISTS (SELECT 1 FROM github_issues g WHERE g.repository_id = repositories.repository_id)
+  AND NOT EXISTS (SELECT 1 FROM github_pulls g WHERE g.repository_id = repositories.repository_id)
+  AND NOT EXISTS (SELECT 1 FROM github_ci g WHERE g.repository_id = repositories.repository_id)
+  AND (
+      EXISTS (SELECT 1 FROM workspaces w WHERE w.repository_id = repositories.repository_id)
+      OR EXISTS (SELECT 1 FROM events e WHERE e.repository_id = repositories.repository_id)
+      OR EXISTS (SELECT 1 FROM activity a WHERE a.repository_id = repositories.repository_id)
+      OR EXISTS (SELECT 1 FROM sessions s WHERE s.repository_id = repositories.repository_id)
+      OR EXISTS (SELECT 1 FROM summaries s WHERE s.repository_id = repositories.repository_id)
+      OR EXISTS (SELECT 1 FROM repo_local rl WHERE rl.repository_id = repositories.repository_id)
+  );
+
+UPDATE repositories SET lifecycle = 'orphan'
+WHERE lifecycle = 'active'
+  AND NOT EXISTS (SELECT 1 FROM workspaces w WHERE w.repository_id = repositories.repository_id)
+  AND NOT EXISTS (SELECT 1 FROM events e WHERE e.repository_id = repositories.repository_id)
+  AND NOT EXISTS (SELECT 1 FROM activity a WHERE a.repository_id = repositories.repository_id)
+  AND NOT EXISTS (SELECT 1 FROM sessions s WHERE s.repository_id = repositories.repository_id)
+  AND NOT EXISTS (SELECT 1 FROM summaries s WHERE s.repository_id = repositories.repository_id)
+  AND NOT EXISTS (SELECT 1 FROM repo_local rl WHERE rl.repository_id = repositories.repository_id)
+  AND NOT EXISTS (SELECT 1 FROM github_issues g WHERE g.repository_id = repositories.repository_id)
+  AND NOT EXISTS (SELECT 1 FROM github_pulls g WHERE g.repository_id = repositories.repository_id)
+  AND NOT EXISTS (SELECT 1 FROM github_ci g WHERE g.repository_id = repositories.repository_id);
 "#;
 
 impl Db {
@@ -482,5 +516,82 @@ mod tests {
         assert_eq!(versions, 5);
         drop(db);
         let _ = std::fs::remove_file(path);
+    }
+
+    #[test]
+    fn v4_db_upgrades_backfills_lifecycle_and_presence_defaults() {
+        let path = temp_db_path("v4-upgrade");
+        {
+            let conn = Connection::open(&path).unwrap();
+            conn.execute_batch(
+                "CREATE TABLE schema_migrations (version INTEGER PRIMARY KEY, applied_at TEXT NOT NULL);",
+            )
+            .unwrap();
+            for sql in [MIGRATION_V1, MIGRATION_V2, MIGRATION_V3, MIGRATION_V4] {
+                conn.execute_batch(sql).unwrap();
+            }
+            conn.execute_batch(
+                "INSERT INTO schema_migrations(version, applied_at) VALUES
+                    (1,'2026-01-01T00:00:00Z'),(2,'2026-01-01T00:00:00Z'),
+                    (3,'2026-01-01T00:00:00Z'),(4,'2026-01-01T00:00:00Z');
+                 INSERT INTO members(id,name,handle,created_at) VALUES('mem_1','Alice','alice','2026-01-01T00:00:00Z');
+                 INSERT INTO devices(device_id,member_id,name,os,arch,agent_version,token_hash,created_at,last_seen_at)
+                    VALUES('dev_1','mem_1','dev','macos','aarch64','0.1.0','hash_1','2026-01-01T00:00:00Z','2026-01-02T00:00:00Z');
+                 INSERT INTO repositories(repository_id,name,canonical_remote,host,owner,has_remote,first_seen_at,updated_at,owner_member_id,visibility)
+                    VALUES
+                    ('repo_active','active-repo','github.com/acme/active','github.com','acme',1,'2026-01-01T00:00:00Z','2026-01-01T00:00:00Z','mem_1','team'),
+                    ('repo_ghost','old-name','github.com/acme/old-name','github.com','acme',1,'2026-01-01T00:00:00Z','2026-01-01T00:00:00Z','mem_1','private'),
+                    ('repo_orphan','orphan-repo',NULL,NULL,NULL,0,'2026-01-01T00:00:00Z','2026-01-01T00:00:00Z',NULL,'team'),
+                    ('repo_github','gh-only','github.com/acme/gh-only','github.com','acme',1,'2026-01-01T00:00:00Z','2026-01-01T00:00:00Z','mem_1','team');
+                 INSERT INTO workspaces(workspace_id,repository_id,local_repository_id,member_id,device_id,branch,updated_at,last_occurred_us,last_sequence,active)
+                    VALUES('ws_active','repo_active','lr_1','mem_1','dev_1','main','2026-01-01T00:00:00Z',1,1,1);
+                 INSERT INTO events(event_id,member_id,device_id,event_type,device_sequence,occurred_at,occurred_us,received_at,repository_id,source,payload_json)
+                    VALUES('ev_ghost','mem_1','dev_1','repository.discovered',1,'2026-01-01T00:00:00Z',1,'2026-01-01T00:00:00Z','repo_ghost','repository-discovery','{}');
+                 INSERT INTO repo_local(device_id,local_repository_id,repository_id,member_id,updated_at)
+                    VALUES('dev_1','lr_ghost','repo_ghost','mem_1','2026-01-01T00:00:00Z');
+                 INSERT INTO github_issues(repository_id,number,title,state,updated_at)
+                    VALUES('repo_github',1,'Issue','open','2026-01-01T00:00:00Z');",
+            )
+            .unwrap();
+        }
+        let db = Db::open(&path).unwrap();
+        {
+            let conn = db.lock();
+            let version: i64 = conn
+                .query_row("SELECT MAX(version) FROM schema_migrations", [], |r| {
+                    r.get(0)
+                })
+                .unwrap();
+            assert_eq!(version, 5);
+            let lifecycles: Vec<(String, String)> = conn
+                .prepare("SELECT repository_id, lifecycle FROM repositories ORDER BY repository_id")
+                .unwrap()
+                .query_map([], |r| Ok((r.get(0)?, r.get(1)?)))
+                .unwrap()
+                .collect::<rusqlite::Result<_>>()
+                .unwrap();
+            assert_eq!(
+                lifecycles,
+                vec![
+                    ("repo_active".into(), "active".into()),
+                    ("repo_ghost".into(), "historical".into()),
+                    ("repo_github".into(), "active".into()),
+                    ("repo_orphan".into(), "orphan".into()),
+                ]
+            );
+            let device: (i64, Option<String>, Option<i64>) = conn
+                .query_row(
+                    "SELECT presence_generation, presence_state, heartbeat_interval_seconds
+                     FROM devices WHERE device_id='dev_1'",
+                    [],
+                    |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)),
+                )
+                .unwrap();
+            assert_eq!(device, (0, None, None));
+        }
+        drop(db);
+        for suffix in ["", "-wal", "-shm"] {
+            let _ = std::fs::remove_file(format!("{}{suffix}", path.display()));
+        }
     }
 }
