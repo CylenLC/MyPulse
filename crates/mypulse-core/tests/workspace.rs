@@ -1230,6 +1230,8 @@ async fn private_repository_is_not_uploaded_and_purges_pending_events() {
                 paused: false,
                 pending_events: 0,
                 online_since: Utc::now(),
+                generation: Some(1),
+                heartbeat_interval_seconds: Some(60),
             }),
         )
         .unwrap();
@@ -1435,4 +1437,336 @@ async fn linked_worktree_sorting_before_main_is_not_marked_main() {
         &linked_event.body,
         EventBody::WorktreeDiscovered(p) if !p.is_main
     ));
+}
+
+fn canonical_repository_id(canonical: &str) -> String {
+    mypulse_protocol::remote::repository_id_for(canonical)
+}
+
+#[tokio::test]
+async fn remote_identity_changes_migrate_stably_and_preserve_events() {
+    let env = make_env(|_| {});
+    let repo_dir = env.root.join("project");
+    init_repo_with_commit(&repo_dir).unwrap();
+    let report = discover_full(&env.rt).await;
+    assert_eq!(report.repositories_migrated, 0);
+
+    let initial_repo = env.store.list_repositories(false).unwrap().remove(0);
+    let initial_ws = env.store.list_workspaces(false).unwrap().remove(0);
+    assert!(initial_repo.repository_id.starts_with("local_"));
+    assert_eq!(
+        initial_repo.local_repository_id,
+        initial_ws.local_repository_id
+    );
+    let baseline_events = outbox_events(&env.store);
+    assert!(baseline_events
+        .iter()
+        .any(|e| e.event_type() == EventType::RepositoryDiscovered));
+    let initial_event_types = event_types(&baseline_events);
+
+    // 1) First remote added to a local-only repository migrates identity.
+    git_sync(
+        &repo_dir,
+        &[
+            "remote",
+            "add",
+            "origin",
+            "https://github.com/Acme/Alpha.git",
+        ],
+    )
+    .unwrap();
+    let report = discover_full(&env.rt).await;
+    assert_eq!(report.repositories_migrated, 1);
+    let alpha_id = canonical_repository_id("github.com/acme/alpha");
+    let repo_after_remote = env.store.list_repositories(false).unwrap().remove(0);
+    let ws_after_remote = env.store.list_workspaces(false).unwrap().remove(0);
+    assert_eq!(
+        repo_after_remote.local_repository_id,
+        initial_repo.local_repository_id
+    );
+    assert_eq!(repo_after_remote.repository_id, alpha_id);
+    assert_eq!(ws_after_remote.workspace_id, initial_ws.workspace_id);
+    assert_eq!(ws_after_remote.repository_id, alpha_id);
+    let events = outbox_events(&env.store);
+    // Historical events are preserved, and a migration + worktree rediscovery
+    // are emitted under the new identity.
+    assert!(events.len() > baseline_events.len());
+    for old_type in initial_event_types {
+        assert!(events.iter().any(|e| e.event_type() == old_type));
+    }
+    let migration = events
+        .iter()
+        .find(|e| e.event_type() == EventType::RepositoryMigrated)
+        .expect("repository.migrated event");
+    assert_eq!(migration.repository_id.as_deref(), Some(alpha_id.as_str()));
+    assert!(matches!(
+        &migration.body,
+        EventBody::RepositoryMigrated(p)
+            if p.previous_repository_id == initial_repo.repository_id
+                && p.local_repository_id == initial_repo.local_repository_id
+                && p.canonical_remote.as_deref() == Some("github.com/acme/alpha")
+                && p.worktree_count == 1
+    ));
+    assert!(events.iter().any(|e| {
+        e.event_type() == EventType::WorktreeDiscovered
+            && e.repository_id.as_deref() == Some(alpha_id.as_str())
+            && e.workspace_id.as_deref() == Some(initial_ws.workspace_id.as_str())
+    }));
+
+    // 2) SSH <-> HTTPS equivalent URL switch does not change identity or emit
+    //    a migration.
+    let before_equiv = outbox_events(&env.store).len();
+    git_sync(
+        &repo_dir,
+        &[
+            "remote",
+            "set-url",
+            "origin",
+            "git@github.com:acme/alpha.git",
+        ],
+    )
+    .unwrap();
+    let report = discover_full(&env.rt).await;
+    assert_eq!(report.repositories_migrated, 0);
+    assert_eq!(
+        env.store.list_repositories(false).unwrap()[0].repository_id,
+        alpha_id
+    );
+    assert_eq!(outbox_events(&env.store).len(), before_equiv);
+
+    // 3) Adding a second remote (non-origin) does not affect identity.
+    git_sync(
+        &repo_dir,
+        &[
+            "remote",
+            "add",
+            "upstream",
+            "https://github.com/upstream/alpha.git",
+        ],
+    )
+    .unwrap();
+    let report = discover_full(&env.rt).await;
+    assert_eq!(report.repositories_migrated, 0);
+    assert_eq!(
+        env.store.list_repositories(false).unwrap()[0].repository_id,
+        alpha_id
+    );
+
+    // 4) Multiple worktrees of one clone all follow the same identity and keep
+    //    their workspace ids stable.
+    let linked = env.root.join("project-wt");
+    git_sync(
+        &repo_dir,
+        &[
+            "worktree",
+            "add",
+            "-q",
+            "-b",
+            "feat/one",
+            linked.to_str().unwrap(),
+        ],
+    )
+    .unwrap();
+    discover_full(&env.rt).await;
+    let ws_ids_before: BTreeSet<String> = env
+        .store
+        .list_workspaces(false)
+        .unwrap()
+        .into_iter()
+        .map(|w| w.workspace_id)
+        .collect();
+    assert_eq!(ws_ids_before.len(), 2);
+
+    let beta_id = canonical_repository_id("github.com/acme/beta");
+    git_sync(
+        &repo_dir,
+        &[
+            "remote",
+            "set-url",
+            "origin",
+            "https://github.com/acme/beta.git",
+        ],
+    )
+    .unwrap();
+    let report = discover_full(&env.rt).await;
+    assert_eq!(report.repositories_migrated, 1);
+    let repo_beta = env.store.list_repositories(false).unwrap().remove(0);
+    assert_eq!(repo_beta.repository_id, beta_id);
+    assert_eq!(
+        repo_beta.local_repository_id,
+        initial_repo.local_repository_id
+    );
+    let workspaces_beta = env.store.list_workspaces(false).unwrap();
+    let ws_ids_after: BTreeSet<String> = workspaces_beta
+        .iter()
+        .map(|w| w.workspace_id.clone())
+        .collect();
+    assert_eq!(ws_ids_before, ws_ids_after);
+    assert!(workspaces_beta.iter().all(|w| w.repository_id == beta_id));
+    let events = outbox_events(&env.store);
+    let beta_migration = events
+        .iter()
+        .rev()
+        .find(|e| e.event_type() == EventType::RepositoryMigrated)
+        .unwrap();
+    assert!(matches!(
+        &beta_migration.body,
+        EventBody::RepositoryMigrated(p)
+            if p.previous_repository_id == alpha_id && p.worktree_count == 2
+    ));
+    for ws_id in &ws_ids_after {
+        assert!(events.iter().any(|e| {
+            e.event_type() == EventType::WorktreeDiscovered
+                && e.repository_id.as_deref() == Some(beta_id.as_str())
+                && e.workspace_id.as_deref() == Some(ws_id.as_str())
+        }));
+    }
+    // Old alpha events remain in the historical outbox (not deleted).
+    assert!(events
+        .iter()
+        .any(|e| e.repository_id.as_deref() == Some(alpha_id.as_str())));
+
+    // 5) Removing origin keeps the last known logical identity stable.
+    git_sync(&repo_dir, &["remote", "remove", "origin"]).unwrap();
+    let before_delete = outbox_events(&env.store).len();
+    let report = discover_full(&env.rt).await;
+    assert_eq!(report.repositories_migrated, 0);
+    let repo_no_remote = env.store.list_repositories(false).unwrap().remove(0);
+    assert_eq!(repo_no_remote.repository_id, beta_id);
+    assert!(!repo_no_remote.has_remote);
+    assert_eq!(outbox_events(&env.store).len(), before_delete);
+    assert!(env
+        .store
+        .list_workspaces(false)
+        .unwrap()
+        .iter()
+        .all(|w| w.repository_id == beta_id));
+
+    // 6) Re-adding the same remote (via an equivalent SSH URL) is stable and
+    //    emits no duplicate project/migration.
+    git_sync(
+        &repo_dir,
+        &["remote", "add", "origin", "git@github.com:acme/beta.git"],
+    )
+    .unwrap();
+    let report = discover_full(&env.rt).await;
+    assert_eq!(report.repositories_migrated, 0);
+    let repo_readded = env.store.list_repositories(false).unwrap().remove(0);
+    assert_eq!(repo_readded.repository_id, beta_id);
+    assert!(repo_readded.has_remote);
+    assert_eq!(
+        repo_readded.canonical_remote.as_deref(),
+        Some("github.com/acme/beta")
+    );
+
+    // 7) A private sharing choice follows identity migration (never leaks to
+    //    team visibility and suppresses uploads).
+    env.store.set_repo_visibility(&beta_id, "private").unwrap();
+    let gamma_id = canonical_repository_id("github.com/acme/gamma");
+    git_sync(
+        &repo_dir,
+        &[
+            "remote",
+            "set-url",
+            "origin",
+            "https://github.com/acme/gamma.git",
+        ],
+    )
+    .unwrap();
+    let events_before_private_migration = outbox_events(&env.store).len();
+    let report = discover_full(&env.rt).await;
+    assert_eq!(report.repositories_migrated, 1);
+    let repo_gamma = env.store.list_repositories(false).unwrap().remove(0);
+    assert_eq!(repo_gamma.repository_id, gamma_id);
+    assert_eq!(
+        env.store.repo_visibility(&gamma_id).unwrap().as_deref(),
+        Some("private")
+    );
+    assert!(!env.rt.shares_repository(&gamma_id));
+    assert_eq!(
+        outbox_events(&env.store).len(),
+        events_before_private_migration,
+        "private migration must not upload new events"
+    );
+}
+
+#[tokio::test]
+async fn fork_and_upstream_clones_keep_distinct_identity() {
+    let env = make_env(|_| {});
+    let upstream_clone = env.root.join("upstream-clone");
+    let fork_clone = env.root.join("fork-clone");
+    init_repo_with_commit(&upstream_clone).unwrap();
+    git_sync(
+        &upstream_clone,
+        &[
+            "remote",
+            "add",
+            "origin",
+            "https://github.com/acme/project.git",
+        ],
+    )
+    .unwrap();
+    init_repo_with_commit(&fork_clone).unwrap();
+    git_sync(
+        &fork_clone,
+        &[
+            "remote",
+            "add",
+            "origin",
+            "https://github.com/acme/project.git",
+        ],
+    )
+    .unwrap();
+    discover_full(&env.rt).await;
+    let upstream_id = canonical_repository_id("github.com/acme/project");
+    let repos = env.store.list_repositories(false).unwrap();
+    assert_eq!(repos.len(), 2);
+    assert!(repos.iter().all(|r| r.repository_id == upstream_id));
+    assert_ne!(repos[0].local_repository_id, repos[1].local_repository_id);
+    let workspaces = env.store.list_workspaces(false).unwrap();
+    assert_eq!(workspaces.len(), 2);
+    assert_ne!(workspaces[0].workspace_id, workspaces[1].workspace_id);
+
+    // Switching one clone's origin to a fork moves only that clone; the
+    // upstream clone stays on the original logical repository.
+    let fork_id = canonical_repository_id("github.com/me/project");
+    git_sync(
+        &fork_clone,
+        &[
+            "remote",
+            "set-url",
+            "origin",
+            "https://github.com/me/project.git",
+        ],
+    )
+    .unwrap();
+    let report = discover_full(&env.rt).await;
+    assert_eq!(report.repositories_migrated, 1);
+    let repos = env.store.list_repositories(false).unwrap();
+    let up = repos
+        .iter()
+        .find(|r| r.main_path.ends_with("upstream-clone"))
+        .unwrap();
+    let fork = repos
+        .iter()
+        .find(|r| r.main_path.ends_with("fork-clone"))
+        .unwrap();
+    assert_eq!(up.repository_id, upstream_id);
+    assert_eq!(fork.repository_id, fork_id);
+    let fork_ws = env
+        .store
+        .list_workspaces(false)
+        .unwrap()
+        .into_iter()
+        .find(|w| w.path.ends_with("fork-clone"))
+        .unwrap();
+    assert_eq!(fork_ws.repository_id, fork_id);
+    let upstream_ws = env
+        .store
+        .list_workspaces(false)
+        .unwrap()
+        .into_iter()
+        .find(|w| w.path.ends_with("upstream-clone"))
+        .unwrap();
+    assert_eq!(upstream_ws.repository_id, upstream_id);
 }

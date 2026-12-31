@@ -1906,7 +1906,10 @@ def main():
     ap.add_argument("--strict", action="store_true", help="exit 2 if any check is FAIL")
     args = ap.parse_args()
 
-    root = Path(args.workdir) if args.workdir else Path(tempfile.mkdtemp(prefix="mypulse-verify-"))
+    # Keep Unix socket paths under SUN_LEN even when the platform temp dir is
+    # long (e.g. macOS /var/folders/...).
+    short_tmp = Path("/tmp") if Path("/tmp").is_dir() else None
+    root = Path(args.workdir) if args.workdir else Path(tempfile.mkdtemp(prefix="mpv-", dir=short_tmp))
     if args.workdir and root.exists():
         # allow re-use of an explicit workdir only when empty
         if any(root.iterdir()):

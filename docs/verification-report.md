@@ -8,6 +8,8 @@
 - 隔离方式：所有进程、仓库、凭据、SQLite 数据库、日志均位于临时目录 `/tmp/mypulse-verify-*`；未触碰开发者仓库、用户 MyPulse 主目录或生产数据
 - 最终结论：**CONDITIONAL READY（有条件就绪）**
 
+> 后续更新：本报告中的 ISSUE-1、ISSUE-2、ISSUE-4 已在 `fix/identity-presence` 开发线修复，设计、协议/数据库兼容性与回滚说明见 [identity-presence.md](identity-presence.md)；A18b、正常退出即时离线等回归已通过 `verify_e2e.py --phase all`。
+
 ---
 
 ## English Executive Summary

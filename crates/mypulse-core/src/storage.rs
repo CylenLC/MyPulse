@@ -386,6 +386,40 @@ impl Store {
         self.meta_set("online_since", &fmt_ts(at))
     }
 
+    /// Allocate the next daemon run generation. If the local meta value is
+    /// missing or corrupt, fall back to 1 and continue monotonically.
+    pub fn next_presence_generation(&self) -> Result<u64> {
+        let mut conn = self.lock();
+        let tx = conn.transaction()?;
+        let current: i64 = tx
+            .query_row(
+                "SELECT CAST(value AS INTEGER) FROM meta WHERE key='presence_generation'",
+                [],
+                |r| r.get(0),
+            )
+            .optional()?
+            .unwrap_or(0);
+        let next = current.saturating_add(1).max(1);
+        tx.execute(
+            "INSERT INTO meta(key, value) VALUES('presence_generation', ?1) ON CONFLICT(key) DO UPDATE SET value=excluded.value",
+            params![next.to_string()],
+        )?;
+        tx.commit()?;
+        Ok(next as u64)
+    }
+
+    /// Drop pending graceful-offline notices left over from a previous daemon
+    /// run. A new run has a newer generation and its online heartbeat
+    /// supersedes any stale offline notice that was never delivered.
+    pub fn purge_pending_offline_notices(&self) -> Result<usize> {
+        let conn = self.lock();
+        let n = conn.execute(
+            "DELETE FROM outbox WHERE acked_at IS NULL AND event_type = 'device.offline'",
+            [],
+        )?;
+        Ok(n)
+    }
+
     // ---- repository sharing ---------------------------------------------
 
     /// Local sharing visibility for a logical repository (`private` / `team`).
@@ -419,6 +453,35 @@ impl Store {
              ON CONFLICT(repository_id) DO UPDATE SET visibility=excluded.visibility, updated_at=excluded.updated_at",
             params![repository_id, visibility, fmt_ts(Utc::now())],
         )?;
+        Ok(())
+    }
+
+    /// Carry an explicit sharing visibility across a repository identity
+    /// migration without overwriting a choice already made for the new id.
+    pub fn migrate_repo_visibility(
+        &self,
+        old_repository_id: &str,
+        new_repository_id: &str,
+    ) -> Result<()> {
+        if old_repository_id == new_repository_id {
+            return Ok(());
+        }
+        let mut conn = self.lock();
+        let tx = conn.transaction()?;
+        let old: Option<String> = tx
+            .query_row(
+                "SELECT visibility FROM repo_sharing WHERE repository_id=?1",
+                params![old_repository_id],
+                |r| r.get(0),
+            )
+            .optional()?;
+        if let Some(visibility) = old {
+            tx.execute(
+                "INSERT OR IGNORE INTO repo_sharing(repository_id, visibility, updated_at) VALUES(?1,?2,?3)",
+                params![new_repository_id, visibility, fmt_ts(Utc::now())],
+            )?;
+        }
+        tx.commit()?;
         Ok(())
     }
 
@@ -1302,6 +1365,8 @@ mod tests {
                 paused,
                 pending_events: 0,
                 online_since: Utc::now(),
+                generation: Some(1),
+                heartbeat_interval_seconds: Some(60),
             }),
         );
         e.event_id = Uuid::now_v7();

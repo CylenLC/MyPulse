@@ -15,7 +15,7 @@ real team of 20 people or a live GitHub/Claude Code/Codex installation.
 
 | Area | Evidence |
 |---|---|
-| Work Event Protocol v1 (17 event types, typed envelope, models, API types, remote normalization) | `mypulse-protocol` tests: wire format, round-trip, validation, remote canonicalization; generated JSON Schemas + 17 fixtures; Python cross-language validator (`tests/cross_language/validate_samples.py`) |
+| Work Event Protocol v1 (20 event types, typed envelope, models, API types, remote normalization) | `mypulse-protocol` tests: wire format, round-trip, validation, remote canonicalization; generated JSON Schemas + 20 fixtures; Python cross-language validator (`tests/cross_language/validate_samples.py`) |
 | Workspace discovery (authorized roots, `.git` dir/file, clones, linked worktrees, detached HEAD, unborn repo, submodule exclusion, excludes, symlink loop, unreadable dir, outside-root worktrees, missing root retention, removal events) | real-git integration tests in `crates/mypulse-core/tests/workspace.rs` |
 | Git state (branch/head/detached/ahead-behind/status v2/numstat/commit stats/reflog-based local commit detection) | unit + integration tests on real repos |
 | Watcher pipeline (notify, filtering, debounce, burst aggregation, single-flight, branch/commit/file events, linked worktree common-dir watch, new repo auto-discovery, overflow rescan path) | real filesystem integration tests |
@@ -39,7 +39,7 @@ real team of 20 people or a live GitHub/Claude Code/Codex installation.
 
 | 领域 | 验证依据 |
 |---|---|
-| 工作事件协议 v1（17 种事件类型、强类型信封、数据模型、API 类型、远端地址规范化） | `mypulse-protocol` 测试：线格式、往返编解码、校验、远端地址规范化；生成的 JSON Schema + 17 个样例；Python 跨语言校验器（`tests/cross_language/validate_samples.py`） |
+| 工作事件协议 v1（20 种事件类型、强类型信封、数据模型、API 类型、远端地址规范化） | `mypulse-protocol` 测试：线格式、往返编解码、校验、远端地址规范化；生成的 JSON Schema + 20 个样例；Python 跨语言校验器（`tests/cross_language/validate_samples.py`） |
 | 工作区发现（授权根目录、`.git` 目录/文件、克隆、链接工作树、分离 HEAD、尚无提交的仓库、子模块排除、排除目录、符号链接环路、不可读目录、根目录外工作树、缺失根目录保留、移除事件） | `crates/mypulse-core/tests/workspace.rs` 中基于真实 Git 的集成测试 |
 | Git 状态（分支/HEAD/分离状态/ahead-behind/status v2/numstat/提交统计/基于 reflog 的本地提交识别） | 基于真实仓库的单元测试 + 集成测试 |
 | 监听流水线（notify、过滤、防抖、突发聚合、单飞、分支/提交/文件事件、链接工作树公共目录监听、新仓库自动发现、溢出重扫路径） | 真实文件系统集成测试 |
@@ -61,15 +61,16 @@ real team of 20 people or a live GitHub/Claude Code/Codex installation.
 | 参考服务端 CLI（serve、member add/list、token create、device list/revoke、project restrict/open/grant/revoke/list） | 在手动与脚本化运行中使用；HTTP 管理接口等价物已测试 |
 | 性能测试工具 | `scripts/perf_measure.sh`、`scripts/load_test.py`，结果见 `docs/performance-report.md` |
 
-Test count (this machine, macOS arm64): **95 automated tests** via
-`cargo test --workspace` (protocol 15, core unit 37, core integration 18,
-server unit 4, server API 16, CLI tests 5) — all green;
+Test count (this machine, macOS arm64): **103 automated tests** via
+`cargo test --workspace` (protocol 15, core unit 37, core integration 20,
+server unit 4, server API 22, CLI tests 5) — all green;
 `cargo clippy --workspace --all-targets -- -D warnings` and
 `cargo fmt --check` clean. Raw performance artifacts are stored in
 `docs/perf-results/`. Single-host end-to-end and multi-instance verification
-evidence is recorded in `docs/verification-report.md`.
+evidence is recorded in `docs/verification-report.md`; identity migration, repository
+lifecycle and device presence changes are documented in `docs/identity-presence.md`.
 
-测试数量（本机，macOS arm64）：通过 `cargo test --workspace` 运行共 **95 个自动化测试**（协议 15、core 单元 37、core 集成 18、server 单元 4、server API 16、CLI 5），全部通过；`cargo clippy --workspace --all-targets -- -D warnings` 与 `cargo fmt --check` 均无告警。原始性能测试产物保存在 `docs/perf-results/`。单机端到端与多实例验证证据记录在 `docs/verification-report.md`。
+测试数量（本机，macOS arm64）：通过 `cargo test --workspace` 运行共 **103 个自动化测试**（协议 15、core 单元 37、core 集成 20、server 单元 4、server API 22、CLI 5），全部通过；`cargo clippy --workspace --all-targets -- -D warnings` 与 `cargo fmt --check` 均无告警。原始性能测试产物保存在 `docs/perf-results/`。单机端到端与多实例验证证据记录在 `docs/verification-report.md`；项目身份迁移、仓库生命周期和设备在线状态变更见 `docs/identity-presence.md`。
 
 ## Implemented but not verified in this environment / 已实现但未在当前环境验证
 

@@ -26,7 +26,7 @@ events from current projected state.
   (`EventBody`) flattened into the envelope, so mismatch between type and
   payload is unrepresentable in typed code. Each event type also has its own
   JSON Schema and a deterministic fixture under `schemas/v1/`.
-- 17 event types cover device, repository, worktree, git, session and test
+- 20 event types cover device, repository, worktree, git, session and test
   lifecycle (`device.heartbeat` … `test.completed`).
 - `schema_version` is an integer; v1 is frozen. Additive optional fields are
   allowed within v1; breaking changes require v2 schemas and a new endpoint or
@@ -44,7 +44,7 @@ events from current projected state.
 - `mypulse-protocol` 是协议的唯一事实来源。JSON Schema 与样例夹具由 Rust 类型通过 `mypulse-protocol --bin export-schemas` 生成（CI 中校验漂移）。
 - 每个事件都是一个信封：`schema_version`、`event_id`（UUID v7）、`device_id`，可选的 `repository_id`/`local_repository_id`/`workspace_id`/`session_id`，`sequence`（设备级单调递增）、`occurred_at`、`source`、`event_type`、`payload`。
 - `event_type` + `payload` 被建模为内部标记的 Rust 枚举（`EventBody`）并平铺进信封，因此在强类型代码中不可能出现类型与负载不匹配。每种事件类型在 `schemas/v1/` 下都有独立的 JSON Schema 与确定性样例。
-- 17 种事件类型覆盖设备、仓库、工作树、git、会话与测试的生命周期（`device.heartbeat` … `test.completed`）。
+- 20 种事件类型覆盖设备、仓库、工作树、git、会话与测试的生命周期（`device.heartbeat` … `test.completed`）。
 - `schema_version` 为整数；v1 已冻结。v1 内允许新增可选字段；破坏性变更需要 v2 Schema 以及新端点或协商后的版本。
 - `source` 为封闭枚举（`git-watcher`、`repository-discovery`、`worktree-discovery`、`session-cli`、`claude-code`、`codex`、`daemon`、`test-reporter`、`generic-ipc`、`manual`、`github`），使看板能如实标注数据来源。
 - 设备标识是客户端在登录**之前**生成并持久化到本地注册表的 UUID，并在注册请求中上报。服务端将设备令牌绑定到该 ID，并拒绝 `device_id` 与已认证设备不一致的事件。成员身份仅来自凭据，绝不来自事件体。

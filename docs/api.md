@@ -108,8 +108,8 @@ The snapshot is projected authoritatively for that device (see `docs/protocol.md
 | Endpoint | Response | Query parameters |
 |---|---|---|
 | `GET /api/v1/mypulse/members` | `MembersResponse` — members with devices, online flag, worktrees, sessions, recent activity, `last_updated_at` | – |
-| `GET /api/v1/mypulse/devices` | `DevicesResponse` (admin: all; device token: own member) | – |
-| `GET /api/v1/mypulse/repositories` | `RepositoriesResponse` — active members/workspaces/open sessions, GitHub issues, PRs, CI | – |
+| `GET /api/v1/mypulse/devices` | `DevicesResponse` — each device has `online` plus `presence` (`working` / `idle` / `stopped` / `unknown` / `offline`) (admin: all; device token: own member) | – |
+| `GET /api/v1/mypulse/repositories` | `RepositoriesResponse` — current active projects only (historical/orphan repository rows are retained for history/ACL resolution but excluded), active members/workspaces/open sessions, GitHub issues, PRs, CI | – |
 | `GET /api/v1/mypulse/worktrees` | `WorktreesResponse` — active `WorkspaceState` incl. open sessions | – |
 | `GET /api/v1/mypulse/sessions` | `SessionsResponse` — `WorkSession` incl. `test_status` | – |
 | `GET /api/v1/mypulse/activity` | `ActivityResponse` — timeline items + stream cursor | `after=<cursor>`, `limit` (1–500, default 100) |
@@ -120,8 +120,8 @@ The snapshot is projected authoritatively for that device (see `docs/protocol.md
 | 接口 | 响应 | 查询参数 |
 |---|---|---|
 | `GET /api/v1/mypulse/members` | `MembersResponse`——成员及其设备、在线标记、工作树、会话、近期活动、`last_updated_at` | – |
-| `GET /api/v1/mypulse/devices` | `DevicesResponse`（管理员：全部；设备令牌：仅所属成员） | – |
-| `GET /api/v1/mypulse/repositories` | `RepositoriesResponse`——活跃成员/工作区/开放会话、GitHub issues、PR、CI | – |
+| `GET /api/v1/mypulse/devices` | `DevicesResponse`——每个设备包含 `online` 与 `presence`（`working` / `idle` / `stopped` / `unknown` / `offline`）（管理员：全部；设备令牌：仅所属成员） | – |
+| `GET /api/v1/mypulse/repositories` | `RepositoriesResponse`——仅当前活跃项目（历史/孤立仓库行为历史活动与 ACL 保留但不在此列出）、活跃成员/工作区/开放会话、GitHub issues、PR、CI | – |
 | `GET /api/v1/mypulse/worktrees` | `WorktreesResponse`——活跃的 `WorkspaceState`（含开放会话） | – |
 | `GET /api/v1/mypulse/sessions` | `SessionsResponse`——`WorkSession`（含 `test_status`） | – |
 | `GET /api/v1/mypulse/activity` | `ActivityResponse`——时间线条目 + 流游标 | `after=<cursor>`、`limit`（1–500，默认 100） |

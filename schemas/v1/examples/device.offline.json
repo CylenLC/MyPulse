@@ -1,0 +1,17 @@
+{
+  "device_id": "01900000-0000-7000-8000-0000000000aa",
+  "event_id": "01900000-0000-7000-8000-000000000013",
+  "event_type": "device.offline",
+  "local_repository_id": null,
+  "occurred_at": "2026-12-30T12:00:19Z",
+  "payload": {
+    "generation": 1,
+    "pending_events": 0
+  },
+  "repository_id": null,
+  "schema_version": 1,
+  "sequence": 1019,
+  "session_id": null,
+  "source": "daemon",
+  "workspace_id": null
+}

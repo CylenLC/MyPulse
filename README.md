@@ -96,7 +96,7 @@ crates/
   mypulse-daemon/     后台守护进程二进制
   mypulse-cli/        `mypulse` 命令行客户端（含端到端测试）
   mypulse-server/     参考服务端 + 内嵌看板资源（static/）
-schemas/v1/           生成的 JSON Schema 与 17 个样例夹具
+schemas/v1/           生成的 JSON Schema 与 20 个样例夹具
 docs/                 ADR、协议、API、架构、部署、接入、集成、排障、任务、性能、状态文档
 integrations/         Claude Code hooks、Codex notify、通用 stdio 适配器
 scripts/              安装/卸载、开发服务器、性能测量、压测脚本

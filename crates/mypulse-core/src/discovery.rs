@@ -26,6 +26,7 @@ pub struct DiscoveryReport {
     pub candidates: usize,
     pub repositories_seen: usize,
     pub repositories_added: usize,
+    pub repositories_migrated: usize,
     pub repositories_removed: usize,
     pub worktrees_seen: usize,
     pub worktrees_added: usize,
@@ -686,6 +687,11 @@ async fn run_discovery(
             .map(|r| r.removed_at.is_some())
             .unwrap_or(false);
         let repo_inserted = existing.is_none();
+        let previous_repository_id = existing
+            .as_ref()
+            .map(|r| r.repository_id.clone())
+            .filter(|old| old != &repository_id);
+        let identity_migrated = previous_repository_id.is_some();
         let repo = RepositoryRow {
             local_repository_id: local_repository_id.clone(),
             repository_id: repository_id.clone(),
@@ -703,6 +709,16 @@ async fn run_discovery(
         if let Err(e) = rt.store.upsert_repository(&repo) {
             report.errors.push(format!("store repository: {e}"));
             continue;
+        }
+        // Carry an explicit sharing choice across a logical identity change so
+        // a private repository can never become team-visible just because its
+        // remote URL changed.
+        if let Some(old_id) = &previous_repository_id {
+            if let Err(e) = rt.store.migrate_repo_visibility(old_id, &repository_id) {
+                report
+                    .errors
+                    .push(format!("migrate repository sharing: {e}"));
+            }
         }
         // First discovery decides the default sharing visibility for this
         // repository (an explicit choice made with `mypulse share` is kept).
@@ -789,6 +805,7 @@ async fn run_discovery(
 
         // Upsert workspaces first so repository events can reference a main workspace.
         let mut workspace_events: Vec<(String, bool, bool)> = Vec::new();
+        let mut all_workspace_plans: Vec<(String, bool, bool)> = Vec::new();
         let mut plan_ws_ids: Vec<String> = Vec::new();
         let mut main_workspace_id: Option<String> = None;
         for plan in &plans {
@@ -843,6 +860,7 @@ async fn run_discovery(
             if plan.is_main {
                 main_workspace_id = Some(workspace_id.clone());
             }
+            all_workspace_plans.push((workspace_id.clone(), plan.is_main, plan.outside_roots));
             if existing_ws.is_none() || ws_was_removed {
                 report.worktrees_added += 1;
                 workspace_events.push((workspace_id, plan.is_main, plan.outside_roots));
@@ -853,12 +871,41 @@ async fn run_discovery(
         }
         report.worktrees_seen += plans.len();
 
-        // Repository discovered event.
-        if repo_inserted || was_removed {
+        let any_shared = plans
+            .iter()
+            .any(|p| !p.outside_roots || cfg.discovery.share_outside_roots);
+        // Repository identity migration event: same local clone, new logical
+        // repository id. One atomic event lets the server re-point all of this
+        // clone's workspaces and archive the old project without transient
+        // duplicate projects.
+        if let Some(previous) = previous_repository_id.as_deref() {
+            report.repositories_migrated += 1;
+            if any_shared {
+                let ctx = EventContext {
+                    repository_id: Some(repository_id.clone()),
+                    local_repository_id: Some(local_repository_id.clone()),
+                    workspace_id: main_workspace_id.clone(),
+                    session_id: None,
+                };
+                let body = EventBody::RepositoryMigrated(RepositoryMigratedPayload {
+                    local_repository_id: local_repository_id.clone(),
+                    previous_repository_id: previous.to_string(),
+                    name: repo.name.clone(),
+                    canonical_remote: repo.canonical_remote.clone(),
+                    host: repo.host.clone(),
+                    owner: repo.owner.clone(),
+                    has_remote: repo.has_remote,
+                    worktree_count: plans.len() as u32,
+                });
+                if emit(rt, EventSource::RepositoryDiscovery, ctx, body, &mut report) {
+                    report.events_emitted += 1;
+                }
+            }
+        }
+        // Repository discovered event (first discovery / re-discovery after a
+        // local removal; identity migrations use repository.migrated above).
+        if !identity_migrated && (repo_inserted || was_removed) {
             report.repositories_added += 1;
-            let any_shared = plans
-                .iter()
-                .any(|p| !p.outside_roots || cfg.discovery.share_outside_roots);
             if any_shared {
                 let ctx = EventContext {
                     repository_id: Some(repository_id.clone()),
@@ -880,8 +927,16 @@ async fn run_discovery(
                 }
             }
         }
-        // Worktree discovered events (only for shared worktrees).
-        for (workspace_id, is_main, outside) in workspace_events {
+        // Worktree discovered events (only for shared worktrees). After an
+        // identity migration all worktrees are re-announced under the new id
+        // so a server that missed earlier events converges, and historical
+        // active workspaces are re-pointed consistently.
+        let discovered_workspaces: Vec<(String, bool, bool)> = if identity_migrated {
+            all_workspace_plans
+        } else {
+            workspace_events
+        };
+        for (workspace_id, is_main, outside) in discovered_workspaces {
             if outside && !cfg.discovery.share_outside_roots {
                 continue;
             }
