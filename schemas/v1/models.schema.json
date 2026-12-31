@@ -140,6 +140,46 @@
       ],
       "type": "object"
     },
+    "DevicePresence": {
+      "description": "Fine-grained device presence. `online` is true only for `working`/`idle`; online does not imply that the member is actively working.",
+      "oneOf": [
+        {
+          "description": "Online and has at least one open work session.",
+          "enum": [
+            "working"
+          ],
+          "type": "string"
+        },
+        {
+          "description": "Online but no open work session.",
+          "enum": [
+            "idle"
+          ],
+          "type": "string"
+        },
+        {
+          "description": "Gracefully shut down (explicit offline notification).",
+          "enum": [
+            "stopped"
+          ],
+          "type": "string"
+        },
+        {
+          "description": "Heartbeat overdue after a connection interruption; not yet timed out.",
+          "enum": [
+            "unknown"
+          ],
+          "type": "string"
+        },
+        {
+          "description": "Offline after heartbeat timeout, never seen or revoked.",
+          "enum": [
+            "offline"
+          ],
+          "type": "string"
+        }
+      ]
+    },
     "DeviceView": {
       "description": "Device as exposed by the server API.",
       "properties": {
@@ -203,6 +243,15 @@
             "integer",
             "null"
           ]
+        },
+        "presence": {
+          "allOf": [
+            {
+              "$ref": "#/definitions/DevicePresence"
+            }
+          ],
+          "default": "offline",
+          "description": "Distinguishes working / idle / stopped / unknown / offline."
         },
         "revoked_at": {
           "format": "date-time",
@@ -1330,6 +1379,15 @@
         "generated_at": {
           "format": "date-time",
           "type": "string"
+        },
+        "generation": {
+          "description": "Daemon run generation that produced this snapshot.",
+          "format": "uint64",
+          "minimum": 0.0,
+          "type": [
+            "integer",
+            "null"
+          ]
         },
         "paused": {
           "type": "boolean"

@@ -212,6 +212,18 @@
   };
 
   function statusLabel(status) { return STATUS_LABELS[status] || status || "未知"; }
+  var PRESENCE_LABELS = {
+    working: "在线 · 工作中",
+    idle: "在线 · 空闲",
+    stopped: "已正常退出",
+    unknown: "连接暂时未知",
+    offline: "离线",
+  };
+  function presenceLabel(d) {
+    if (!d) return "离线";
+    if (d.revoked_at) return "已吊销";
+    return PRESENCE_LABELS[d.presence] || (d.online ? "在线" : "离线");
+  }
 
   function statusPill(status) {
     var cls = { active: "green", blocked: "red", completed: "blue", stale: "amber" }[status] || "outline";
@@ -337,10 +349,18 @@
       var openSessions = (m.sessions || []).filter(function (s) { return s.status === "active" || s.status === "blocked"; });
       var closedSessions = (m.sessions || []).filter(function (s) { return s.status !== "active" && s.status !== "blocked"; }).slice(0, 3);
       var onlineDevices = (m.devices || []).filter(function (d) { return d.online; });
+      var devicesForPresence = m.devices || [];
+      var memberPresenceLabel = m.online
+        ? "在线 · " + onlineDevices.length + " 台设备"
+        : devicesForPresence.some(function (d) { return d.presence === "unknown"; })
+          ? "连接暂时未知"
+          : devicesForPresence.some(function (d) { return d.presence === "stopped"; })
+            ? "已正常退出"
+            : "离线";
       var presence = [];
       presence.push(el("span", { class: "pill " + (m.online ? "green" : "") },
         el("span", { class: "dot " + (m.online ? "on" : "off") }),
-        m.online ? "在线 · " + onlineDevices.length + " 台设备" : "离线"));
+        memberPresenceLabel));
       presence.push(el("span", { class: "pill " + (openSessions.length ? "blue" : "outline") },
         openSessions.length + " 个开放会话"));
       if ((m.worktrees || []).some(function (w) { return w.has_uncommitted_changes; })) {
@@ -377,7 +397,7 @@
       var deviceLine = (m.devices || []).map(function (d) {
         return el("span", null,
           el("span", { class: "dot " + (d.online ? "on" : "off") }),
-          " ", el("b", null, d.name), " " + d.os + "/" + d.arch + " · " + (d.revoked_at ? "已吊销" : d.online ? "在线" : "最近在线 " + ago(d.last_seen_at)) + (d.paused ? " · 已暂停" : ""));
+          " ", el("b", null, d.name), " " + d.os + "/" + d.arch + " · " + presenceLabel(d) + (d.online ? "" : d.last_seen_at ? " · 最近在线 " + ago(d.last_seen_at) : "") + (d.paused ? " · 已暂停" : ""));
       });
 
       var block = el("div", { class: "block" },

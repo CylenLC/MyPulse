@@ -12,16 +12,16 @@ Status legend: ✅ done and verified by automated tests or real measurements ·
 |---|---|---|---|---|
 | P0-1 | Inspect existing dashboard / repo environment | – | Existing MyRuntime checkout located read-only; no files modified; decision recorded | ✅ (MyRuntime not modified; reference server chosen) |
 | P0-2 | ADRs for architecture, protocol, outbox, privacy, server, sessions | P0-1 | 6 ADRs merged under `docs/adr/` | ✅ |
-| P0-3 | `mypulse-protocol` crate: envelope, 17 event types, models, API types | P0-2 | Typed round-trip tests, wire format matches spec example, unknown types rejected | ✅ (11 unit tests) |
-| P0-4 | JSON Schema + fixtures + cross-language checker | P0-3 | `export-schemas --check` clean; 17 fixtures validate in Rust and Python | ✅ |
+| P0-3 | `mypulse-protocol` crate: envelope, 20 event types, models, API types | P0-2 | Typed round-trip tests, wire format matches spec example, unknown types rejected | ✅ (11 unit tests) |
+| P0-4 | JSON Schema + fixtures + cross-language checker | P0-3 | `export-schemas --check` clean; 20 fixtures validate in Rust and Python | ✅ |
 | P0-5 | Freeze `/api/v1/mypulse/*` contract in `api.rs` + `docs/api.md` | P0-3 | Client & server compile against the same types | ✅ |
 
 | 编号 | 任务 | 依赖 | 验收标准 | 状态 |
 |---|---|---|---|---|
 | P0-1 | 调研现有看板/仓库环境 | – | 以只读方式定位现有 MyRuntime 检出；不修改任何文件；记录决策 | ✅（未修改 MyRuntime；选定参考服务端方案） |
 | P0-2 | 架构、协议、发件箱、隐私、服务端、会话等 ADR | P0-1 | 6 份 ADR 合并入 `docs/adr/` | ✅ |
-| P0-3 | `mypulse-protocol` crate：信封、17 种事件类型、模型、API 类型 | P0-2 | 强类型往返测试、线格式与规范示例一致、未知类型被拒绝 | ✅（11 个单元测试） |
-| P0-4 | JSON Schema + 样例夹具 + 跨语言校验器 | P0-3 | `export-schemas --check` 无漂移；17 个样例在 Rust 与 Python 中均校验通过 | ✅ |
+| P0-3 | `mypulse-protocol` crate：信封、20 种事件类型、模型、API 类型 | P0-2 | 强类型往返测试、线格式与规范示例一致、未知类型被拒绝 | ✅（11 个单元测试） |
+| P0-4 | JSON Schema + 样例夹具 + 跨语言校验器 | P0-3 | `export-schemas --check` 无漂移；20 个样例在 Rust 与 Python 中均校验通过 | ✅ |
 | P0-5 | 在 `api.rs` 与 `docs/api.md` 中冻结 `/api/v1/mypulse/*` 契约 | P0-3 | 客户端与服务端基于同一套类型编译 | ✅ |
 
 ## Phase 1 — Local Workspace Awareness / 阶段 1——本地工作区感知

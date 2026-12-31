@@ -33,6 +33,24 @@
         "agent_version": {
           "type": "string"
         },
+        "generation": {
+          "description": "Monotonic client process generation. A newer generation always supersedes presence/identity state from older runs of the same device.",
+          "format": "uint64",
+          "minimum": 0.0,
+          "type": [
+            "integer",
+            "null"
+          ]
+        },
+        "heartbeat_interval_seconds": {
+          "description": "Expected heartbeat interval in seconds (used by the server to classify a missing heartbeat as `unknown` before the offline timeout).",
+          "format": "uint64",
+          "minimum": 0.0,
+          "type": [
+            "integer",
+            "null"
+          ]
+        },
         "online_since": {
           "format": "date-time",
           "type": "string"

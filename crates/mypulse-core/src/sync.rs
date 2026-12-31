@@ -210,6 +210,8 @@ impl Engine {
             paused: self.rt.is_paused(),
             pending_events: pending,
             online_since: self.rt.online_since,
+            generation: Some(self.rt.presence_generation),
+            heartbeat_interval_seconds: Some(self.rt.config.sync.heartbeat_seconds.max(1)),
         });
         let _ = self
             .rt
@@ -648,6 +650,70 @@ pub async fn run_sync_loop(
         auth_backoff_until: None,
     };
     engine.run(shutdown).await;
+}
+
+/// Best-effort delivery of the graceful-offline notice during daemon
+/// shutdown. Uses a short request timeout and only acknowledges that notice;
+/// any other queued events remain in the outbox for the next run.
+pub async fn send_offline_notice(
+    rt: &Arc<WorkspaceRuntime>,
+    home: &AppPaths,
+    event: &ActivityEvent,
+    timeout: Duration,
+) -> bool {
+    let Ok(Some(creds)) = auth::load_credentials(home) else {
+        return false;
+    };
+    let configured = rt.config.server.url.trim_end_matches('/');
+    if creds.server_url.trim_end_matches('/') != configured {
+        return false;
+    }
+    let Ok(client) = auth::http_client(&rt.config) else {
+        return false;
+    };
+    let payload = match serde_json::to_vec(&EventBatchRequest {
+        events: vec![event.clone()],
+    }) {
+        Ok(p) => p,
+        Err(_) => return false,
+    };
+    let url = auth::endpoint(&creds.server_url, "/api/v1/mypulse/events/batch");
+    let resp = client
+        .post(&url)
+        .bearer_auth(&creds.access_token)
+        .header("content-type", "application/json")
+        .body(payload)
+        .timeout(timeout)
+        .send()
+        .await;
+    match resp {
+        Ok(r) if r.status().is_success() => match r.json::<EventBatchResponse>().await {
+            Ok(parsed) => {
+                let mut acked = false;
+                for res in &parsed.results {
+                    if res.event_id != event.event_id {
+                        continue;
+                    }
+                    match res.status {
+                        IngestStatus::Accepted | IngestStatus::Duplicate => {
+                            let _ = rt.store.ack_events(&[res.event_id.to_string()]);
+                            acked = true;
+                        }
+                        IngestStatus::Rejected => {
+                            let _ = rt.store.mark_rejected(
+                                &[res.event_id.to_string()],
+                                res.reason.as_deref().unwrap_or("rejected"),
+                            );
+                        }
+                    }
+                }
+                acked
+            }
+            Err(_) => false,
+        },
+        Ok(_) => false,
+        Err(_) => false,
+    }
 }
 
 /// Wait until the outbox is empty or `timeout` elapses (used by `sync flush`).

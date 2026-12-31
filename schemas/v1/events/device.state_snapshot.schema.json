@@ -433,6 +433,15 @@
           "format": "date-time",
           "type": "string"
         },
+        "generation": {
+          "description": "Daemon run generation that produced this snapshot.",
+          "format": "uint64",
+          "minimum": 0.0,
+          "type": [
+            "integer",
+            "null"
+          ]
+        },
         "paused": {
           "type": "boolean"
         },

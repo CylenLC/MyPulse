@@ -65,6 +65,8 @@ pub async fn run_daemon(paths: AppPaths) -> Result<()> {
     let config = AppConfig::load(&config_path)?;
     let started_wall = Utc::now();
     let store = Arc::new(Store::open(&paths.db_file())?);
+    let presence_generation = store.next_presence_generation()?;
+    let _ = store.purge_pending_offline_notices();
     let online_since = match store.meta_get("online_since").ok().flatten() {
         Some(raw) => crate::storage::parse_ts(&raw),
         None => {
@@ -76,7 +78,13 @@ pub async fn run_daemon(paths: AppPaths) -> Result<()> {
         Duration::from_secs(config.discovery.git_timeout_seconds.max(1)),
         config.discovery.max_concurrent_git.max(1),
     );
-    let rt = WorkspaceRuntime::new(Arc::new(config), store, runner, online_since);
+    let rt = WorkspaceRuntime::new(
+        Arc::new(config),
+        store,
+        runner,
+        online_since,
+        presence_generation,
+    );
     if let Ok(pid) = std::fs::metadata(paths.lock_file()).map(|_| std::process::id()) {
         let _ = std::fs::write(paths.pid_file(), format!("{pid}\n"));
     }
@@ -211,6 +219,13 @@ pub async fn run_daemon(paths: AppPaths) -> Result<()> {
     info!("shutdown requested");
     watcher_handle.shutdown();
     let _ = shutdown_tx.send(true);
+    // Proactively notify the server that this device is stopping normally.
+    // A short bounded timeout keeps shutdown responsive when the server is
+    // unreachable; on failure the notice stays queued (and is superseded by
+    // the next run's generation) while heartbeat timeout remains the fallback.
+    if let Ok(Some(offline)) = rt.emit_offline_notice() {
+        let _ = sync::send_offline_notice(&rt, &paths, &offline, Duration::from_millis(1200)).await;
+    }
     let _ = tokio::time::timeout(Duration::from_secs(2), ipc_task).await;
     let _ = std::fs::remove_file(paths.pid_file());
     let _ = std::fs::remove_file(paths.socket_file());

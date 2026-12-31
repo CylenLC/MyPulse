@@ -115,7 +115,9 @@ fn all_event_schemas() -> Vec<(EventType, Value)> {
     }
     add!(DeviceHeartbeatPayload, DeviceHeartbeat);
     add!(DeviceStateSnapshotPayload, DeviceStateSnapshot);
+    add!(DeviceOfflinePayload, DeviceOffline);
     add!(RepositoryDiscoveredPayload, RepositoryDiscovered);
+    add!(RepositoryMigratedPayload, RepositoryMigrated);
     add!(RepositoryRemovedPayload, RepositoryRemoved);
     add!(WorktreeDiscoveredPayload, WorktreeDiscovered);
     add!(WorktreeRemovedPayload, WorktreeRemoved);
@@ -313,6 +315,8 @@ fn example_files() -> Vec<(PathBuf, String)> {
                 paused: false,
                 pending_events: 3,
                 online_since: base_time(),
+                generation: Some(1),
+                heartbeat_interval_seconds: Some(60),
             }),
         ),
         build_event(
@@ -378,6 +382,17 @@ fn example_files() -> Vec<(PathBuf, String)> {
                     ended_at: None,
                 }],
                 generated_at: base_time(),
+                generation: Some(1),
+            }),
+        ),
+        build_event(
+            19,
+            1019,
+            EventSource::Daemon,
+            EventContext::default(),
+            EventBody::DeviceOffline(DeviceOfflinePayload {
+                generation: 1,
+                pending_events: Some(0),
             }),
         ),
         build_event(
@@ -389,6 +404,22 @@ fn example_files() -> Vec<(PathBuf, String)> {
                 local_repository_id: "lr_4f1c2a9b".into(),
                 name: "example".into(),
                 canonical_remote: Some("github.com/acme/example".into()),
+                host: Some("github.com".into()),
+                owner: Some("acme".into()),
+                has_remote: true,
+                worktree_count: 2,
+            }),
+        ),
+        build_event(
+            20,
+            1020,
+            EventSource::RepositoryDiscovery,
+            ctx(true, false, false),
+            EventBody::RepositoryMigrated(RepositoryMigratedPayload {
+                local_repository_id: "lr_4f1c2a9b".into(),
+                previous_repository_id: "repo_6f553e6b1c2a9b4d".into(),
+                name: "renamed-example".into(),
+                canonical_remote: Some("github.com/acme/renamed-example".into()),
                 host: Some("github.com".into()),
                 owner: Some("acme".into()),
                 has_remote: true,
