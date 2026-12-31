@@ -328,6 +328,11 @@ WHERE lifecycle = 'active'
   AND NOT EXISTS (SELECT 1 FROM github_ci g WHERE g.repository_id = repositories.repository_id);
 "#;
 
+/// v6: additive AI coding activity metadata on sessions (JSON, nullable).
+const MIGRATION_V6: &str = r#"
+ALTER TABLE sessions ADD COLUMN coding_json TEXT;
+"#;
+
 impl Db {
     pub fn open(path: &Path) -> Result<Db> {
         if let Some(parent) = path.parent() {
@@ -367,12 +372,13 @@ fn migrate(conn: &mut Connection) -> Result<()> {
             |r| r.get(0),
         )
         .unwrap_or(0);
-    let migrations: [(i64, &str); 5] = [
+    let migrations: [(i64, &str); 6] = [
         (1, MIGRATION_V1),
         (2, MIGRATION_V2),
         (3, MIGRATION_V3),
         (4, MIGRATION_V4),
         (5, MIGRATION_V5),
+        (6, MIGRATION_V6),
     ];
     for (version, sql) in migrations {
         if current >= version {
@@ -421,7 +427,7 @@ mod tests {
                 r.get(0)
             })
             .unwrap();
-        assert_eq!(version, 5);
+        assert_eq!(version, 6);
         let cols: Vec<String> = conn
             .prepare("SELECT name FROM pragma_table_info('repositories')")
             .unwrap()
@@ -490,7 +496,7 @@ mod tests {
                     r.get(0)
                 })
                 .unwrap();
-            assert_eq!(version, 5);
+            assert_eq!(version, 6);
             let rows: Vec<(String, Option<String>, String)> = conn
                 .prepare("SELECT repository_id, owner_member_id, visibility FROM repositories ORDER BY repository_id")
                 .unwrap()
@@ -513,7 +519,7 @@ mod tests {
             .lock()
             .query_row("SELECT COUNT(*) FROM schema_migrations", [], |r| r.get(0))
             .unwrap();
-        assert_eq!(versions, 5);
+        assert_eq!(versions, 6);
         drop(db);
         let _ = std::fs::remove_file(path);
     }
@@ -562,7 +568,7 @@ mod tests {
                     r.get(0)
                 })
                 .unwrap();
-            assert_eq!(version, 5);
+            assert_eq!(version, 6);
             let lifecycles: Vec<(String, String)> = conn
                 .prepare("SELECT repository_id, lifecycle FROM repositories ORDER BY repository_id")
                 .unwrap()
@@ -589,6 +595,119 @@ mod tests {
                 .unwrap();
             assert_eq!(device, (0, None, None));
         }
+        drop(db);
+        for suffix in ["", "-wal", "-shm"] {
+            let _ = std::fs::remove_file(format!("{}{suffix}", path.display()));
+        }
+    }
+
+    /// A real v5 database (as produced by a server running line A's binary)
+    /// must upgrade to v6 additively: coding_json is appended, existing
+    /// lifecycle / presence / session rows survive untouched, and re-opening
+    /// is a no-op.
+    #[test]
+    fn v5_db_upgrades_to_v6_preserving_lifecycle_presence_and_sessions() {
+        let path = temp_db_path("v5-to-v6");
+        {
+            let conn = Connection::open(&path).unwrap();
+            conn.execute_batch(
+                "CREATE TABLE schema_migrations (version INTEGER PRIMARY KEY, applied_at TEXT NOT NULL);",
+            )
+            .unwrap();
+            for sql in [
+                MIGRATION_V1,
+                MIGRATION_V2,
+                MIGRATION_V3,
+                MIGRATION_V4,
+                MIGRATION_V5,
+            ] {
+                conn.execute_batch(sql).unwrap();
+            }
+            conn.execute_batch(
+                "INSERT INTO schema_migrations(version, applied_at) VALUES
+                    (1,'2026-01-01T00:00:00Z'),(2,'2026-01-01T00:00:00Z'),
+                    (3,'2026-01-01T00:00:00Z'),(4,'2026-01-01T00:00:00Z'),
+                    (5,'2026-01-01T00:00:00Z');
+                 INSERT INTO members(id,name,handle,created_at) VALUES('mem_1','Alice','alice','2026-01-01T00:00:00Z');
+                 INSERT INTO devices(device_id,member_id,name,os,arch,agent_version,token_hash,created_at,last_seen_at,
+                        presence_generation,presence_state,presence_heartbeat_at,heartbeat_interval_seconds)
+                    VALUES('dev_1','mem_1','dev','macos','aarch64','0.1.0','hash_1','2026-01-01T00:00:00Z','2026-01-02T00:00:00Z',
+                        3,'online','2026-01-02T00:00:00Z',15);
+                 INSERT INTO repositories(repository_id,name,canonical_remote,host,owner,has_remote,first_seen_at,updated_at,owner_member_id,visibility,lifecycle)
+                    VALUES('repo_x','x','github.com/acme/x','github.com','acme',1,'2026-01-01T00:00:00Z','2026-01-01T00:00:00Z','mem_1','private','active');
+                 INSERT INTO workspaces(workspace_id,repository_id,local_repository_id,member_id,device_id,branch,updated_at,last_occurred_us,last_sequence,active)
+                    VALUES('ws_x','repo_x','lr_x','mem_1','dev_1','main','2026-01-01T00:00:00Z',1,1,1);
+                 INSERT INTO sessions(session_id,workspace_id,repository_id,member_id,device_id,source,objective,status,
+                        started_at,updated_at,last_occurred_us,last_sequence)
+                    VALUES('sess_x','ws_x','repo_x','mem_1','dev_1','session-cli','refactor auth','active',
+                        '2026-01-01T00:00:00Z','2026-01-01T01:00:00Z',10,3);",
+            )
+            .unwrap();
+        }
+        let db = Db::open(&path).unwrap();
+        {
+            let conn = db.lock();
+            let version: i64 = conn
+                .query_row("SELECT MAX(version) FROM schema_migrations", [], |r| {
+                    r.get(0)
+                })
+                .unwrap();
+            assert_eq!(version, 6);
+            // coding_json appended, NULL for pre-existing rows.
+            let coding_col: i64 = conn
+                .query_row(
+                    "SELECT COUNT(*) FROM pragma_table_info('sessions') WHERE name='coding_json'",
+                    [],
+                    |r| r.get(0),
+                )
+                .unwrap();
+            assert_eq!(coding_col, 1);
+            let (coding_json, objective): (Option<String>, String) = conn
+                .query_row(
+                    "SELECT coding_json, objective FROM sessions WHERE session_id='sess_x'",
+                    [],
+                    |r| Ok((r.get(0)?, r.get(1)?)),
+                )
+                .unwrap();
+            assert_eq!(coding_json, None);
+            assert_eq!(objective, "refactor auth");
+            // A v6 server can write coding metadata into the new column.
+            conn.execute(
+                "UPDATE sessions SET coding_json=?1 WHERE session_id='sess_x'",
+                rusqlite::params![r#"{"tool":"claude-code","activity_state":"active","state_evidence":"observed"}"#],
+            )
+            .unwrap();
+            // Lifecycle and presence state from v5 survive untouched.
+            let lifecycle: String = conn
+                .query_row(
+                    "SELECT lifecycle FROM repositories WHERE repository_id='repo_x'",
+                    [],
+                    |r| r.get(0),
+                )
+                .unwrap();
+            assert_eq!(lifecycle, "active");
+            let device: (i64, Option<String>, Option<i64>) = conn
+                .query_row(
+                    "SELECT presence_generation, presence_state, heartbeat_interval_seconds
+                     FROM devices WHERE device_id='dev_1'",
+                    [],
+                    |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)),
+                )
+                .unwrap();
+            assert_eq!(device, (3, Some("online".into()), Some(15)));
+        }
+        drop(db);
+        // Re-opening an already migrated v6 database is a no-op.
+        let db = Db::open(&path).unwrap();
+        let (rows, version): (i64, i64) = db
+            .lock()
+            .query_row(
+                "SELECT (SELECT COUNT(*) FROM schema_migrations), (SELECT MAX(version) FROM schema_migrations)",
+                [],
+                |r| Ok((r.get(0)?, r.get(1)?)),
+            )
+            .unwrap();
+        assert_eq!((rows, version), (6, 6));
         drop(db);
         for suffix in ["", "-wal", "-shm"] {
             let _ = std::fs::remove_file(format!("{}{suffix}", path.display()));

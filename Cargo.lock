@@ -1340,6 +1340,7 @@ dependencies = [
  "dirs",
  "fs2",
  "hex",
+ "libc",
  "mypulse-protocol",
  "notify",
  "reqwest 0.12.28",

@@ -3,7 +3,7 @@
 use chrono::{DateTime, Utc};
 use mypulse_protocol::api::{ActivityItem, IngestStatus, StreamUpdate};
 use mypulse_protocol::events::*;
-use mypulse_protocol::models::{TestStatus, WorkSession};
+use mypulse_protocol::models::{CodingActivityState, CodingSessionMeta, TestStatus, WorkSession};
 use mypulse_protocol::parse_event;
 use rusqlite::{params, Connection, OptionalExtension, Transaction};
 use serde_json::{json, Value};
@@ -66,6 +66,7 @@ pub struct SessionDbRow {
     pub related_issue: Option<String>,
     pub related_pr: Option<String>,
     pub test_status: Option<TestStatus>,
+    pub coding: Option<CodingSessionMeta>,
     pub started_at: DateTime<Utc>,
     pub updated_at: DateTime<Utc>,
     pub ended_at: Option<DateTime<Utc>>,
@@ -90,6 +91,7 @@ impl SessionDbRow {
             related_issue: self.related_issue.clone(),
             related_pr: self.related_pr.clone(),
             test_status: self.test_status.clone(),
+            coding: self.coding.clone(),
             started_at: self.started_at,
             updated_at: self.updated_at,
             ended_at: self.ended_at,
@@ -248,7 +250,7 @@ pub fn get_session(
 ) -> Result<Option<SessionDbRow>, rusqlite::Error> {
     conn.query_row(
         "SELECT session_id, workspace_id, repository_id, member_id, device_id, source, objective, current_step, status, latest_summary,
-                blockers_json, related_issue, related_pr, test_status_json, started_at, updated_at, ended_at, last_occurred_us, last_sequence
+                blockers_json, related_issue, related_pr, test_status_json, started_at, updated_at, ended_at, last_occurred_us, last_sequence, coding_json
          FROM sessions WHERE session_id=?1",
         params![session_id],
         row_to_session,
@@ -259,7 +261,7 @@ pub fn get_session(
 pub fn list_sessions(conn: &Connection) -> Result<Vec<SessionDbRow>, rusqlite::Error> {
     let mut stmt = conn.prepare(
         "SELECT session_id, workspace_id, repository_id, member_id, device_id, source, objective, current_step, status, latest_summary,
-                blockers_json, related_issue, related_pr, test_status_json, started_at, updated_at, ended_at, last_occurred_us, last_sequence
+                blockers_json, related_issue, related_pr, test_status_json, started_at, updated_at, ended_at, last_occurred_us, last_sequence, coding_json
          FROM sessions ORDER BY updated_at DESC, session_id",
     )?;
     let rows = stmt
@@ -276,6 +278,7 @@ fn row_to_session(r: &rusqlite::Row<'_>) -> rusqlite::Result<SessionDbRow> {
     let started: String = r.get(14)?;
     let updated: String = r.get(15)?;
     let ended: Option<String> = r.get(16)?;
+    let coding_json: Option<String> = r.get(19)?;
     Ok(SessionDbRow {
         session_id: r.get(0)?,
         workspace_id: r.get(1)?,
@@ -291,6 +294,7 @@ fn row_to_session(r: &rusqlite::Row<'_>) -> rusqlite::Result<SessionDbRow> {
         related_issue: r.get(11)?,
         related_pr: r.get(12)?,
         test_status: test_json.and_then(|j| serde_json::from_str(&j).ok()),
+        coding: coding_json.and_then(|j| serde_json::from_str::<CodingSessionMeta>(&j).ok()),
         started_at: parse_ts(&started).unwrap_or_else(Utc::now),
         updated_at: parse_ts(&updated).unwrap_or_else(Utc::now),
         ended_at: ended.and_then(|s| parse_ts(&s)),
@@ -307,7 +311,7 @@ fn save_session(conn: &Connection, s: &SessionDbRow) -> Result<(), rusqlite::Err
             |r| r.get(0),
         )
         .optional()?;
-    let args: [&dyn rusqlite::ToSql; 19] = [
+    let args: [&dyn rusqlite::ToSql; 20] = [
         &s.session_id,
         &s.workspace_id,
         &s.repository_id,
@@ -329,20 +333,23 @@ fn save_session(conn: &Connection, s: &SessionDbRow) -> Result<(), rusqlite::Err
         &s.ended_at.map(fmt_ts),
         &s.last_occurred_us,
         &s.last_sequence,
+        &s.coding
+            .as_ref()
+            .and_then(|c| serde_json::to_string(c).ok()),
     ];
     if exists.is_some() {
         conn.execute(
             "UPDATE sessions SET workspace_id=?2, repository_id=?3, member_id=?4, device_id=?5, source=?6, objective=?7, current_step=?8,
                 status=?9, latest_summary=?10, blockers_json=?11, related_issue=?12, related_pr=?13, test_status_json=?14, started_at=?15,
-                updated_at=?16, ended_at=?17, last_occurred_us=?18, last_sequence=?19
+                updated_at=?16, ended_at=?17, last_occurred_us=?18, last_sequence=?19, coding_json=?20
              WHERE session_id=?1",
             &args[..],
         )?;
     } else {
         conn.execute(
             "INSERT INTO sessions(session_id, workspace_id, repository_id, member_id, device_id, source, objective, current_step, status,
-                latest_summary, blockers_json, related_issue, related_pr, test_status_json, started_at, updated_at, ended_at, last_occurred_us, last_sequence)
-             VALUES(?1,?2,?3,?4,?5,?6,?7,?8,?9,?10,?11,?12,?13,?14,?15,?16,?17,?18,?19)",
+                latest_summary, blockers_json, related_issue, related_pr, test_status_json, started_at, updated_at, ended_at, last_occurred_us, last_sequence, coding_json)
+             VALUES(?1,?2,?3,?4,?5,?6,?7,?8,?9,?10,?11,?12,?13,?14,?15,?16,?17,?18,?19,?20)",
             &args[..],
         )?;
     }
@@ -767,45 +774,95 @@ fn event_kind(event_type: EventType) -> &'static str {
     }
 }
 
+fn coding_detail(c: &CodingSessionMeta) -> Value {
+    serde_json::to_value(c).unwrap_or_else(|_| json!({}))
+}
+
 fn describe_session_activity(
     event_type: EventType,
     p: &SessionPayload,
     occurred_at: DateTime<Utc>,
+    prev_coding_state: Option<CodingActivityState>,
 ) -> Option<ActivityDraft> {
+    let coding = p.coding.as_ref();
+    let coding_state_changed = coding.and_then(|c| c.activity_state) != prev_coding_state;
     match event_type {
         EventType::SessionStarted => {
-            let summary = match &p.objective {
-                Some(obj) => format!("开始工作：{obj}"),
-                None => "开始工作（未上报目标）".to_string(),
+            let summary = match (
+                coding.and_then(|c| c.activity_summary.clone()),
+                &p.objective,
+            ) {
+                (Some(text), _) => format!("开始 AI 编码：{text}"),
+                (None, Some(obj)) => format!("开始工作：{obj}"),
+                (None, None) => match coding {
+                    Some(c) => format!("使用 {} 开始会话", c.tool.display_name()),
+                    None => "开始工作（未上报目标）".to_string(),
+                },
             };
+            let mut detail =
+                json!({"objective": p.objective, "status": p.status, "source": p.source.as_str()});
+            if let Some(c) = coding {
+                detail["coding"] = coding_detail(c);
+            }
             Some(ActivityDraft {
                 kind: "session",
                 summary,
-                detail: json!({"objective": p.objective, "status": p.status, "source": p.source.as_str()}),
+                detail,
             })
         }
         EventType::SessionUpdated => {
-            if p.status == Some(SessionStatus::Stale) {
+            let mut detail = json!({"objective": p.objective, "current_step": p.current_step, "latest_summary": p.latest_summary});
+            if let Some(c) = coding {
+                detail["coding"] = coding_detail(c);
+            }
+            if p.status == Some(SessionStatus::Stale) && coding.is_none() {
                 return Some(ActivityDraft {
                     kind: "session",
                     summary: "会话已过期（近期无活动）".to_string(),
                     detail: json!({"status": "stale"}),
                 });
             }
-            let summary = if let Some(step) = &p.current_step {
-                format!("步骤：{step}")
-            } else if let Some(summary) = &p.latest_summary {
-                format!("摘要：{summary}")
-            } else if let Some(obj) = &p.objective {
-                format!("目标：{obj}")
-            } else {
-                return None;
-            };
-            Some(ActivityDraft {
-                kind: "session",
-                summary,
-                detail: json!({"objective": p.objective, "current_step": p.current_step, "latest_summary": p.latest_summary}),
-            })
+            if let Some(step) = &p.current_step {
+                return Some(ActivityDraft {
+                    kind: "session",
+                    summary: format!("步骤：{step}"),
+                    detail,
+                });
+            }
+            if let Some(summary) = &p.latest_summary {
+                return Some(ActivityDraft {
+                    kind: "session",
+                    summary: format!("摘要：{summary}"),
+                    detail,
+                });
+            }
+            if let (Some(obj), None) = (&p.objective, coding) {
+                return Some(ActivityDraft {
+                    kind: "session",
+                    summary: format!("目标：{obj}"),
+                    detail,
+                });
+            }
+            // Coding-only update: only produce a timeline entry when the
+            // coding state actually transitioned (file-count refreshes while
+            // active stay out of the human timeline).
+            if let Some(c) = coding {
+                if coding_state_changed || p.status == Some(SessionStatus::Stale) {
+                    let summary = c.activity_summary.clone().unwrap_or_else(|| {
+                        format!(
+                            "{} 会话状态：{}",
+                            c.tool.display_name(),
+                            c.activity_state.map(|s| s.as_str()).unwrap_or("unknown")
+                        )
+                    });
+                    return Some(ActivityDraft {
+                        kind: "session",
+                        summary,
+                        detail,
+                    });
+                }
+            }
+            None
         }
         EventType::SessionBlocked => {
             let reasons = p.blockers.clone().unwrap_or_default();
@@ -814,21 +871,33 @@ fn describe_session_activity(
             } else {
                 format!("受阻：{}", reasons.join("；"))
             };
+            let mut detail = json!({"blockers": reasons});
+            if let Some(c) = coding {
+                detail["coding"] = coding_detail(c);
+            }
             Some(ActivityDraft {
                 kind: "session",
                 summary,
-                detail: json!({"blockers": reasons}),
+                detail,
             })
         }
         EventType::SessionCompleted => {
-            let summary = match &p.latest_summary {
-                Some(s) => format!("已完成：{s}"),
-                None => "已完成工作".to_string(),
+            let summary = match (
+                coding.and_then(|c| c.activity_summary.clone()),
+                &p.latest_summary,
+            ) {
+                (Some(text), _) => text,
+                (None, Some(s)) => format!("已完成：{s}"),
+                (None, None) => "已完成工作".to_string(),
             };
+            let mut detail = json!({"latest_summary": p.latest_summary});
+            if let Some(c) = coding {
+                detail["coding"] = coding_detail(c);
+            }
             Some(ActivityDraft {
                 kind: "session",
                 summary,
-                detail: json!({"latest_summary": p.latest_summary}),
+                detail,
             })
         }
         _ => {
@@ -838,7 +907,10 @@ fn describe_session_activity(
     }
 }
 
-fn describe_activity(event: &ActivityEvent) -> Option<ActivityDraft> {
+fn describe_activity(
+    event: &ActivityEvent,
+    prev_coding_state: Option<CodingActivityState>,
+) -> Option<ActivityDraft> {
     match &event.body {
         EventBody::WorktreeDiscovered(p) => Some(ActivityDraft {
             kind: "worktree",
@@ -887,18 +959,30 @@ fn describe_activity(event: &ActivityEvent) -> Option<ActivityDraft> {
             ),
             detail: json!({"commit_hash": p.commit_hash, "branch": p.branch, "files_changed": p.files_changed, "insertions": p.insertions, "deletions": p.deletions}),
         }),
-        EventBody::SessionStarted(p) => {
-            describe_session_activity(EventType::SessionStarted, p, event.occurred_at)
-        }
-        EventBody::SessionUpdated(p) => {
-            describe_session_activity(EventType::SessionUpdated, p, event.occurred_at)
-        }
-        EventBody::SessionBlocked(p) => {
-            describe_session_activity(EventType::SessionBlocked, p, event.occurred_at)
-        }
-        EventBody::SessionCompleted(p) => {
-            describe_session_activity(EventType::SessionCompleted, p, event.occurred_at)
-        }
+        EventBody::SessionStarted(p) => describe_session_activity(
+            EventType::SessionStarted,
+            p,
+            event.occurred_at,
+            prev_coding_state,
+        ),
+        EventBody::SessionUpdated(p) => describe_session_activity(
+            EventType::SessionUpdated,
+            p,
+            event.occurred_at,
+            prev_coding_state,
+        ),
+        EventBody::SessionBlocked(p) => describe_session_activity(
+            EventType::SessionBlocked,
+            p,
+            event.occurred_at,
+            prev_coding_state,
+        ),
+        EventBody::SessionCompleted(p) => describe_session_activity(
+            EventType::SessionCompleted,
+            p,
+            event.occurred_at,
+            prev_coding_state,
+        ),
         EventBody::SummaryGenerated(p) => {
             let compact: String = p.text.split_whitespace().collect::<Vec<_>>().join(" ");
             let preview: String = if compact.chars().count() > 140 {
@@ -1085,6 +1169,43 @@ pub fn ingest_event(
 
     let draft = apply_event_tx(&tx, member_id, device_id, event, now)?;
 
+    // Trusted repository attribution for activity/timeline items and stream
+    // updates on session events: resolve through the projected workspace
+    // bound to the event, then through the device's clone mapping; only fall
+    // back to the client-supplied repository id when the server has no
+    // projected identity yet. Otherwise AI coding metadata (branch names,
+    // summaries) could be attached to a wider-visible project by claiming a
+    // repository id in the event envelope.
+    let is_session_event = matches!(
+        event.body,
+        EventBody::SessionStarted(_)
+            | EventBody::SessionUpdated(_)
+            | EventBody::SessionBlocked(_)
+            | EventBody::SessionCompleted(_)
+    );
+    let activity_repo_id = if is_session_event {
+        event
+            .workspace_id
+            .as_deref()
+            .and_then(|ws| get_workspace(&tx, ws).ok().flatten())
+            .map(|w| w.repository_id)
+            .or_else(|| {
+                event.local_repository_id.as_deref().and_then(|local| {
+                    tx.query_row(
+                        "SELECT repository_id FROM repo_local WHERE device_id=?1 AND local_repository_id=?2",
+                        params![device_id, local],
+                        |r| r.get::<_, String>(0),
+                    )
+                    .optional()
+                    .ok()
+                    .flatten()
+                })
+            })
+            .or_else(|| event.repository_id.clone())
+    } else {
+        event.repository_id.clone()
+    };
+
     let mut activity: Option<ActivityItem> = None;
     if let Some(d) = &draft {
         activity = Some(record_activity(
@@ -1092,7 +1213,7 @@ pub fn ingest_event(
             d,
             Some(&event.event_id.to_string()),
             Some(member_id),
-            event.repository_id.as_deref(),
+            activity_repo_id.as_deref(),
             event.workspace_id.as_deref(),
             event.session_id.as_deref(),
             event_type.as_str(),
@@ -1104,12 +1225,12 @@ pub fn ingest_event(
     let update = record_stream(
         &tx,
         Some(member_id),
-        event.repository_id.as_deref(),
+        activity_repo_id.as_deref(),
         StreamUpdate {
             cursor: 0,
             kind: event_kind(event_type).to_string(),
             event_type: event_type.as_str().to_string(),
-            repository_id: event.repository_id.clone(),
+            repository_id: activity_repo_id.clone(),
             workspace_id: event.workspace_id.clone(),
             session_id: event.session_id.clone(),
             member_id: Some(member_id.to_string()),
@@ -1176,7 +1297,19 @@ fn apply_event_tx(
 ) -> Result<Option<ActivityDraft>, rusqlite::Error> {
     let ord = Order::of(event);
     let now_s = fmt_ts(now);
-    let draft = describe_activity(event);
+    let prev_coding_state = match (&event.body, &event.session_id) {
+        (
+            EventBody::SessionStarted(_)
+            | EventBody::SessionUpdated(_)
+            | EventBody::SessionBlocked(_)
+            | EventBody::SessionCompleted(_),
+            Some(sid),
+        ) => get_session(tx, sid)?
+            .and_then(|r| r.coding)
+            .and_then(|c| c.activity_state),
+        _ => None,
+    };
+    let draft = describe_activity(event, prev_coding_state);
     let result = match &event.body {
         EventBody::DeviceHeartbeat(p) => {
             if presence_accepts(tx, device_id, p.generation, ord)? {
@@ -1718,9 +1851,24 @@ fn apply_event_tx(
             let Some(sid) = event.session_id.clone() else {
                 return Ok(None);
             };
-            let effective_repo = match event.repository_id.as_deref() {
-                Some(r) => Some(effective_repository_id(tx, event, r)?),
-                None => None,
+            // Resolve the repository through the projected workspace when the
+            // event is bound to one: the workspace's repository is the
+            // server-trusted clone identity (discovery/migration already
+            // passed the private-visibility checks). Only fall back to the
+            // clone mapping / client-supplied repository id when no projected
+            // workspace exists yet. This mirrors the snapshot path and keeps
+            // AI coding metadata (branch, summary) from being attached to a
+            // wider-visible project.
+            let effective_repo = match event
+                .workspace_id
+                .as_deref()
+                .and_then(|ws| get_workspace(tx, ws).ok().flatten())
+            {
+                Some(w) => Some(w.repository_id),
+                None => match event.repository_id.as_deref() {
+                    Some(r) => Some(effective_repository_id(tx, event, r)?),
+                    None => None,
+                },
             };
             let existing = get_session(tx, &sid)?;
             let mut row = match existing {
@@ -1740,6 +1888,7 @@ fn apply_event_tx(
                     related_issue: None,
                     related_pr: None,
                     test_status: None,
+                    coding: p.coding.clone(),
                     started_at: event.occurred_at,
                     updated_at: event.occurred_at,
                     ended_at: None,
@@ -1753,6 +1902,9 @@ fn apply_event_tx(
             row.workspace_id = row.workspace_id.or_else(|| event.workspace_id.clone());
             row.repository_id = effective_repo.clone().or(row.repository_id);
             row.source = p.source;
+            if p.coding.is_some() {
+                row.coding = p.coding.clone();
+            }
             if p.objective.is_some() {
                 row.objective = p.objective.clone();
             }
@@ -2193,6 +2345,7 @@ fn apply_snapshot_tx(
                 related_issue: None,
                 related_pr: None,
                 test_status: None,
+                coding: s.coding.clone(),
                 started_at: s.started_at,
                 updated_at: s.updated_at,
                 ended_at: None,
@@ -2217,6 +2370,9 @@ fn apply_snapshot_tx(
         row.related_pr = s.related_pr.clone();
         if s.test_status.is_some() {
             row.test_status = s.test_status.clone();
+        }
+        if s.coding.is_some() {
+            row.coding = s.coding.clone();
         }
         row.started_at = s.started_at;
         row.updated_at = s.updated_at;

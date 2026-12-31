@@ -12,6 +12,7 @@ chrono.workspace = true
 dirs.workspace = true
 fs2.workspace = true
 hex.workspace = true
+libc = "0.2"
 notify.workspace = true
 reqwest.workspace = true
 rusqlite.workspace = true

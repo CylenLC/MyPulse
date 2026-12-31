@@ -7,9 +7,12 @@ Version: v0.1.0 (protocol v1). Last updated: 2026-12-31.
 This document distinguishes **implemented and verified** (automated tests or
 real local measurements), **implemented but not verified in this environment**,
 and **not implemented**. Nothing in this repository was validated against a
-real team of 20 people or a live GitHub/Claude Code/Codex installation.
+real team of 20 people or a live GitHub installation. Development line D did run
+live verification against the locally installed Claude Code 2.1.358 and Codex
+CLI 0.159.0 (see `docs/coding-activity.md`; Codex model backend was a local
+scripted endpoint because the local ChatGPT quota was exhausted).
 
-本文档区分三类状态：**已实现并已验证**（自动化测试或本地真实测量）、**已实现但未在当前环境验证**、**未实现**。本仓库中的任何内容都尚未针对 20 人的真实团队或真实运行的 GitHub/Claude Code/Codex 环境进行验证。
+本文档区分三类状态：**已实现并已验证**（自动化测试或本地真实测量）、**已实现但未在当前环境验证**、**未实现**。本仓库中的任何内容都尚未针对 20 人的真实团队或真实运行的 GitHub 环境进行验证；开发线 D 已使用本地真实安装的 Claude Code 2.1.358 与 Codex CLI 0.159.0 完成活体验证（Codex 因本机 ChatGPT 额度耗尽使用本地脚本化模型端点，详见 `docs/coding-activity.md`）。
 
 ## Implemented and verified / 已实现并已验证
 
@@ -33,6 +36,7 @@ real team of 20 people or a live GitHub/Claude Code/Codex installation.
 | GitHub webhook (HMAC-SHA256, delivery dedupe, push / pull_request / issues / pull_request_review / check_run / workflow_run, member attribution, repo linking) | server API tests with locally signed payloads + e2e |
 | Sync engine (snapshot, batch, flush, exponential backoff+jitter, heartbeat, pause/resume snapshot, unauthorized queue retention, credential reload) | e2e (revocation/flush paths), `sync_faults` tests (server down → queue → recovery, SIGKILL with pending events, lost ACK redelivery) + unit tests for jitter |
 | Session manager & adapters (parallel sessions, resume without duplicate started, block/resume, finish, test status, stale expiry, Claude Code hooks via stdin, Codex notify payload, generic adapter) | integration tests + e2e |
+| AI coding activity perception (Claude Code 2.1.358 hooks + session registry observer, Codex 0.159.0 hooks + rollout metadata observer, reused Git/file provider; per-provider/per-project switches, ignore rules, explicit reversible hook install, deterministic summaries, `coding` metadata projection & minimal Dashboard display) | unit/integration tests (`coding_activity` 9 tests, hooks tests, privacy/protocol/server projection tests) + live verification harness `scripts/verify_coding_activity.py` (11/11 PASS; real Claude Code model turn; real Codex binary + hooks with local scripted model endpoint due quota exhaustion); evidence in `docs/verification/coding-activity/`; details and PR #9 compatibility notes in `docs/coding-activity.md` |
 | Team Activity dashboard (Members/Projects/Activity, provenance badges, overlap notices, light/dark theme, SSE, 401 token prompt) | static asset HTTP tests, CSP assertions, dataset/SSE e2e assertions, `node --check`; **no automated browser rendering test** |
 | Reference server CLI (serve, member add/list, token create, device list/revoke, project restrict/open/grant/revoke/list) | used in manual and scripted runs; HTTP admin equivalents tested |
 | Performance harness | `scripts/perf_measure.sh`, `scripts/load_test.py`, results in `docs/performance-report.md` |
@@ -57,20 +61,25 @@ real team of 20 people or a live GitHub/Claude Code/Codex installation.
 | GitHub webhook（HMAC-SHA256、投递去重、push / pull_request / issues / pull_request_review / check_run / workflow_run、成员归属、仓库关联） | 使用本地签名负载的服务端 API 测试 + e2e |
 | 同步引擎（快照、批次、刷出、指数退避+抖动、心跳、暂停/恢复快照、unauthorized 时保留队列、凭据热加载） | e2e（吊销/刷出路径）、`sync_faults` 测试（服务端停机→排队→恢复、存在待发事件时 SIGKILL、ACK 丢失重投）+ 抖动单元测试 |
 | 会话管理器与适配器（并行会话、恢复时不重复 started、阻塞/恢复、结束、测试状态、过期失效、经 stdin 的 Claude Code hooks、Codex notify 负载、通用适配器） | 集成测试 + e2e |
+| AI 编程活动感知（Claude Code 2.1.358 hooks + 会话注册表观察器、Codex 0.159.0 hooks + rollout 元数据观察器、复用 Git/文件 Provider；按 Provider/按项目采集开关、忽略规则、显式可逆 hooks 安装、确定性摘要、`coding` 元数据投影与 Dashboard 最小展示） | 单元/集成测试（`coding_activity` 9 项、hooks 测试、隐私/协议/服务端投影测试）+ 活体验证脚本 `scripts/verify_coding_activity.py`（11/11 通过；Claude Code 真实模型回合；Codex 真实二进制与 hooks、因额度耗尽使用本地脚本化模型端点）；证据位于 `docs/verification/coding-activity/`；详见 `docs/coding-activity.md`（含与 PR #9 兼容性说明） |
 | 团队动态看板（成员/项目/活动视图、来源徽标、重叠提示、明暗主题、SSE、401 令牌输入弹窗） | 静态资源 HTTP 测试、CSP 断言、数据集/SSE e2e 断言、`node --check`；**无自动化浏览器渲染测试** |
 | 参考服务端 CLI（serve、member add/list、token create、device list/revoke、project restrict/open/grant/revoke/list） | 在手动与脚本化运行中使用；HTTP 管理接口等价物已测试 |
 | 性能测试工具 | `scripts/perf_measure.sh`、`scripts/load_test.py`，结果见 `docs/performance-report.md` |
 
-Test count (this machine, macOS arm64): **107 automated tests** via
-`cargo test --workspace` (protocol 15, core unit 38, core integration 20,
-server unit 5, server API 24, CLI tests 5) — all green;
-`cargo clippy --workspace --all-targets -- -D warnings` and
+Test count (this machine, macOS arm64, after integrating main incl. PR #9):
+**131 automated tests** via
+`cargo test --workspace` (protocol 16, core unit 46, core integration 31,
+server unit 6, server API 27, CLI/daemon end-to-end / init / OAuth /
+fault-injection 5) — all green; `cargo clippy --workspace --all-targets -- -D warnings` and
 `cargo fmt --check` clean. Raw performance artifacts are stored in
-`docs/perf-results/`. Identity migration, repository lifecycle and device
-presence changes are documented in `docs/identity-presence.md`; the end-to-end
-verification harness is `scripts/verify_e2e.py`.
+`docs/perf-results/`; coding-activity live evidence is stored in
+`docs/verification/coding-activity/` (real-tool run) and
+`docs/verification/coding-activity/no-model/` (token-free re-run).
+Identity migration, repository lifecycle
+and device presence changes are documented in `docs/identity-presence.md`; the
+end-to-end verification harness is `scripts/verify_e2e.py`.
 
-测试数量（本机，macOS arm64）：通过 `cargo test --workspace` 运行共 **107 个自动化测试**（协议 15、core 单元 38、core 集成 20、server 单元 5、server API 24、CLI 5），全部通过；`cargo clippy --workspace --all-targets -- -D warnings` 与 `cargo fmt --check` 均无告警。原始性能测试产物保存在 `docs/perf-results/`。项目身份迁移、仓库生命周期和设备在线状态变更见 `docs/identity-presence.md`；端到端验证脚本为 `scripts/verify_e2e.py`。
+测试数量（本机，macOS arm64，集成 main 含 PR #9 后）：通过 `cargo test --workspace` 运行共 **131 个自动化测试**（协议 16、core 单元 46、core 集成 31、server 单元 6、server API 27、CLI/daemon 端到端 / init / OAuth / 故障注入 5），全部通过；`cargo clippy --workspace --all-targets -- -D warnings` 与 `cargo fmt --check` 均无告警。原始性能测试产物保存在 `docs/perf-results/`；编码活动活体证据保存在 `docs/verification/coding-activity/`（真实工具运行）与 `docs/verification/coding-activity/no-model/`（零 token 回归）。项目身份迁移、仓库生命周期和设备在线状态变更见 `docs/identity-presence.md`；端到端验证脚本为 `scripts/verify_e2e.py`。
 
 ## Development lines / 开发线状态
 
@@ -78,8 +87,8 @@ verification harness is `scripts/verify_e2e.py`.
 |---|---|---|---|
 | A | Project identity migration, repository lifecycle, device presence (ISSUE-1/2/4) | **COMPLETE** | PR #9, merge commit `2b1fd57` (2026-12-31). Design, protocol/DB compatibility and rollback: `docs/identity-presence.md`. Non-blocking risks tracked as issues #11–#15. |
 | B | Tauri / Simulator | pending | Must rebase on `main` ≥ `2b1fd57`. |
-| C | AI tool adapters | pending | Must rebase on `main` ≥ `2b1fd57`. |
-| D | Dashboard redesign | pending | Must rebase on `main` ≥ `2b1fd57`. |
+| C | Desktop client (Tauri UI) | pending | Must rebase on `main` ≥ `2b1fd57`; consume the stable coding interface documented in `docs/coding-activity.md` §10.1. |
+| D | AI coding activity perception (Claude Code & Codex) | **COMPLETE (this PR)** | PR #16 on `feat/coding-activity`, integrated with main ≥ `2b1fd57` (server DB migration v6, presence semantics respected). Design & report: `docs/coding-activity.md`; live evidence: `docs/verification/coding-activity/`. |
 
 **Interface changes for lines B/C/D (from line A, PR #9)** / **开发线 A 对 B/C/D 的接口变更**：
 
@@ -95,14 +104,35 @@ verification harness is `scripts/verify_e2e.py`.
    `merged_into`, `repo_local.updated_us/updated_sequence`,
    `devices.presence_*`). Existing rows default to `active` / legacy presence
    fallback; rollback instructions in `docs/identity-presence.md` and
-   `docs/deployment.md`.
+   `docs/deployment.md`. (This PR adds migration **v6** for the nullable
+   `sessions.coding_json` column; see `docs/coding-activity.md`.)
 4. `GET /repositories` now returns only current active projects with real
    metadata; historical/orphan rows stay in the DB for history/ACL resolution.
 5. Repository lifecycle events (`repository.migrated`, `device.offline`) are
    never coalesced in the outbox; a graceful `mypulse stop` may take up to
    ~1.2 s longer when the server is reachable.
 
-所有开发线 B/C/D 在开始前请同步最新 main（≥ `2b1fd57`）并阅读 `docs/identity-presence.md`。
+**Interface additions for lines B/C/D (from this PR, line D)** / **开发线 D 对 B/C/E 的接口变更**：
+
+1. Protocol (`schema_version=1`, additive only): optional `coding` object on
+   session payloads / `WorkSession` (`CodingSessionMeta`): tool,
+   native_session_id, activity_state (`active|idle|completed|unknown`),
+   state_evidence (`observed|inferred`), confidence, activity_source,
+   tool_version, worktree flag, recent_files_changed, activity_summary,
+   last_activity_at. No new event types; regenerated JSON schemas/fixtures
+   include the optional field.
+2. Semantic contract: device presence (`DeviceView.presence`) and AI session
+   state (`coding.activity_state`) are independent dimensions — an idle AI
+   session does not make a device `working`. Dashboard and desktop clients
+   should render both dimensions separately.
+3. Server DB: migration **v6** (nullable `sessions.coding_json`); additive
+   only, no backfill required. Rollback: drop the column or restore the
+   previous binary (v5 databases open unchanged).
+4. Dashboard: minimal AI session rendering (tool badge, session count,
+   observed/inferred evidence badge, last activity, stale marking) keyed off
+   `coding` fields — stable contract for line C's Tauri windows.
+
+所有开发线 B/C/D/E 在开始前请同步最新 main（含本 PR）并阅读 `docs/identity-presence.md` 与 `docs/coding-activity.md`。
 
 ## Implemented but not verified in this environment / 已实现但未在当前环境验证
 
@@ -120,10 +150,13 @@ verification harness is `scripts/verify_e2e.py`.
 - **Live GitHub API polling fallback** — implemented (PRs, issues, latest
   Actions run) and shares the webhook mapping code tested with fixtures, but
   never called against `api.github.com` (no credentials in this environment).
-- **Live Claude Code / Codex processes** — adapters are covered by unit tests
-  and the e2e stdin/argv hook path, but no actual Claude Code or Codex binary
-  was run. Hook/notify field names should be confirmed against your installed
-  versions.
+- **Live Claude Code / Codex processes** — now covered for development line D
+  by `scripts/verify_coding_activity.py` against the locally installed Claude
+  Code 2.1.358 (real model turn) and Codex CLI 0.159.0 (real binary, hooks and
+  rollout metadata; model backend was a local scripted OpenAI Responses endpoint
+  because the local ChatGPT plan quota was exhausted). A live Codex turn against
+  a real model endpoint remains to be re-checked when quota is available; see
+  the known limitations in `docs/coding-activity.md`.
 - **Browser rendering of the dashboard** — HTML/CSS/JS are served and asserted
   over HTTP; JS syntax is checked and all data/SSE endpoints are tested, but no
   headless browser screenshot/interaction test was run.
@@ -136,7 +169,7 @@ verification harness is `scripts/verify_e2e.py`.
 - **macOS Keychain / Linux Secret Service 凭据后端** — 封装层调用标准的 `security` / `secret-tool` 命令并自动选择；但测试只覆盖了 `file-0600` 后端（`MYPULSE_CREDENTIAL_BACKEND=file`）。Keychain CLI 会把密钥作为命令行参数传入（同一用户可通过进程列表短暂看到）。
 - **Linux 构建与测试** — 代码通过 `cfg(unix)` 保持跨平台，CI 中也定义了 Ubuntu 任务，但本地只执行过 macOS。
 - **真实 GitHub API 轮询兜底** — 已实现（PR、issue、最新 Actions 运行）并复用已用样例验证的 webhook 映射代码，但从未调用过 `api.github.com`（当前环境无凭据）。
-- **真实 Claude Code / Codex 进程** — 适配器已有单元测试和 e2e 的 stdin/argv hook 路径覆盖，但未运行过真实的 Claude Code 或 Codex 二进制，请用你实际安装的版本确认 hook/notify 字段名。
+- **真实 Claude Code / Codex 进程（开发线 D 更新）** — `scripts/verify_coding_activity.py` 已对本地真实安装的 Claude Code 2.1.358（真实模型回合）与 Codex CLI 0.159.0（真实二进制、hooks 与 rollout 元数据；因本机 ChatGPT 套餐额度耗尽，模型端点为本地脚本化 OpenAI Responses 服务）完成活体验证。待额度恢复后仍需补测一次使用真实模型端点的 Codex 回合；已知限制见 `docs/coding-activity.md`。
 - **看板的浏览器渲染** — HTML/CSS/JS 已通过 HTTP 提供并断言，JS 语法已检查，所有数据/SSE 接口均已测试，但未执行无头浏览器的截图/交互测试。
 - **GitHub Runner 上的 CI 工作流** — 已编写 `.github/workflows/ci.yml`，但当前环境未在 GitHub 上实际执行。
 - **真实多机试点** — 双成员场景是在同一台主机上以两个独立 `--home` 的“设备”和两个真实守护进程运行（回环 HTTP）。

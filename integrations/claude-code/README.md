@@ -7,7 +7,25 @@ and `cwd` are read. Prompt text, tool inputs/outputs and assistant messages are
 
 MyPulse 提供 `claude-code` 适配器，用于将 Claude Code 的 hook 生命周期事件转换为 MyPulse 工作会话事件。它只读取 hook 事件名称、`session_id` 和 `cwd`。提示词文本、工具输入/输出以及助手消息**永远不会**被解析、存储或上传。
 
-## Setup (project or user settings) / 配置（项目级或用户级设置）
+## Recommended setup (explicit CLI, isolated/testable) / 推荐方式（显式 CLI，可检查/卸载）
+
+```sh
+mypulse hooks install claude-code   # merges hooks into $CLAUDE_CONFIG_DIR/settings.json or ~/.claude/settings.json
+mypulse hooks status                # read-only; shows managed vs foreign hooks and paths
+mypulse hooks uninstall claude-code # removes only MyPulse-managed entries
+```
+
+The installer preserves existing settings and foreign hooks, writes a
+`.mypulse.bak` backup before changing the file, and refuses malformed JSON. It
+installs `SessionStart`, `UserPromptSubmit`, `Stop`, `SessionEnd` and
+`Notification` (`permission_prompt`) hooks. Verified live against Claude Code
+2.1.358. See [docs/coding-activity.md](../../docs/coding-activity.md) for the
+metadata-only fields, observed/inferred state rules and passive
+session-registry fallback.
+
+推荐使用显式 CLI：`mypulse hooks install claude-code`、`status`、`uninstall`。安装器会保留原有设置与其他 hooks，写入 `.mypulse.bak` 备份，拒绝覆盖损坏的 JSON；仅安装 `SessionStart`、`UserPromptSubmit`、`Stop`、`SessionEnd` 与 `Notification(permission_prompt)`。已在 Claude Code 2.1.358 上完成真实验证。详见 [docs/coding-activity.md](../../docs/coding-activity.md)。
+
+## Manual setup (project or user settings) / 手动配置（项目级或用户级设置）
 
 1. Make sure the MyPulse daemon is running (`mypulse status`) and `mypulse` is on `PATH`.
 2. Merge the hooks from [`settings.example.json`](settings.example.json) into
@@ -60,19 +78,21 @@ MyPulse 提供 `claude-code` 适配器，用于将 Claude Code 的 hook 生命�
 | Claude Code hook    | MyPulse behaviour                                              |
 |---------------------|----------------------------------------------------------------|
 | `SessionStart`      | `session.started` (objective unknown unless `--objective` given) |
-| `UserPromptSubmit`  | heartbeat only (keeps the session from going stale)            |
-| `PreToolUse` / `PostToolUse` | heartbeat only (tool names/inputs ignored)            |
-| `Notification` / `Stop` / `SubagentStop` / `PreCompact` | heartbeat only |
-| `SessionEnd`        | `session.completed`                                            |
+| `UserPromptSubmit`  | observed `active` (`hook_prompt_submitted`)                     |
+| `Stop` / `StopFailure` / `Interrupt` | observed `idle` (`hook_turn_stopped` / `hook_turn_interrupted`) |
+| `Notification` (`permission_prompt`) / `PermissionRequest` | observed `active` with `hook_waiting_for_approval` |
+| `PreToolUse` / `PostToolUse` (only if manually added) | observed `active` (`hook_tool_use`); never installed by default |
+| `SessionEnd`        | observed `completed` (`hook_session_end`)                       |
 | anything else       | ignored (never fails the host agent)                           |
 
 | Claude Code hook | MyPulse 行为 |
 |---|---|
 | `SessionStart` | 发出 `session.started`（除非传入 `--objective`，否则目标为未知） |
-| `UserPromptSubmit` | 仅发送心跳（防止会话变为 stale） |
-| `PreToolUse` / `PostToolUse` | 仅发送心跳（忽略工具名称与输入） |
-| `Notification` / `Stop` / `SubagentStop` / `PreCompact` | 仅发送心跳 |
-| `SessionEnd` | 发出 `session.completed` |
+| `UserPromptSubmit` | 观测到 `active`（`hook_prompt_submitted`） |
+| `Stop` / `StopFailure` / `Interrupt` | 观测到 `idle`（`hook_turn_stopped` / `hook_turn_interrupted`） |
+| `Notification`（`permission_prompt`）/ `PermissionRequest` | 观测到 `active`，原因 `hook_waiting_for_approval` |
+| `PreToolUse` / `PostToolUse`（仅在用户手动添加时） | 观测到 `active`（`hook_tool_use`）；默认安装器不安装 |
+| `SessionEnd` | 观测到 `completed`（`hook_session_end`） |
 | 其他任何事件 | 忽略（绝不导致宿主智能体失败） |
 
 Hooks always exit `0` on MyPulse errors so they never block Claude Code. Set

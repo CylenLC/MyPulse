@@ -206,6 +206,7 @@ pub fn filter_body(body: &mut EventBody, privacy: &PrivacyConfig) -> bool {
                     },
                     related_issue: s.related_issue.take(),
                     related_pr: s.related_pr.take(),
+                    coding: s.coding.take(),
                     updated_at: Some(s.updated_at),
                     ended_at: s.ended_at,
                 };
@@ -217,6 +218,7 @@ pub fn filter_body(body: &mut EventBody, privacy: &PrivacyConfig) -> bool {
                     s.blockers = temp.blockers.unwrap_or_default();
                     s.related_issue = temp.related_issue;
                     s.related_pr = temp.related_pr;
+                    s.coding = temp.coding;
                 } else {
                     s.objective = None;
                     s.current_step = None;
@@ -224,6 +226,7 @@ pub fn filter_body(body: &mut EventBody, privacy: &PrivacyConfig) -> bool {
                     s.blockers = Vec::new();
                     s.related_issue = None;
                     s.related_pr = None;
+                    s.coding = None;
                 }
             }
             true
@@ -294,6 +297,31 @@ fn filter_session(p: &mut SessionPayload, privacy: &PrivacyConfig, max_chars: us
     };
     p.related_issue = clean_ref(p.related_issue.take());
     p.related_pr = clean_ref(p.related_pr.take());
+    // Coding-activity metadata is structural only. Free-form summary text is
+    // scrubbed and follows the `share_summaries` switch.
+    if let Some(c) = p.coding.as_mut() {
+        let clean_token = |v: Option<String>, max_len: usize| -> Option<String> {
+            v.map(|s| s.trim().to_string()).filter(|s| {
+                !s.is_empty()
+                    && s.len() <= max_len
+                    && s.chars()
+                        .all(|ch| ch.is_ascii_alphanumeric() || matches!(ch, '_' | '-' | '.' | ':'))
+            })
+        };
+        c.native_session_id = clean_token(c.native_session_id.take(), 128);
+        c.state_reason = clean_token(c.state_reason.take(), 64);
+        c.activity_source = clean_token(c.activity_source.take(), 64);
+        c.tool_version = clean_token(c.tool_version.take(), 40);
+        if privacy.share_summaries {
+            c.activity_summary = c
+                .activity_summary
+                .take()
+                .map(|t| scrub_text(&t, max_chars.min(240)))
+                .filter(|t| !t.is_empty());
+        } else {
+            c.activity_summary = None;
+        }
+    }
     // An update that carries no semantic information at all is still useful as
     // a lifecycle signal only if it sets a status; otherwise skip it.
     p.status.is_some()
@@ -303,6 +331,7 @@ fn filter_session(p: &mut SessionPayload, privacy: &PrivacyConfig, max_chars: us
         || p.blockers.as_ref().map(|b| !b.is_empty()).unwrap_or(false)
         || p.related_issue.is_some()
         || p.related_pr.is_some()
+        || p.coding.is_some()
         || p.ended_at.is_some()
 }
 
@@ -438,6 +467,7 @@ mod tests {
             blockers: None,
             related_issue: Some("#12".into()),
             related_pr: None,
+            coding: None,
             updated_at: None,
             ended_at: None,
         });
@@ -450,6 +480,98 @@ mod tests {
         } else {
             panic!();
         }
+    }
+
+    #[test]
+    fn coding_metadata_is_scrubbed_and_metadata_only() {
+        use mypulse_protocol::models::*;
+        let privacy = PrivacyConfig::default();
+        let mut body = EventBody::SessionUpdated(SessionPayload {
+            source: EventSource::ClaudeCode,
+            objective: None,
+            current_step: None,
+            status: Some(SessionStatus::Active),
+            latest_summary: None,
+            blockers: None,
+            related_issue: None,
+            related_pr: None,
+            coding: Some(CodingSessionMeta {
+                tool: CodingTool::ClaudeCode,
+                native_session_id: Some("cc-123".into()),
+                activity_state: Some(CodingActivityState::Active),
+                state_evidence: Some(StateEvidence::Observed),
+                state_reason: Some("hook_prompt_submitted".into()),
+                confidence: Some(Confidence::High),
+                activity_source: Some("claude-code.hooks".into()),
+                tool_version: Some("2.1.358".into()),
+                is_worktree: Some(true),
+                recent_files_changed: Some(2),
+                activity_summary: Some(
+                    "Fix ghp_abc123secret in /Users/alice/private/repo for alice@example.com"
+                        .into(),
+                ),
+                last_activity_at: None,
+            }),
+            updated_at: None,
+            ended_at: None,
+        });
+        assert!(filter_body(&mut body, &privacy));
+        let EventBody::SessionUpdated(p) = body else {
+            panic!()
+        };
+        let c = p.coding.expect("coding meta kept");
+        let summary = c.activity_summary.unwrap();
+        assert!(!summary.contains("ghp_abc123secret"));
+        assert!(!summary.contains("/Users/alice"));
+        assert!(!summary.contains("alice@example.com"));
+        assert_eq!(c.tool, CodingTool::ClaudeCode);
+        assert_eq!(c.activity_state, Some(CodingActivityState::Active));
+        assert_eq!(c.recent_files_changed, Some(2));
+
+        // Unsafe token fields are dropped rather than uploaded.
+        let strict = PrivacyConfig {
+            share_summaries: false,
+            ..Default::default()
+        };
+        let mut body = EventBody::SessionUpdated(SessionPayload {
+            source: EventSource::Codex,
+            objective: None,
+            current_step: None,
+            status: Some(SessionStatus::Active),
+            latest_summary: None,
+            blockers: None,
+            related_issue: None,
+            related_pr: None,
+            coding: Some(CodingSessionMeta {
+                tool: CodingTool::Codex,
+                native_session_id: Some("has space".into()),
+                activity_state: Some(CodingActivityState::Idle),
+                state_evidence: Some(StateEvidence::Inferred),
+                state_reason: Some("bad reason; rm -rf".into()),
+                confidence: Some(Confidence::Low),
+                activity_source: Some("codex.rollout-metadata".into()),
+                tool_version: None,
+                is_worktree: Some(false),
+                recent_files_changed: None,
+                activity_summary: Some("should be removed when summaries disabled".into()),
+                last_activity_at: None,
+            }),
+            updated_at: None,
+            ended_at: None,
+        });
+        assert!(filter_body(&mut body, &strict));
+        let EventBody::SessionUpdated(p) = body else {
+            panic!()
+        };
+        let c = p.coding.expect("coding meta kept");
+        assert!(c.native_session_id.is_none());
+        assert!(c.state_reason.is_none());
+        assert!(
+            c.activity_summary.is_none(),
+            "summary gated by share_summaries"
+        );
+        assert_eq!(c.activity_state, Some(CodingActivityState::Idle));
+        assert_eq!(c.state_evidence, Some(StateEvidence::Inferred));
     }
 
     #[test]

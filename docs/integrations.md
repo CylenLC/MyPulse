@@ -8,15 +8,15 @@ messages are never read or uploaded.
 
 | Harness | Adapter | Mechanism | Files |
 |---|---|---|---|
-| Claude Code | `claude-code` | Lifecycle hooks configured in `.claude/settings.json`; hook JSON on stdin | [`integrations/claude-code/`](../integrations/claude-code/) |
-| Codex | `codex` | `notify = ["mypulse", "hook", "codex"]` in `~/.codex/config.toml` (notification JSON appended to argv; hook-style payloads also accepted) | [`integrations/codex/`](../integrations/codex/) |
+| Claude Code | `claude-code` | Official hooks installed explicitly via `mypulse hooks install claude-code` (merged into `settings.json`, backup kept); hook JSON on stdin; passive `sessions/*.json` metadata observer as inferred fallback | [`integrations/claude-code/`](../integrations/claude-code/) |
+| Codex | `codex` | Official hooks installed explicitly via `mypulse hooks install codex` into `$CODEX_HOME/hooks.json` (trust via `/hooks`); legacy `notify = ["mypulse", "hook", "codex"]` still accepted; passive rollout `session_meta` metadata observer as inferred fallback | [`integrations/codex/`](../integrations/codex/) |
 | Any CLI / tool | `generic` | JSON on stdin or positional argument | [`integrations/generic/`](../integrations/generic/) |
 | Human | CLI | `mypulse session …`, `mypulse test …` | see below |
 
 | 宿主工具 | 适配器 | 接入机制 | 文件 |
 |---|---|---|---|
-| Claude Code | `claude-code` | 在 `.claude/settings.json` 中配置生命周期 hooks；hook JSON 通过标准输入传入 | [`integrations/claude-code/`](../integrations/claude-code/) |
-| Codex | `codex` | 在 `~/.codex/config.toml` 中设置 `notify = ["mypulse", "hook", "codex"]`（通知 JSON 附加在 argv 末尾；也接受 hook 风格负载） | [`integrations/codex/`](../integrations/codex/) |
+| Claude Code | `claude-code` | 通过 `mypulse hooks install claude-code` 显式安装官方 hooks（合并写入 `settings.json` 并保留备份）；hook JSON 通过标准输入传入；另以本地 `sessions/*.json` 元数据观察器作为推断兜底 | [`integrations/claude-code/`](../integrations/claude-code/) |
+| Codex | `codex` | 通过 `mypulse hooks install codex` 显式安装官方 hooks 到 `$CODEX_HOME/hooks.json`（需在 `/hooks` 信任）；仍兼容旧版 `notify = ["mypulse", "hook", "codex"]`；另以 rollout `session_meta` 元数据观察器作为推断兜底 | [`integrations/codex/`](../integrations/codex/) |
 | 任意 CLI / 工具 | `generic` | 通过标准输入或位置参数传入 JSON | [`integrations/generic/`](../integrations/generic/) |
 | 人工操作 | CLI | `mypulse session …`、`mypulse test …` | 见下文 |
 
@@ -26,8 +26,15 @@ messages are never read or uploaded.
   `codex:<thread-id>`. The first event creates a MyPulse session bound to the
   git worktree containing `cwd`; later events resume/heartbeat it (no duplicate
   `session.started`).
-- Sessions with no report for `session.stale_seconds` (default 1800 s) are
-  marked `stale` by the daemon, covering agents that crash without `SessionEnd`.
+- AI coding sessions (Claude Code / Codex) are aggregated by the coding layer:
+  observed tool hooks take precedence over inferred metadata observers, and
+  state is exposed as `coding.activity_state` + `coding.state_evidence`
+  (`observed` / `inferred`). They are driven by hooks plus inactivity windows
+  and are never expired by the generic stale-session sweeper. See
+  [docs/coding-activity.md](coding-activity.md).
+- Non-coding sessions with no report for `session.stale_seconds` (default
+  1800 s) are marked `stale` by the daemon, covering agents that crash without
+  `SessionEnd`.
 - Owner semantics: objectives/steps/summaries come only from explicit
   `--objective`, explicit `mypulse session update`, or fields the harness
   actually supplies. Otherwise the dashboard shows "objective not reported".
@@ -36,7 +43,8 @@ messages are never read or uploaded.
   agent (`MYPULSE_HOOK_STRICT=1` to debug).
 
 - 会话标识：`agent_key` = `claude-code:<session_id>` 或 `codex:<thread-id>`。首个事件会创建一个绑定到包含 `cwd` 的 Git 工作树的 MyPulse 会话；后续事件会恢复该会话或发送心跳（不会重复发出 `session.started`）。
-- 超过 `session.stale_seconds`（默认 1800 秒）没有上报的会话会被守护进程标记为 `stale`，从而覆盖未触发 `SessionEnd` 就崩溃的智能体。
+- AI 编程会话（Claude Code / Codex）由 coding 聚合层处理：官方 hooks 观测优先于本地元数据推断，状态以 `coding.activity_state` 与 `coding.state_evidence`（`observed` / `inferred`）表示；由 hooks 与无活动时间窗口驱动，不经过通用 stale 会话清理器。详见 [docs/coding-activity.md](coding-activity.md)。
+- 非编程会话超过 `session.stale_seconds`（默认 1800 秒）没有上报时会被守护进程标记为 `stale`，从而覆盖未触发 `SessionEnd` 就崩溃的智能体。
 - 语义归属：目标/步骤/摘要只来自显式的 `--objective`、显式的 `mypulse session update`，或宿主工具实际提供的字段。否则看板显示“未上报目标”。MyPulse 绝不编造语义状态。
 - 发生 MyPulse 内部错误时，hook 命令始终以 0 退出，以免破坏宿主智能体的运行（调试时可设置 `MYPULSE_HOOK_STRICT=1`）。
 
@@ -112,8 +120,12 @@ as a badge on the member's session.
 
 Unit tests and the end-to-end test exercise the adapters' payload parsing,
 translation, session resume, heartbeat, finish, stale expiry and privacy
-behaviour through the real CLI and daemon. The adapters were **not** run inside
-a live Claude Code or Codex process in this environment; confirm hook/notify
-configuration against the versions your team uses.
+behaviour through the real CLI and daemon. In addition,
+`scripts/verify_coding_activity.py` ran live against the locally installed
+**Claude Code 2.1.358** (real model turn via the configured endpoint) and
+**Codex CLI 0.159.0** (real binary + real hooks against a local scripted
+Responses-compatible endpoint because the local ChatGPT quota was exhausted).
+See [docs/coding-activity.md](coding-activity.md) for evidence, boundaries and
+the PR #9 compatibility notes.
 
-单元测试和端到端测试已通过真实的 CLI 与守护进程验证了各适配器的负载解析、转换、会话恢复、心跳、结束、过期失效以及隐私行为。但当前环境**未**在真实的 Claude Code 或 Codex 进程内运行过这些适配器；请结合团队实际使用的版本确认 hook/notify 配置。
+单元测试和端到端测试已通过真实的 CLI 与守护进程验证了各适配器的负载解析、转换、会话恢复、心跳、结束、过期失效以及隐私行为。此外，`scripts/verify_coding_activity.py` 已对本地真实安装的 **Claude Code 2.1.358**（通过已配置模型端点完成真实回合）与 **Codex CLI 0.159.0**（真实二进制与真实 hooks，模型端点为本地脚本化的 Responses 兼容服务，因本机 ChatGPT 额度耗尽）完成活体验证。证据、边界与 PR #9 兼容性说明见 [docs/coding-activity.md](coding-activity.md)。

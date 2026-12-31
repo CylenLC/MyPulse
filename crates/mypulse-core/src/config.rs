@@ -64,6 +64,7 @@ pub struct AppConfig {
     pub session: SessionConfig,
     pub ai: AiConfig,
     pub sharing: SharingConfig,
+    pub coding: CodingConfig,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
@@ -140,6 +141,66 @@ pub struct WatcherConfig {
 #[serde(default)]
 pub struct SessionConfig {
     pub stale_seconds: u64,
+}
+
+/// AI coding activity collection settings. Only work-activity metadata is
+/// observed by default; hooks are installed separately and explicitly.
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
+#[serde(default)]
+pub struct CodingConfig {
+    /// Master switch for AI coding activity observation.
+    pub enabled: bool,
+    /// Metadata observer interval (seconds). The observer only lists small
+    /// local metadata directories and stats active files.
+    pub poll_seconds: u64,
+    /// Rollout-file mtime window treated as "recent activity" (inferred).
+    pub active_window_seconds: u64,
+    /// Inactivity after which an open coding session becomes `idle`.
+    pub idle_after_seconds: u64,
+    /// Inactivity after which an open coding session without liveness evidence
+    /// is closed as `unknown` (inferred, never `completed`).
+    pub abandoned_after_seconds: u64,
+    pub providers: CodingProvidersConfig,
+    /// Ignore rules. `project:<glob>` skips a project entirely;
+    /// `branch:<glob>` hides matching branch names; a bare pattern matches
+    /// either. Matching is case-insensitive and supports `*` / `?`.
+    pub ignore: Vec<String>,
+}
+
+#[derive(Debug, Clone, Default, Serialize, Deserialize, PartialEq)]
+#[serde(default)]
+pub struct CodingProvidersConfig {
+    pub claude_code: CodingProviderConfig,
+    pub codex: CodingProviderConfig,
+    /// Generic Git/file activity provider (reuses the existing watcher/git
+    /// state to enrich sessions and infer activity).
+    pub git_files: CodingProviderConfig,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
+#[serde(default)]
+pub struct CodingProviderConfig {
+    pub enabled: bool,
+}
+
+impl Default for CodingProviderConfig {
+    fn default() -> Self {
+        CodingProviderConfig { enabled: true }
+    }
+}
+
+impl Default for CodingConfig {
+    fn default() -> Self {
+        CodingConfig {
+            enabled: true,
+            poll_seconds: 10,
+            active_window_seconds: 120,
+            idle_after_seconds: 300,
+            abandoned_after_seconds: 1800,
+            providers: CodingProvidersConfig::default(),
+            ignore: Vec::new(),
+        }
+    }
 }
 
 /// Repository sharing defaults. Missing in older config files, which keeps
@@ -363,6 +424,18 @@ impl AppConfig {
         }
         if self.watcher.debounce_seconds > 300 {
             bail!("watcher.debounce_seconds is unreasonably large");
+        }
+        if !(2..=300).contains(&self.coding.poll_seconds) {
+            bail!("coding.poll_seconds must be between 2 and 300");
+        }
+        if !(15..=3600).contains(&self.coding.active_window_seconds) {
+            bail!("coding.active_window_seconds must be between 15 and 3600");
+        }
+        if self.coding.idle_after_seconds < self.coding.active_window_seconds {
+            bail!("coding.idle_after_seconds must be >= coding.active_window_seconds");
+        }
+        if self.coding.abandoned_after_seconds < self.coding.idle_after_seconds {
+            bail!("coding.abandoned_after_seconds must be >= coding.idle_after_seconds");
         }
         Ok(())
     }

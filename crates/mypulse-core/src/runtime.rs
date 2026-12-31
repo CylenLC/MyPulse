@@ -34,6 +34,7 @@ pub struct WorkspaceRuntime {
     pub sync_wake: Arc<Notify>,
     watch_tx: OnceLock<mpsc::UnboundedSender<WatchCommand>>,
     pub ipc_wake: Arc<Notify>,
+    coding_diag: std::sync::Mutex<serde_json::Value>,
 }
 
 impl WorkspaceRuntime {
@@ -60,7 +61,56 @@ impl WorkspaceRuntime {
             sync_wake: Arc::new(Notify::new()),
             watch_tx: OnceLock::new(),
             ipc_wake: Arc::new(Notify::new()),
+            coding_diag: std::sync::Mutex::new(serde_json::Value::Null),
         })
+    }
+
+    /// Whether a coding-activity provider is currently enabled. A runtime
+    /// override stored in local metadata (set by `mypulse providers
+    /// enable|disable`) wins over the static config default, so providers can
+    /// be toggled without restarting the daemon.
+    pub fn coding_provider_enabled(&self, name: &str) -> bool {
+        if !crate::coding::provider_name_valid(name) {
+            return false;
+        }
+        if !self.config.coding.enabled {
+            return false;
+        }
+        let key = format!("coding.provider.{name}.enabled");
+        if let Ok(Some(v)) = self.store.meta_get(&key) {
+            return v != "false";
+        }
+        crate::coding::provider_config_enabled(&self.config, name)
+    }
+
+    pub fn coding_provider_set(&self, name: &str, enabled: bool) -> Result<()> {
+        if !crate::coding::provider_name_valid(name) {
+            anyhow::bail!(
+                "unknown provider '{name}' (expected one of {:?})",
+                crate::coding::PROVIDER_NAMES
+            );
+        }
+        let key = format!("coding.provider.{name}.enabled");
+        self.store
+            .meta_set(&key, if enabled { "true" } else { "false" })?;
+        if enabled {
+            self.request_snapshot();
+            self.wake_sync();
+        }
+        Ok(())
+    }
+
+    pub fn coding_diag(&self) -> serde_json::Value {
+        self.coding_diag
+            .lock()
+            .map(|v| v.clone())
+            .unwrap_or(serde_json::Value::Null)
+    }
+
+    pub fn set_coding_diag(&self, value: serde_json::Value) {
+        if let Ok(mut v) = self.coding_diag.lock() {
+            *v = value;
+        }
     }
 
     pub fn set_watch_sender(&self, tx: mpsc::UnboundedSender<WatchCommand>) {

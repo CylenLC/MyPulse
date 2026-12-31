@@ -1,0 +1,28 @@
+[2m2026-12-31T08:55:29.199389Z[0m [32m INFO[0m mypulse daemon started [3mdevice_id[0m[2m=[0m01a2cb4f-b845-7353-a593-cb518a9ee235 [3mhome[0m[2m=[0m/var/folders/9n/6r6p_nxd4rzd0tn4dy7xpqgm0000gn/T/mypulse-coding-live-eq86cdzu/mypulse-home
+[2m2026-12-31T08:55:29.207403Z[0m [32m INFO[0m device state snapshot accepted by server
+[2m2026-12-31T08:55:29.633833Z[0m [32m INFO[0m initial discovery complete [3mrepositories[0m[2m=[0m2 [3mworktrees[0m[2m=[0m3 [3madded[0m[2m=[0m3 [3merrors[0m[2m=[0m0
+[2m2026-12-31T08:56:33.723888Z[0m [32m INFO[0m shutdown requested
+[2m2026-12-31T08:56:33.724527Z[0m [32m INFO[0m mypulse daemon stopped
+[2m2026-12-31T08:56:33.854778Z[0m [32m INFO[0m mypulse daemon started [3mdevice_id[0m[2m=[0m01a2cb4f-b845-7353-a593-cb518a9ee235 [3mhome[0m[2m=[0m/var/folders/9n/6r6p_nxd4rzd0tn4dy7xpqgm0000gn/T/mypulse-coding-live-eq86cdzu/mypulse-home
+[2m2026-12-31T08:56:33.874822Z[0m [32m INFO[0m device state snapshot accepted by server
+[2m2026-12-31T08:56:34.380143Z[0m [32m INFO[0m initial discovery complete [3mrepositories[0m[2m=[0m2 [3mworktrees[0m[2m=[0m3 [3madded[0m[2m=[0m0 [3merrors[0m[2m=[0m0
+[2m2026-12-31T08:56:51.540779Z[0m [32m INFO[0m device state snapshot accepted by server
+[2m2026-12-31T08:56:55.325584Z[0m [32m INFO[0m device state snapshot accepted by server
+[2m2026-12-31T08:56:59.746793Z[0m [32m INFO[0m shutdown requested
+[2m2026-12-31T08:56:59.747076Z[0m [32m INFO[0m mypulse daemon stopped
+[2m2026-12-31T08:56:59.885132Z[0m [32m INFO[0m mypulse daemon started [3mdevice_id[0m[2m=[0m01a2cb4f-b845-7353-a593-cb518a9ee235 [3mhome[0m[2m=[0m/var/folders/9n/6r6p_nxd4rzd0tn4dy7xpqgm0000gn/T/mypulse-coding-live-eq86cdzu/mypulse-home
+[2m2026-12-31T08:56:59.896669Z[0m [32m INFO[0m device state snapshot accepted by server
+[2m2026-12-31T08:57:00.401325Z[0m [32m INFO[0m shutdown requested
+[2m2026-12-31T08:57:00.401702Z[0m [32m INFO[0m mypulse daemon stopped
+[2m2026-12-31T08:57:00.527355Z[0m [32m INFO[0m mypulse daemon started [3mdevice_id[0m[2m=[0m01a2cb4f-b845-7353-a593-cb518a9ee235 [3mhome[0m[2m=[0m/var/folders/9n/6r6p_nxd4rzd0tn4dy7xpqgm0000gn/T/mypulse-coding-live-eq86cdzu/mypulse-home
+[2m2026-12-31T08:57:00.541437Z[0m [32m INFO[0m device state snapshot accepted by server
+[2m2026-12-31T08:57:00.919774Z[0m [32m INFO[0m shutdown requested
+[2m2026-12-31T08:57:00.920208Z[0m [32m INFO[0m mypulse daemon stopped
+[2m2026-12-31T08:57:01.118311Z[0m [32m INFO[0m mypulse daemon started [3mdevice_id[0m[2m=[0m01a2cb4f-b845-7353-a593-cb518a9ee235 [3mhome[0m[2m=[0m/var/folders/9n/6r6p_nxd4rzd0tn4dy7xpqgm0000gn/T/mypulse-coding-live-eq86cdzu/mypulse-home
+[2m2026-12-31T08:57:01.142591Z[0m [32m INFO[0m device state snapshot accepted by server
+[2m2026-12-31T08:57:01.659152Z[0m [32m INFO[0m initial discovery complete [3mrepositories[0m[2m=[0m2 [3mworktrees[0m[2m=[0m3 [3madded[0m[2m=[0m0 [3merrors[0m[2m=[0m0
+[2m2026-12-31T08:57:45.601941Z[0m [32m INFO[0m device state snapshot accepted by server
+[2m2026-12-31T08:57:45.614666Z[0m [32m INFO[0m device state snapshot accepted by server
+[2m2026-12-31T08:57:45.629315Z[0m [32m INFO[0m device state snapshot accepted by server
+[2m2026-12-31T08:57:46.006471Z[0m [32m INFO[0m shutdown requested
+[2m2026-12-31T08:57:46.006734Z[0m [32m INFO[0m mypulse daemon stopped

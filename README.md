@@ -47,6 +47,16 @@ Developer devices (macOS, Linux)                         Central server
   semantics; no LLM calls.
 - **统一的工作会话** — 支持人工 CLI 会话、Claude Code hooks、Codex notify 以及通用 stdio 适配器；支持并行会话、过期会话自动失效、测试结果上报；未上报目标时如实显示“未上报目标”而非臆测语义；不调用任何 LLM。
 
+- **AI coding activity perception** — first-release providers for Claude Code
+  and Codex (official hooks as observed evidence; low-intrusion local metadata
+  observers as inferred fallback) plus a reused Git/file provider. Correlates
+  parallel sessions, linked worktrees, multi-project switching and both tools in
+  one workspace into the existing work-session model; only metadata is
+  collected; per-provider and per-project switches, ignore rules, explicit
+  reversible hook install/status/uninstall; deterministic summaries (no LLM);
+  observed vs inferred states are clearly labelled.
+- **AI 编程活动感知** — 首版支持 Claude Code 与 Codex（官方 hooks 作为观测证据，本地元数据低侵入观察器作为推断兜底）并复用 Git/文件活动 Provider；将并行会话、关联 worktree、多项目切换和同工作区双工具使用关联进现有工作会话模型；仅采集元数据；支持按 Provider / 按项目的采集开关、忽略规则、显式可逆的 hooks 安装/检查/卸载；确定性规则摘要（不调用 LLM）；明确区分观测与推断状态。
+
 - **Reliable sync** — SQLite outbox, device-monotonic sequences, UUID v7 event
   ids, at-least-once batches with idempotent server ingestion, exponential
   backoff with jitter, offline retention, heartbeats, full snapshots, late-event
@@ -152,6 +162,9 @@ mypulse init | login | logout | install | uninstall | start | stop | restart
         session start|update|block|finish
         test started|completed
         hook <claude-code|codex|generic> [JSON]
+        providers [enable|disable <provider>]
+        coding [status|projects|project|ignore]
+        hooks [status|install|uninstall <claude-code|codex>]
 ```
 
 All commands accept `--json`; `mypulse --home DIR` overrides the home directory
@@ -198,6 +211,7 @@ repositories and CLI commands (`crates/mypulse-cli/tests/e2e.rs`).
 - [Protocol v1](docs/protocol.md) / [协议 v1](docs/protocol.md) · [API reference](docs/api.md) / [API 参考](docs/api.md)
 - [Server deployment](docs/deployment.md) / [服务端部署](docs/deployment.md) · [Client onboarding](docs/client-onboarding.md) / [客户端接入](docs/client-onboarding.md)
 - [Integrations (Claude Code, Codex, generic)](docs/integrations.md) / [集成（Claude Code、Codex、通用适配器）](docs/integrations.md)
+- [AI coding activity perception (architecture, privacy, live evidence, PR #9 compatibility)](docs/coding-activity.md) / [AI 编程活动感知（架构、隐私、真实验证、与 PR #9 兼容性）](docs/coding-activity.md)
 - [Troubleshooting](docs/troubleshooting.md) / [故障排查](docs/troubleshooting.md)
 - [Task breakdown](docs/tasks.md) / [任务拆解](docs/tasks.md) · [Performance report](docs/performance-report.md) / [性能报告](docs/performance-report.md) · [Implementation status & known issues](docs/status.md) / [实现状态与已知问题](docs/status.md)
 - [ADRs](docs/adr/) / [架构决策记录](docs/adr/)

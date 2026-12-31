@@ -1,0 +1,6 @@
+MyPulse server listening on http://127.0.0.1:52958
+  Dashboard: http://127.0.0.1:52958dashboard
+  Database:  /var/folders/9n/6r6p_nxd4rzd0tn4dy7xpqgm0000gn/T/mypulse-coding-live-eq86cdzu/server.db
+  Dashboard auth: open (loopback / trusted network)   Admin API: enabled   GitHub webhook: disabled
+  Webhook URL: http://127.0.0.1:52958/api/v1/mypulse/github/webhook
+Press Ctrl+C to stop.

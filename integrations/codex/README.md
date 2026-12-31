@@ -1,5 +1,25 @@
 # Codex integration / Codex 集成
 
+## Official hooks (recommended, verified on codex-cli 0.159.0) / 官方 hooks（推荐，已在 0.159.0 验证）
+
+```sh
+mypulse hooks install codex   # merges into $CODEX_HOME/hooks.json, preserves foreign hooks, writes .mypulse.bak
+mypulse hooks status
+mypulse hooks uninstall codex
+```
+
+Codex requires non-managed hooks to be trusted: start `codex`, open `/hooks`
+and trust the MyPulse hook (or use `--dangerously-bypass-hook-trust` only in
+automation). The installer never bypasses trust. Installed events:
+`SessionStart`, `UserPromptSubmit`, `Stop`, `SessionEnd`. On top of hooks, a
+passive observer reads only the first `session_meta` line of recent
+`~/.codex/sessions/YYYY/MM/DD/rollout-*.jsonl` files to infer activity when
+hooks are unavailable. See [docs/coding-activity.md](../../docs/coding-activity.md).
+
+推荐使用官方 hooks：`mypulse hooks install codex`（合并写入 `$CODEX_HOME/hooks.json`，保留其他 hooks，生成 `.mypulse.bak` 备份），随后在 `codex` 中打开 `/hooks` 信任 MyPulse hook（自动化场景才使用 `--dangerously-bypass-hook-trust`）。除 hooks 外，被动观察器仅读取近期 rollout 文件首行 `session_meta` 以在无 hooks 时推断活动状态。
+
+## Legacy notify setup / 旧版 notify 方式
+
 MyPulse ships a `codex` adapter. Codex `notify` invocations append a JSON
 payload as the final argv element, e.g.:
 
@@ -32,15 +52,23 @@ emitting duplicate `session.started` events.
 | Codex payload / hook name | MyPulse behaviour |
 |---|---|
 | `agent-turn-complete`, `SessionStart`, `session.start`, `thread.started` | `session.started` or resume/heartbeat |
-| `SessionEnd`, `session.end`, `session.finish`, `agent-turn-failed` | `session.completed` |
-| `UserPromptSubmit`, `PreToolUse`, `PostToolUse`, `Stop`, `PreCompact`, `heartbeat` | heartbeat only |
+| `SessionEnd`, `session.end`, `session.finish` | observed `completed` (`hook_session_end`) |
+| `UserPromptSubmit` | observed `active` (`hook_prompt_submitted`) |
+| `Stop` / `Interrupt` | observed `idle` (`hook_turn_stopped` / `hook_turn_interrupted`) |
+| `agent-turn-complete` (legacy notify) | observed `idle` (`notify_turn_complete`, source `codex.notify`) |
+| `agent-turn-failed` (legacy notify) | observed `idle` (`notify_turn_failed`) |
+| `PreToolUse` / `PostToolUse` (only if manually added) | observed `active` (`hook_tool_use`) |
 | anything else | ignored |
 
 | Codex 负载 / hook 名称 | MyPulse 行为 |
 |---|---|
 | `agent-turn-complete`、`SessionStart`、`session.start`、`thread.started` | 发出 `session.started`，或恢复会话/发送心跳 |
-| `SessionEnd`、`session.end`、`session.finish`、`agent-turn-failed` | 发出 `session.completed` |
-| `UserPromptSubmit`、`PreToolUse`、`PostToolUse`、`Stop`、`PreCompact`、`heartbeat` | 仅发送心跳 |
+| `SessionEnd`、`session.end`、`session.finish` | 观测到 `completed`（`hook_session_end`） |
+| `UserPromptSubmit` | 观测到 `active`（`hook_prompt_submitted`） |
+| `Stop` / `Interrupt` | 观测到 `idle`（`hook_turn_stopped` / `hook_turn_interrupted`） |
+| `agent-turn-complete`（旧版 notify） | 观测到 `idle`（`notify_turn_complete`，来源 `codex.notify`） |
+| `agent-turn-failed`（旧版 notify） | 观测到 `idle`（`notify_turn_failed`） |
+| `PreToolUse` / `PostToolUse`（仅在手动添加时） | 观测到 `active`（`hook_tool_use`） |
 | 其他任何内容 | 忽略 |
 
 ## Privacy / 隐私

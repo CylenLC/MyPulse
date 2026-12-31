@@ -1,0 +1,1196 @@
+{
+  "generated_at": "2026-12-31T08:55:27.688400+00:00",
+  "bin_dir": "<bin-dir>",
+  "workdir": "<workdir>",
+  "scenarios": {
+    "claude_single": {
+      "status": "PASS",
+      "duration_seconds": 1.34,
+      "checks": [
+        {
+          "check": "claude exited 0",
+          "ok": true,
+          "detail": "[claude-code:unrecognized_model] {\"model\":\"deepseek-v4.1-flash-1214\",\"query_source\":\"sdk\"}\n"
+        },
+        {
+          "check": "claude replied OK",
+          "ok": true,
+          "detail": null
+        },
+        {
+          "check": "tool recorded",
+          "ok": true,
+          "detail": null
+        },
+        {
+          "check": "state completed observed",
+          "ok": true,
+          "detail": null
+        },
+        {
+          "check": "state reason explicit SessionEnd",
+          "ok": true,
+          "detail": null
+        },
+        {
+          "check": "confidence high",
+          "ok": true,
+          "detail": null
+        },
+        {
+          "check": "activity source is official hooks",
+          "ok": true,
+          "detail": null
+        },
+        {
+          "check": "session end timestamp present",
+          "ok": true,
+          "detail": null
+        },
+        {
+          "check": "associated to alpha main worktree",
+          "ok": true,
+          "detail": "ws_ee04074329444eb5a670a72453a47220"
+        },
+        {
+          "check": "branch summary includes main",
+          "ok": true,
+          "detail": "Claude Code 会话已结束 · 项目 alpha 的 main 分支"
+        },
+        {
+          "check": "worktree kind recorded",
+          "ok": true,
+          "detail": null
+        },
+        {
+          "check": "outbox shows observed start",
+          "ok": true,
+          "detail": [
+            [
+              "session.started",
+              "active",
+              "observed",
+              "hook_session_start"
+            ],
+            [
+              "session.updated",
+              "active",
+              "observed",
+              "hook_prompt_submitted"
+            ],
+            [
+              "session.updated",
+              "idle",
+              "observed",
+              "hook_turn_stopped"
+            ],
+            [
+              "session.completed",
+              "completed",
+              "observed",
+              "hook_session_end"
+            ]
+          ]
+        },
+        {
+          "check": "outbox shows observed turn stop -> idle",
+          "ok": true,
+          "detail": [
+            [
+              "session.started",
+              "active",
+              "observed",
+              "hook_session_start"
+            ],
+            [
+              "session.updated",
+              "active",
+              "observed",
+              "hook_prompt_submitted"
+            ],
+            [
+              "session.updated",
+              "idle",
+              "observed",
+              "hook_turn_stopped"
+            ],
+            [
+              "session.completed",
+              "completed",
+              "observed",
+              "hook_session_end"
+            ]
+          ]
+        },
+        {
+          "check": "outbox shows observed completion",
+          "ok": true,
+          "detail": [
+            [
+              "session.started",
+              "active",
+              "observed",
+              "hook_session_start"
+            ],
+            [
+              "session.updated",
+              "active",
+              "observed",
+              "hook_prompt_submitted"
+            ],
+            [
+              "session.updated",
+              "idle",
+              "observed",
+              "hook_turn_stopped"
+            ],
+            [
+              "session.completed",
+              "completed",
+              "observed",
+              "hook_session_end"
+            ]
+          ]
+        },
+        {
+          "check": "server projected session",
+          "ok": true,
+          "detail": null
+        },
+        {
+          "check": "server state completed observed",
+          "ok": true,
+          "detail": null
+        },
+        {
+          "check": "server summary present",
+          "ok": true,
+          "detail": null
+        },
+        {
+          "check": "timeline has AI coding start",
+          "ok": true,
+          "detail": null
+        },
+        {
+          "check": "prompt text not uploaded",
+          "ok": true,
+          "detail": null
+        },
+        {
+          "check": "absolute paths not uploaded",
+          "ok": true,
+          "detail": null
+        }
+      ],
+      "evidence": {
+        "native_session_id": "df78a5d3-6c44-4fb2-bfcc-4c50a5a2b005",
+        "my_session_id": "sess_01a2cb4fbd0d700da284e54536e308fb",
+        "events_emitted_for_one_turn": 4,
+        "state_sequence": [
+          [
+            "session.started",
+            "active",
+            "observed",
+            "hook_session_start"
+          ],
+          [
+            "session.updated",
+            "active",
+            "observed",
+            "hook_prompt_submitted"
+          ],
+          [
+            "session.updated",
+            "idle",
+            "observed",
+            "hook_turn_stopped"
+          ],
+          [
+            "session.completed",
+            "completed",
+            "observed",
+            "hook_session_end"
+          ]
+        ],
+        "server_session": {
+          "tool": "claude-code",
+          "activity_state": "completed",
+          "state_evidence": "observed",
+          "state_reason": "hook_session_end",
+          "activity_source": "claude-code.hooks",
+          "is_worktree": false,
+          "activity_summary": "Claude Code 会话已结束 · 项目 alpha 的 main 分支"
+        }
+      }
+    },
+    "claude_resume": {
+      "status": "PASS",
+      "duration_seconds": 0.99,
+      "checks": [
+        {
+          "check": "previous claude session available",
+          "ok": true,
+          "detail": null
+        },
+        {
+          "check": "claude resume exited 0",
+          "ok": true,
+          "detail": "[claude-code:unrecognized_model] {\"model\":\"deepseek-v4.1-flash-1214\",\"query_source\":\"sdk\"}\n"
+        },
+        {
+          "check": "resume did not duplicate native session",
+          "ok": true,
+          "detail": 1
+        },
+        {
+          "check": "same MyPulse session id reused",
+          "ok": true,
+          "detail": null
+        },
+        {
+          "check": "resume hook observed",
+          "ok": true,
+          "detail": [
+            "hook_session_start",
+            "hook_prompt_submitted",
+            "hook_turn_stopped",
+            "hook_session_end",
+            "hook_session_resumed",
+            "hook_prompt_submitted",
+            "hook_turn_stopped",
+            "hook_session_end"
+          ]
+        },
+        {
+          "check": "resumed session ends observed",
+          "ok": true,
+          "detail": [
+            "hook_session_start",
+            "hook_prompt_submitted",
+            "hook_turn_stopped",
+            "hook_session_end",
+            "hook_session_resumed",
+            "hook_prompt_submitted",
+            "hook_turn_stopped",
+            "hook_session_end"
+          ]
+        },
+        {
+          "check": "server keeps one session after resume",
+          "ok": true,
+          "detail": 1
+        }
+      ],
+      "evidence": {
+        "native_session_id": "df78a5d3-6c44-4fb2-bfcc-4c50a5a2b005",
+        "my_session_id": "sess_01a2cb4fbd0d700da284e54536e308fb",
+        "resume_event_seen": true,
+        "server_session_count": 1
+      }
+    },
+    "codex_single": {
+      "status": "PASS",
+      "duration_seconds": 3.56,
+      "checks": [
+        {
+          "check": "codex exited 0",
+          "ok": true,
+          "detail": " metadata.\n2026-12-31T08:55:32.898260Z  INFO session_loop{thread_id=01a2cb4f-c5b8-76f0-bfc0-d9bb0b57483a}:submission_dispatch{otel.name=\"op.dispatch.shutdown\" submission.id=\"01a2cb4f-c70c-7c61-96e4-5322881a0aee\" codex.op=\"shutdown\"}: codex_core::session::handlers: Shutting down Codex instance\ntokens used\n9\n2026-12-31T08:55:32.907670Z  INFO codex_http_client::custom_ca: using system root certificates because no CA override environment variable was selected codex_ca_certificate_configured=false ssl_cert_file_configured=false\n2026-12-31T08:55:33.890710Z  WARN codex_core_plugins::manager: failed to warm featured plugin ids cache error=remote featured plugin request to https://chatgpt.com/backend-api/plugins/featured?platform=codex failed with status 401 Unauthorized: {\"detail\":\"Unauthorized\"}\n"
+        },
+        {
+          "check": "tool recorded",
+          "ok": true,
+          "detail": null
+        },
+        {
+          "check": "observed completion via SessionEnd",
+          "ok": true,
+          "detail": null
+        },
+        {
+          "check": "activity source is codex hooks",
+          "ok": true,
+          "detail": null
+        },
+        {
+          "check": "associated to alpha workspace",
+          "ok": true,
+          "detail": null
+        },
+        {
+          "check": "summary mentions Codex",
+          "ok": true,
+          "detail": "Codex 会话已结束 · 项目 alpha 的 main 分支"
+        },
+        {
+          "check": "codex outbox observed hook start",
+          "ok": true,
+          "detail": [
+            [
+              "session.started",
+              "active",
+              "observed",
+              "hook_session_start"
+            ],
+            [
+              "session.updated",
+              "active",
+              "observed",
+              "hook_prompt_submitted"
+            ],
+            [
+              "session.updated",
+              "idle",
+              "observed",
+              "hook_turn_stopped"
+            ],
+            [
+              "session.completed",
+              "completed",
+              "observed",
+              "hook_session_end"
+            ]
+          ]
+        },
+        {
+          "check": "codex outbox stop idle observed",
+          "ok": true,
+          "detail": [
+            [
+              "session.started",
+              "active",
+              "observed",
+              "hook_session_start"
+            ],
+            [
+              "session.updated",
+              "active",
+              "observed",
+              "hook_prompt_submitted"
+            ],
+            [
+              "session.updated",
+              "idle",
+              "observed",
+              "hook_turn_stopped"
+            ],
+            [
+              "session.completed",
+              "completed",
+              "observed",
+              "hook_session_end"
+            ]
+          ]
+        },
+        {
+          "check": "codex outbox completed observed",
+          "ok": true,
+          "detail": [
+            [
+              "session.started",
+              "active",
+              "observed",
+              "hook_session_start"
+            ],
+            [
+              "session.updated",
+              "active",
+              "observed",
+              "hook_prompt_submitted"
+            ],
+            [
+              "session.updated",
+              "idle",
+              "observed",
+              "hook_turn_stopped"
+            ],
+            [
+              "session.completed",
+              "completed",
+              "observed",
+              "hook_session_end"
+            ]
+          ]
+        },
+        {
+          "check": "server projected codex session",
+          "ok": true,
+          "detail": null
+        },
+        {
+          "check": "codex prompt/conversation not uploaded",
+          "ok": true,
+          "detail": null
+        }
+      ],
+      "evidence": {
+        "native_session_id": "01a2cb4f-c5b8-76f0-bfc0-d9bb0b57483a",
+        "my_session_id": "sess_01a2cb4fc6cc72f9850561ec195a4a22",
+        "events_emitted_for_one_turn": 4,
+        "state_sequence": [
+          [
+            "session.started",
+            "active",
+            "observed",
+            "hook_session_start"
+          ],
+          [
+            "session.updated",
+            "active",
+            "observed",
+            "hook_prompt_submitted"
+          ],
+          [
+            "session.updated",
+            "idle",
+            "observed",
+            "hook_turn_stopped"
+          ],
+          [
+            "session.completed",
+            "completed",
+            "observed",
+            "hook_session_end"
+          ]
+        ],
+        "activity_summary": "Codex 会话已结束 · 项目 alpha 的 main 分支",
+        "model_backend": "local scripted OpenAI Responses-compatible mock (real codex binary and hooks)"
+      }
+    },
+    "simultaneous_tools": {
+      "status": "PASS",
+      "duration_seconds": 18.35,
+      "checks": [
+        {
+          "check": "simultaneous sessions both recorded",
+          "ok": true,
+          "detail": [
+            1,
+            1
+          ]
+        },
+        {
+          "check": "overlap observed",
+          "ok": true,
+          "detail": {
+            "seen": true,
+            "snapshot": [
+              {
+                "tool": "claude-code",
+                "native_session_id": "9ede4aef-b277-4f06-88e1-1ff9f47bb3c1",
+                "activity_state": "active",
+                "state_evidence": "observed",
+                "workspace_id": "ws_ee04074329444eb5a670a72453a47220"
+              },
+              {
+                "tool": "codex",
+                "native_session_id": "01a2cb4f-d2f9-7e63-8fc5-bfdeee80cb03",
+                "activity_state": "active",
+                "state_evidence": "observed",
+                "workspace_id": "ws_ee04074329444eb5a670a72453a47220"
+              }
+            ]
+          }
+        },
+        {
+          "check": "sessions have distinct ids",
+          "ok": true,
+          "detail": null
+        },
+        {
+          "check": "same workspace for both tools",
+          "ok": true,
+          "detail": null
+        },
+        {
+          "check": "claude stays claude-code",
+          "ok": true,
+          "detail": null
+        },
+        {
+          "check": "codex stays codex",
+          "ok": true,
+          "detail": null
+        },
+        {
+          "check": "no cross-overwrite of completed state",
+          "ok": true,
+          "detail": null
+        },
+        {
+          "check": "claude-code completed observed",
+          "ok": true,
+          "detail": null
+        },
+        {
+          "check": "codex completed observed",
+          "ok": true,
+          "detail": null
+        },
+        {
+          "check": "both projected on server",
+          "ok": true,
+          "detail": null
+        }
+      ],
+      "evidence": {
+        "overlap": {
+          "seen": true,
+          "snapshot": [
+            {
+              "tool": "claude-code",
+              "native_session_id": "9ede4aef-b277-4f06-88e1-1ff9f47bb3c1",
+              "activity_state": "active",
+              "state_evidence": "observed",
+              "workspace_id": "ws_ee04074329444eb5a670a72453a47220"
+            },
+            {
+              "tool": "codex",
+              "native_session_id": "01a2cb4f-d2f9-7e63-8fc5-bfdeee80cb03",
+              "activity_state": "active",
+              "state_evidence": "observed",
+              "workspace_id": "ws_ee04074329444eb5a670a72453a47220"
+            }
+          ]
+        },
+        "claude_session": "sess_01a2cb4fd47873398f373c6783dc3318",
+        "codex_session": "sess_01a2cb4fd3b5701a962761479a87ee67"
+      }
+    },
+    "same_tool_multiple_worktrees": {
+      "status": "PASS",
+      "duration_seconds": 1.55,
+      "checks": [
+        {
+          "check": "worktree claude exited 0",
+          "ok": true,
+          "detail": null
+        },
+        {
+          "check": "worktree claude exited 0",
+          "ok": true,
+          "detail": null
+        },
+        {
+          "check": "two sessions for two worktrees",
+          "ok": true,
+          "detail": 2
+        },
+        {
+          "check": "main worktree session associated",
+          "ok": true,
+          "detail": 1
+        },
+        {
+          "check": "linked worktree session associated",
+          "ok": true,
+          "detail": 1
+        },
+        {
+          "check": "distinct session ids",
+          "ok": true,
+          "detail": null
+        },
+        {
+          "check": "same logical repository",
+          "ok": true,
+          "detail": null
+        },
+        {
+          "check": "main branch recorded",
+          "ok": true,
+          "detail": null
+        },
+        {
+          "check": "linked worktree branch and kind recorded",
+          "ok": true,
+          "detail": "Claude Code 会话已结束 · 项目 alpha 的 feat/auth 分支（独立 worktree）"
+        },
+        {
+          "check": "worktree sessions on server with branch join",
+          "ok": true,
+          "detail": null
+        },
+        {
+          "check": "server workspace branch is feat/auth",
+          "ok": true,
+          "detail": "feat/auth"
+        }
+      ],
+      "evidence": {
+        "main": {
+          "session_id": "sess_01a2cb501af676cfaf406bd794eb44c8",
+          "branch": "main",
+          "is_worktree": false
+        },
+        "linked": {
+          "session_id": "sess_01a2cb501b1777b488d0e3fbb78d80d6",
+          "branch": "feat/auth",
+          "is_worktree": true
+        }
+      }
+    },
+    "multi_project": {
+      "status": "PASS",
+      "duration_seconds": 0.95,
+      "checks": [
+        {
+          "check": "beta claude exited 0",
+          "ok": true,
+          "detail": null
+        },
+        {
+          "check": "beta session projected",
+          "ok": true,
+          "detail": null
+        },
+        {
+          "check": "beta workspace association",
+          "ok": true,
+          "detail": null
+        },
+        {
+          "check": "different project from alpha",
+          "ok": true,
+          "detail": null
+        },
+        {
+          "check": "beta summary names beta",
+          "ok": true,
+          "detail": "Claude Code 会话已结束 · 项目 beta 的 main 分支"
+        }
+      ],
+      "evidence": {
+        "beta_session_id": "sess_01a2cb5021027039982c0eb690867a60",
+        "beta_repository_id": "local_e738c8aafd5d4fc9b2cf13ffe9d447df",
+        "alpha_repository_id": "local_e852220f427c4c68ab9e9346f9be3766"
+      }
+    },
+    "abnormal_exit": {
+      "status": "PASS",
+      "duration_seconds": 36.04,
+      "checks": [
+        {
+          "check": "claude process killed",
+          "ok": true,
+          "detail": -9
+        },
+        {
+          "check": "codex process killed",
+          "ok": true,
+          "detail": -9
+        },
+        {
+          "check": "claude unknown state is inferred",
+          "ok": true,
+          "detail": {
+            "state": "unknown",
+            "evidence": "inferred",
+            "reason": "process_exited",
+            "status": "stale",
+            "ended_at": "2026-12-31T08:55:56.864Z"
+          }
+        },
+        {
+          "check": "claude ended timestamp recorded (inferred)",
+          "ok": true,
+          "detail": {
+            "state": "unknown",
+            "evidence": "inferred",
+            "reason": "process_exited",
+            "status": "stale",
+            "ended_at": "2026-12-31T08:55:56.864Z"
+          }
+        },
+        {
+          "check": "claude never reported fake completion",
+          "ok": true,
+          "detail": [
+            "session.started",
+            "session.updated",
+            "session.updated"
+          ]
+        },
+        {
+          "check": "claude ended timestamp present",
+          "ok": true,
+          "detail": null
+        },
+        {
+          "check": "codex unknown state is inferred",
+          "ok": true,
+          "detail": {
+            "state": "unknown",
+            "evidence": "inferred",
+            "reason": "rollout_inactivity_timeout",
+            "status": "stale",
+            "ended_at": "2026-12-31T08:55:57.046345Z"
+          }
+        },
+        {
+          "check": "codex ended timestamp recorded (inferred)",
+          "ok": true,
+          "detail": {
+            "state": "unknown",
+            "evidence": "inferred",
+            "reason": "rollout_inactivity_timeout",
+            "status": "stale",
+            "ended_at": "2026-12-31T08:55:57.046345Z"
+          }
+        },
+        {
+          "check": "codex never reported fake completion",
+          "ok": true,
+          "detail": [
+            "session.started",
+            "session.updated",
+            "session.updated",
+            "session.updated",
+            "session.updated"
+          ]
+        },
+        {
+          "check": "codex ended timestamp present",
+          "ok": true,
+          "detail": null
+        }
+      ],
+      "evidence": {
+        "settled_after_seconds": 32.6,
+        "claude": {
+          "state": "unknown",
+          "evidence": "inferred",
+          "reason": "process_exited",
+          "status": "stale",
+          "ended_at": "2026-12-31T08:55:56.864Z"
+        },
+        "codex": {
+          "state": "unknown",
+          "evidence": "inferred",
+          "reason": "rollout_inactivity_timeout",
+          "status": "stale",
+          "ended_at": "2026-12-31T08:55:57.046345Z"
+        }
+      }
+    },
+    "daemon_restart_recovery": {
+      "status": "PASS",
+      "duration_seconds": 13.55,
+      "checks": [
+        {
+          "check": "session persisted on server while daemon stopped",
+          "ok": true,
+          "detail": null
+        },
+        {
+          "check": "recovered without duplicate session",
+          "ok": true,
+          "detail": [
+            [
+              "sess_01a2cb50b3d475a1a0d9ab7ad82b32e4",
+              "active"
+            ]
+          ]
+        },
+        {
+          "check": "recovered session still open",
+          "ok": true,
+          "detail": "active"
+        },
+        {
+          "check": "same session completed after hook reached restarted daemon",
+          "ok": true,
+          "detail": null
+        },
+        {
+          "check": "completion observed via hooks",
+          "ok": true,
+          "detail": null
+        },
+        {
+          "check": "server keeps single session after restart",
+          "ok": true,
+          "detail": 1
+        },
+        {
+          "check": "server shows completed observed",
+          "ok": true,
+          "detail": null
+        }
+      ],
+      "evidence": {
+        "native_session_id": "01a2cb50-b217-7712-a1cb-8e5ea377206a",
+        "my_session_id": "sess_01a2cb50b3d475a1a0d9ab7ad82b32e4",
+        "recovered_active": true,
+        "completed_after_restart": true
+      }
+    },
+    "provider_toggle_project_switch": {
+      "status": "PASS",
+      "duration_seconds": 10.49,
+      "checks": [
+        {
+          "check": "claude-code disabled live",
+          "ok": true,
+          "detail": null
+        },
+        {
+          "check": "codex remains enabled",
+          "ok": true,
+          "detail": null
+        },
+        {
+          "check": "claude still works while provider disabled",
+          "ok": true,
+          "detail": null
+        },
+        {
+          "check": "no claude session collected while disabled",
+          "ok": true,
+          "detail": []
+        },
+        {
+          "check": "codex still collected independently",
+          "ok": true,
+          "detail": null
+        },
+        {
+          "check": "claude-code restored live",
+          "ok": true,
+          "detail": null
+        },
+        {
+          "check": "claude restored run ok",
+          "ok": true,
+          "detail": null
+        },
+        {
+          "check": "alpha collection disabled",
+          "ok": true,
+          "detail": null
+        },
+        {
+          "check": "claude works while project collection off",
+          "ok": true,
+          "detail": null
+        },
+        {
+          "check": "no new claude session for disabled project",
+          "ok": true,
+          "detail": []
+        },
+        {
+          "check": "claude run ok after project re-enable",
+          "ok": true,
+          "detail": null
+        }
+      ],
+      "evidence": {
+        "claude_disabled_no_collection": true,
+        "codex_independent": true,
+        "claude_restored": true,
+        "project_switch_alpha": true
+      }
+    },
+    "missing_logs_incompatible_versions": {
+      "status": "PASS",
+      "duration_seconds": 4.16,
+      "checks": [
+        {
+          "check": "future version skipped conservatively",
+          "ok": true,
+          "detail": null
+        },
+        {
+          "check": "malformed registry entry skipped",
+          "ok": true,
+          "detail": null
+        },
+        {
+          "check": "malformed rollout header skipped",
+          "ok": true,
+          "detail": null
+        },
+        {
+          "check": "no session created from incompatible data",
+          "ok": true,
+          "detail": null
+        },
+        {
+          "check": "daemon still running",
+          "ok": true,
+          "detail": null
+        },
+        {
+          "check": "real tool unaffected by incompatible files",
+          "ok": true,
+          "detail": null
+        },
+        {
+          "check": "missing Claude registry tolerated",
+          "ok": true,
+          "detail": null
+        },
+        {
+          "check": "missing Codex sessions dir tolerated",
+          "ok": true,
+          "detail": null
+        },
+        {
+          "check": "daemon healthy with missing dirs",
+          "ok": true,
+          "detail": null
+        }
+      ],
+      "evidence": {
+        "incompatible_version_skipped": true,
+        "malformed_entries_skipped": true,
+        "real_tool_unaffected": true,
+        "missing_dirs_tolerated": true
+      }
+    },
+    "performance": {
+      "status": "PASS",
+      "duration_seconds": 45.08,
+      "checks": [
+        {
+          "check": "daemon survived performance window",
+          "ok": true,
+          "detail": null
+        },
+        {
+          "check": "providers re-enabled",
+          "ok": true,
+          "detail": null
+        }
+      ],
+      "evidence": {
+        "idle_with_coding_providers_enabled": {
+          "wall_seconds": 20.01,
+          "rss_kb_avg": 13458.0,
+          "rss_mib_avg": 13.14,
+          "cpu_seconds_delta": 0.0003,
+          "cpu_percent": 0.0015,
+          "samples": 40
+        },
+        "idle_with_coding_providers_disabled": {
+          "wall_seconds": 20.01,
+          "rss_kb_avg": 11909.6,
+          "rss_mib_avg": 11.63,
+          "cpu_seconds_delta": 0.0002,
+          "cpu_percent": 0.0011,
+          "samples": 40
+        },
+        "delta_rss_mib": 1.51,
+        "delta_cpu_percent": 0.0004,
+        "hook_callback_ms": {
+          "samples": 20,
+          "avg": 10.11,
+          "p50": 9.97,
+          "p95": 11.89,
+          "max": 11.89
+        },
+        "one_real_turn_events": {
+          "claude": 4,
+          "codex": 4
+        },
+        "note": "Measured on the live daemon with default poll interval (10s), idle workspace, release binaries; CPU percent is sampled process CPU time over wall time."
+      }
+    }
+  },
+  "hooks_install": {
+    "claude": {
+      "path": "<workdir>/claude-home/settings.json",
+      "adapter": "claude-code",
+      "installed_events": [
+        "SessionStart",
+        "UserPromptSubmit",
+        "Stop",
+        "SessionEnd",
+        "Notification"
+      ],
+      "managed_entries": 5,
+      "replaced_managed_entries": 0,
+      "backup": "<workdir>/claude-home/settings.json.mypulse.bak",
+      "command": "MYPULSE_MANAGED_HOOK=1 '<bin-dir>/mypulse' --home '<workdir>/mypulse-home' hook claude-code"
+    },
+    "codex": {
+      "path": "<workdir>/codex-home/hooks.json",
+      "adapter": "codex",
+      "installed_events": [
+        "SessionStart",
+        "UserPromptSubmit",
+        "Stop",
+        "SessionEnd"
+      ],
+      "managed_entries": 4,
+      "replaced_managed_entries": 0,
+      "backup": "<workdir>/codex-home/hooks.json.mypulse.bak",
+      "command": "MYPULSE_MANAGED_HOOK=1 '<bin-dir>/mypulse' --home '<workdir>/mypulse-home' hook codex"
+    },
+    "status": {
+      "hooks": {
+        "claude": {
+          "adapter": "claude-code",
+          "path": "<workdir>/claude-home/settings.json",
+          "present": true,
+          "installed": true,
+          "complete": true,
+          "managed_by_event": {
+            "SessionStart": 1,
+            "UserPromptSubmit": 1,
+            "Stop": 1,
+            "SessionEnd": 1,
+            "Notification": 1
+          },
+          "managed_hooks": 5,
+          "foreign_hooks": 1,
+          "missing_events": [],
+          "backup_exists": true,
+          "note": ""
+        },
+        "codex": {
+          "adapter": "codex",
+          "path": "<workdir>/codex-home/hooks.json",
+          "present": true,
+          "installed": true,
+          "complete": true,
+          "managed_by_event": {
+            "Stop": 1,
+            "SessionStart": 1,
+            "UserPromptSubmit": 1,
+            "SessionEnd": 1
+          },
+          "managed_hooks": 4,
+          "foreign_hooks": 1,
+          "missing_events": [],
+          "backup_exists": true,
+          "note": "Codex requires you to trust non-managed hooks: run `codex`, open /hooks and trust the MyPulse hook (or pass --dangerously-bypass-hook-trust for automation)."
+        },
+        "expected_claude_events": [
+          "SessionStart",
+          "UserPromptSubmit",
+          "Stop",
+          "SessionEnd",
+          "Notification"
+        ],
+        "expected_codex_events": [
+          "SessionStart",
+          "UserPromptSubmit",
+          "Stop",
+          "SessionEnd"
+        ],
+        "claude_settings_path": "<workdir>/claude-home/settings.json",
+        "codex_hooks_path": "<workdir>/codex-home/hooks.json",
+        "command_template_available": true
+      },
+      "tools": {
+        "claude": {
+          "installed": true,
+          "version": "2.1.358 (Claude Code)"
+        },
+        "codex": {
+          "installed": true,
+          "version": "codex-cli 0.159.0"
+        }
+      }
+    }
+  },
+  "hooks_iso_restore": {
+    "restored_claude": true,
+    "restored_codex": true
+  },
+  "versions": {
+    "claude": "2.1.358 (Claude Code)",
+    "codex": "codex-cli 0.159.0"
+  },
+  "backend_note": "Claude Code: real installed binary against the developer's configured model endpoint. Codex: real installed binary + real hooks against a local scripted OpenAI Responses-compatible endpoint because the local ChatGPT plan hit its usage limit; no Codex conversation content was sent anywhere.",
+  "claude_single": {
+    "native_session_id": "df78a5d3-6c44-4fb2-bfcc-4c50a5a2b005",
+    "my_session_id": "sess_01a2cb4fbd0d700da284e54536e308fb",
+    "events_emitted_for_one_turn": 4,
+    "state_sequence": [
+      [
+        "session.started",
+        "active",
+        "observed",
+        "hook_session_start"
+      ],
+      [
+        "session.updated",
+        "active",
+        "observed",
+        "hook_prompt_submitted"
+      ],
+      [
+        "session.updated",
+        "idle",
+        "observed",
+        "hook_turn_stopped"
+      ],
+      [
+        "session.completed",
+        "completed",
+        "observed",
+        "hook_session_end"
+      ]
+    ],
+    "server_session": {
+      "tool": "claude-code",
+      "activity_state": "completed",
+      "state_evidence": "observed",
+      "state_reason": "hook_session_end",
+      "activity_source": "claude-code.hooks",
+      "is_worktree": false,
+      "activity_summary": "Claude Code 会话已结束 · 项目 alpha 的 main 分支"
+    }
+  },
+  "codex_single": {
+    "native_session_id": "01a2cb4f-c5b8-76f0-bfc0-d9bb0b57483a",
+    "my_session_id": "sess_01a2cb4fc6cc72f9850561ec195a4a22",
+    "events_emitted_for_one_turn": 4,
+    "state_sequence": [
+      [
+        "session.started",
+        "active",
+        "observed",
+        "hook_session_start"
+      ],
+      [
+        "session.updated",
+        "active",
+        "observed",
+        "hook_prompt_submitted"
+      ],
+      [
+        "session.updated",
+        "idle",
+        "observed",
+        "hook_turn_stopped"
+      ],
+      [
+        "session.completed",
+        "completed",
+        "observed",
+        "hook_session_end"
+      ]
+    ],
+    "activity_summary": "Codex 会话已结束 · 项目 alpha 的 main 分支",
+    "model_backend": "local scripted OpenAI Responses-compatible mock (real codex binary and hooks)"
+  },
+  "dashboard": {
+    "state_sessions": 15,
+    "coding_sessions": 15,
+    "tools": [
+      "claude-code",
+      "codex"
+    ]
+  },
+  "summary": {
+    "passed": 11,
+    "failed": 0,
+    "blocked": 0
+  },
+  "finished_at": "2026-12-31T08:57:46.450715+00:00"
+}

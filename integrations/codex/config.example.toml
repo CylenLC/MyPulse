@@ -1,6 +1,11 @@
-# Add this line to ~/.codex/config.toml so Codex notifies MyPulse when an agent
-# turn completes. Codex appends the notification JSON as the last argument;
-# `mypulse hook codex` accepts it positionally (or on stdin for hook-style
-# integrations). The adapter only reads thread-id, event type and cwd — message
-# contents are ignored and never uploaded.
-notify = ["mypulse", "hook", "codex"]
+# Preferred (Codex 0.159.0+): official hooks in $CODEX_HOME/hooks.json.
+# Install explicitly with `mypulse hooks install codex`, then trust the hook via
+# `/hooks` in the Codex TUI (or --dangerously-bypass-hook-trust in automation).
+# The CLI installer preserves other hooks/settings and writes a backup.
+#
+# Legacy fallback (notify): add this line to ~/.codex/config.toml so Codex
+# notifies MyPulse when an agent turn completes. Codex appends the notification
+# JSON as the last argument; `mypulse hook codex` accepts it positionally (or on
+# stdin for hook-style integrations). The adapter only reads thread-id, event
+# type and cwd — message contents are ignored and never uploaded.
+# notify = ["mypulse", "hook", "codex"]

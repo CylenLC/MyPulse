@@ -155,9 +155,19 @@ pub fn build_devices(
 ) -> Vec<DeviceView> {
     let mut out = Vec::new();
     let mut working_devices: HashSet<String> = HashSet::new();
-    if let Ok(mut stmt) = conn
-        .prepare("SELECT DISTINCT device_id FROM sessions WHERE status IN ('active', 'blocked')")
-    {
+    // A device is "working" when its user has an open work session (plain
+    // sessions, `coding_json IS NULL`) or an AI coding session that is
+    // explicitly active. Idle / completed / unknown AI coding sessions do NOT
+    // make a device `working`: device presence and AI tool session state are
+    // independent dimensions (see docs/identity-presence.md and
+    // docs/coding-activity.md).
+    if let Ok(mut stmt) = conn.prepare(
+        "SELECT DISTINCT device_id FROM sessions
+         WHERE status IN ('active', 'blocked')
+           AND (coding_json IS NULL
+                OR (json_valid(coding_json) = 1
+                    AND json_extract(coding_json, '$.activity_state') = 'active'))",
+    ) {
         if let Ok(rows) = stmt.query_map([], |r| r.get::<_, String>(0)) {
             for id in rows.flatten() {
                 working_devices.insert(id);

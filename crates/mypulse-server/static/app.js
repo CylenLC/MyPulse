@@ -230,6 +230,91 @@
     return el("span", { class: "pill " + cls }, statusLabel(status));
   }
 
+  var CODING_STATE_LABELS = {
+    active: "活跃",
+    idle: "空闲",
+    completed: "已结束",
+    unknown: "未知",
+  };
+  var CODING_EVIDENCE_LABELS = { observed: "观测", inferred: "推断" };
+  var CODING_CONFIDENCE_LABELS = { high: "高", medium: "中", low: "低" };
+  var CODING_REASON_LABELS = {
+    hook_session_start: "工具会话开始事件",
+    hook_session_resumed: "工具会话恢复事件",
+    hook_session_compacted: "工具会话压缩后继续",
+    hook_prompt_submitted: "工具报告已提交新一轮输入",
+    hook_turn_stopped: "工具报告本轮已结束",
+    hook_turn_interrupted: "工具报告本轮被中断",
+    hook_session_end: "工具报告会话结束",
+    hook_waiting_for_approval: "工具报告等待权限确认",
+    hook_tool_use: "工具调用事件",
+    notify_turn_complete: "Codex 回合完成通知",
+    notify_turn_failed: "Codex 回合失败通知",
+    process_exited: "进程已退出（未捕获结束事件）",
+    registry_entry_gone: "本地会话注册信息已移除",
+    registry_status_idle: "本地会话注册信息：空闲",
+    registry_status_busy: "本地会话注册信息：忙碌",
+    registry_waiting: "本地会话注册信息：等待中",
+    registry_recent_metadata: "本地会话元数据近期更新",
+    registry_status_unknown_inactive: "本地会话元数据无近期更新",
+    rollout_recent_activity: "会话记录文件近期更新",
+    rollout_inactive: "会话记录文件近期无更新",
+    rollout_inactivity_timeout: "长时间无活动",
+    rollout_removed: "会话记录文件已移除",
+    inactivity_timeout: "超过无活动时间窗口",
+    provider_disabled: "AI 工具采集已被关闭",
+    manual_finish: "手动结束",
+  };
+  var CODING_SOURCE_LABELS = {
+    "claude-code.hooks": "Claude Code hooks",
+    "claude-code.session-registry": "Claude Code 本地会话注册表",
+    "codex.hooks": "Codex hooks",
+    "codex.notify": "Codex notify",
+    "codex.rollout-metadata": "Codex 会话元数据文件",
+  };
+
+  function codingToolLabel(tool) {
+    if (tool === "claude-code") return "Claude Code";
+    if (tool === "codex") return "Codex";
+    return tool || "AI 工具";
+  }
+
+  function codingStateLabel(state) { return CODING_STATE_LABELS[state] || "未知"; }
+
+  function codingStatePill(c) {
+    var st = (c && c.activity_state) || "unknown";
+    var cls = { active: "green", idle: "amber", completed: "blue", unknown: "outline" }[st] || "outline";
+    return el("span", { class: "pill " + cls, title: "AI 工具会话状态（与成员在线状态、工作会话生命周期区分）" }, "AI " + codingStateLabel(st));
+  }
+
+  function evidenceBadge(c) {
+    var ev = c && c.state_evidence;
+    if (!ev) return null;
+    var label = CODING_EVIDENCE_LABELS[ev] || ev;
+    var conf = c.confidence ? " · 置信度 " + (CODING_CONFIDENCE_LABELS[c.confidence] || c.confidence) : "";
+    var reason = CODING_REASON_LABELS[c.state_reason] || c.state_reason || "";
+    var src = CODING_SOURCE_LABELS[c.activity_source] || c.activity_source || "";
+    var title = (ev === "observed" ? "直接观测结果" : "推断结果") + (reason ? "：" + reason : "") +
+      (src ? " · 来源：" + src : "") + conf;
+    return el("span", { class: "ev ev-" + ev, title: title }, label);
+  }
+
+  function workspaceForSession(s) {
+    if (!s || !s.workspace_id) return null;
+    var list = (state && state.worktrees) || [];
+    for (var i = 0; i < list.length; i++) if (list[i].workspace_id === s.workspace_id) return list[i];
+    return null;
+  }
+
+  function sessionMiniLabel(s) {
+    if (s.coding) {
+      var c = s.coding;
+      return codingToolLabel(c.tool) + " · " + codingStateLabel(c.activity_state) +
+        (c.activity_summary ? " · " + c.activity_summary : (s.objective ? " · " + s.objective : ""));
+    }
+    return s.objective || "未上报目标";
+  }
+
   var TEST_OUTCOME_LABELS = {
     passed: "通过",
     failed: "失败",
@@ -300,7 +385,7 @@
       children.push(el("div", { class: "wt-meta" },
         el("span", null, sessions.length + " 个活跃会话"),
         sessions.map(function (s) {
-          return el("span", null, "· " + (s.objective || "未上报目标"));
+          return el("span", null, "· " + sessionMiniLabel(s));
         })
       ));
     }
@@ -308,6 +393,7 @@
   }
 
   function renderSession(s) {
+    if (s.coding) return renderCodingSession(s);
     var objective = s.objective
       ? el("span", { class: "session-objective" }, s.objective)
       : el("span", { class: "session-objective unknown" }, "未上报目标");
@@ -337,6 +423,49 @@
     return el("div", { class: "session" }, children);
   }
 
+  function renderCodingSession(s) {
+    var c = s.coding || {};
+    var ws = workspaceForSession(s);
+    var head = el("div", { class: "session-line" },
+      codingStatePill(c),
+      el("span", { class: "tool-badge" }, codingToolLabel(c.tool)),
+      evidenceBadge(c),
+      s.objective ? el("span", { class: "session-objective" }, s.objective) :
+        el("span", { class: "muted" }, c.state_evidence === "observed" ? "工具直接观测" : "本地元数据推断"));
+    var children = [head];
+    if (c.activity_summary) {
+      children.push(el("div", { class: "coding-summary" }, c.activity_summary));
+    }
+    var loc = [];
+    if (ws) {
+      loc.push(el("span", { class: "repo-link" }, ws.repository_name || ws.repository_id));
+      loc.push(branchChip(ws.branch, ws.detached, ws.head_commit));
+      loc.push(el("span", { class: "pill outline" }, ws.is_main ? "主工作树" : "独立 worktree"));
+    } else if (s.workspace_id) {
+      loc.push(el("span", { class: "muted" }, "工作树 " + shortId(s.workspace_id, 14)));
+    } else {
+      loc.push(el("span", { class: "muted" }, "未关联 Git 工作树"));
+    }
+    children.push(el("div", { class: "wt-meta" }, loc));
+    var detail = [];
+    if (c.tool_version) detail.push(codingToolLabel(c.tool) + " " + c.tool_version);
+    var reason = CODING_REASON_LABELS[c.state_reason] || c.state_reason;
+    if (reason) detail.push("依据：" + reason);
+    if (c.activity_source) detail.push("来源：" + (CODING_SOURCE_LABELS[c.activity_source] || c.activity_source));
+    if (c.confidence) detail.push("置信度 " + (CODING_CONFIDENCE_LABELS[c.confidence] || c.confidence));
+    if (c.recent_files_changed) detail.push("变更文件 " + c.recent_files_changed);
+    if (detail.length) {
+      children.push(el("div", { class: "session-foot coding-meta" }, detail.map(function (d) { return el("span", null, d); })));
+    }
+    var foot = [];
+    foot.push(el("span", { title: "会话 " + s.session_id }, "开始于 " + ago(s.started_at)));
+    foot.push(el("span", { title: (c.last_activity_at || s.updated_at || "") }, "最近活动 " + ago(c.last_activity_at || s.updated_at)));
+    foot.push(el("span", { title: "状态最后更新 " + (s.updated_at || "") }, "状态更新于 " + ago(s.updated_at)));
+    if (s.ended_at) foot.push(el("span", { title: s.ended_at }, "结束于 " + ago(s.ended_at)));
+    children.push(el("div", { class: "session-foot" }, foot));
+    return el("div", { class: "session coding-session" }, children);
+  }
+
   function renderMembers() {
     clear(membersEl);
     var members = state.members || [];
@@ -346,8 +475,26 @@
     }
     members.forEach(function (m) {
       var member = m.member;
-      var openSessions = (m.sessions || []).filter(function (s) { return s.status === "active" || s.status === "blocked"; });
-      var closedSessions = (m.sessions || []).filter(function (s) { return s.status !== "active" && s.status !== "blocked"; }).slice(0, 3);
+      var allSessions = m.sessions || [];
+      var codingSessions = allSessions.filter(function (s) { return !!s.coding; });
+      var otherSessions = allSessions.filter(function (s) { return !s.coding; });
+      var openCoding = codingSessions.filter(function (s) {
+        var st = s.coding && s.coding.activity_state;
+        return st === "active" || st === "idle";
+      });
+      var closedCoding = codingSessions.filter(function (s) {
+        var st = s.coding && s.coding.activity_state;
+        return !(st === "active" || st === "idle");
+      });
+      var codingActiveCount = openCoding.filter(function (s) { return s.coding.activity_state === "active"; }).length;
+      var codingIdleCount = openCoding.filter(function (s) { return s.coding.activity_state === "idle"; }).length;
+      var codingTools = [];
+      openCoding.forEach(function (s) {
+        var t = codingToolLabel(s.coding.tool);
+        if (codingTools.indexOf(t) < 0) codingTools.push(t);
+      });
+      var openSessions = otherSessions.filter(function (s) { return s.status === "active" || s.status === "blocked"; });
+      var closedSessions = otherSessions.filter(function (s) { return s.status !== "active" && s.status !== "blocked"; }).slice(0, 3);
       var onlineDevices = (m.devices || []).filter(function (d) { return d.online; });
       var devicesForPresence = m.devices || [];
       var memberPresenceLabel = m.online
@@ -363,6 +510,13 @@
         memberPresenceLabel));
       presence.push(el("span", { class: "pill " + (openSessions.length ? "blue" : "outline") },
         openSessions.length + " 个开放会话"));
+      if (codingSessions.length) {
+        presence.push(el("span", { class: "pill " + (codingActiveCount ? "blue" : "outline"), title: "AI 编程工具会话（与设备在线、工作会话生命周期分开统计）" },
+          "AI 编码 · " + codingActiveCount + " 活跃" + (codingIdleCount ? " / " + codingIdleCount + " 空闲" : "")));
+        if (codingTools.length) {
+          presence.push(el("span", { class: "pill outline", title: "当前使用的编程工具" }, codingTools.join(" + ")));
+        }
+      }
       if ((m.worktrees || []).some(function (w) { return w.has_uncommitted_changes; })) {
         presence.push(el("span", { class: "pill amber" }, "有未提交改动"));
       }
@@ -384,9 +538,26 @@
       }
 
       var sCol = el("div", { class: "member-col" }, el("h3", null, "工作会话"));
+      if (codingSessions.length) {
+        var agg = el("div", { class: "coding-aggregate" },
+          el("span", { class: "label" }, "AI 编程"),
+          codingTools.map(function (t) { return el("span", { class: "tool-badge" }, t); }),
+          el("span", { class: "pill " + (codingActiveCount ? "green" : "outline") }, codingActiveCount + " 个活跃"),
+          el("span", { class: "pill " + (codingIdleCount ? "amber" : "outline") }, codingIdleCount + " 个空闲"));
+        sCol.append(agg);
+        if (openCoding.length) {
+          openCoding.forEach(function (s) { sCol.append(renderSession(s)); });
+        }
+        if (closedCoding.length) {
+          var more = el("details", { class: "coding-more" },
+            el("summary", null, "最近结束或状态未知的 AI 会话 · " + closedCoding.length));
+          closedCoding.slice(0, 8).forEach(function (s) { more.append(renderSession(s)); });
+          sCol.append(more);
+        }
+      }
       if (openSessions.length) {
         openSessions.forEach(function (s) { sCol.append(renderSession(s)); });
-      } else {
+      } else if (!codingSessions.length) {
         sCol.append(el("div", { class: "muted" }, "没有活跃或受阻的会话。"));
       }
       if (closedSessions.length) {
@@ -414,10 +585,19 @@
     });
     var children = [renderWorktree(pt, { hideRepo: true, memberName: memberName })];
     sessions.forEach(function (s) {
-      children.push(el("div", { class: "session-step" },
-        statusPill(s.status), " ", s.objective || el("span", { class: "muted" }, "未上报目标"),
-        s.current_step ? el("span", null, " · " + s.current_step) : null,
-        " ", provBadge(s.source)));
+      if (s.coding) {
+        var c = s.coding;
+        children.push(el("div", { class: "session-step coding-step" },
+          codingStatePill(c), " ", el("span", { class: "tool-badge" }, codingToolLabel(c.tool)), " ",
+          evidenceBadge(c), " ",
+          el("span", { class: "summary" }, c.activity_summary || sessionMiniLabel(s)),
+          c.last_activity_at ? el("span", { class: "muted" }, " · 最近活动 " + ago(c.last_activity_at)) : null));
+      } else {
+        children.push(el("div", { class: "session-step" },
+          statusPill(s.status), " ", s.objective || el("span", { class: "muted" }, "未上报目标"),
+          s.current_step ? el("span", null, " · " + s.current_step) : null,
+          " ", provBadge(s.source)));
+      }
     });
     return el("div", { class: "wt" }, children);
   }
@@ -580,7 +760,7 @@
   function renderCurrent(force) {
     if (!state) return;
     if (currentView === "members") {
-      var h = hashOf([state.members, state.worktrees]);
+      var h = hashOf([state.members, state.worktrees, state.sessions]);
       if (force || h !== rendered.members) { renderMembers(); rendered.members = h; }
       membersEl.hidden = false; projectsEl.hidden = true; activityEl.hidden = true;
     } else if (currentView === "projects") {
