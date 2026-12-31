@@ -226,6 +226,6 @@
     "historical_workspaces": 77
    }
   },
-  "samples_trimmed_note": "382 raw 5-second monitor samples were trimmed from this committed artifact to keep the PR lean; the summary above retains all aggregate metrics derived from them. Raw samples are reproducible by re-running the soak command with the bundled monitor helper (soak_monitor2.py pattern) or were reviewed during PR review."
+  "samples_trimmed_note": "382 raw 5-second monitor samples were trimmed from this committed artifact to keep the PR lean; the summary above retains all aggregate metrics derived from them. Raw samples can be reproduced by re-running the soak command and polling `simulate_team.py status --json` every 5 seconds (the monitor helper used for the instrumented soak lives outside the repo)."
  }
 }
