@@ -447,6 +447,36 @@ copied or merged before merge.
   device-local and does not migrate across machines; a fresh clone starts with
   collection enabled unless configured otherwise.
 
+### 10.1 Stable interface for downstream lines (B / C / E) / 下游开发线接口
+
+For the desktop client (line C), simulator (line B) and any later consumers,
+read AI coding state **only** through these stable surfaces; do not parse
+logs, DB internals or hook files:
+
+1. **`SessionPayload.coding`** (protocol v1, additive, optional) —
+   `CodingSessionMeta` with `tool` (`claude-code` | `codex`), `tool_version`,
+   `native_session_id`, `activity_state` (`active` | `idle` | `completed` |
+   `unknown`), `state_evidence` (`observed` | `inferred`), `confidence`,
+   `state_reason`, `is_worktree`, `recent_files_changed`, `activity_summary`,
+   `last_activity_at`. Field-level details in §3; semantics in §4.
+2. **Absence is meaningful**: `coding: null` = a plain (non-AI) session.
+   Unknown fields must be tolerated (forward compatibility) — new optional
+   keys may appear without a schema_version bump.
+3. **Never infer work from `online`** (line A semantics): a device counts as
+   "actively working" only when a session with `status ∈ {active, blocked}`
+   **and no idle/completed coding state** exists — see §4 and the
+   `device_presence_*` server tests. Idle-only AI sessions yield
+   `presence == idle`.
+4. **Dashboard reference implementation**: `renderCodingSession`,
+   `codingStatePill` and `evidenceBadge` in
+   `crates/mypulse-server/static/app.js` are the minimal-display reference;
+   line C's Tauri UI may reuse the same field mapping without depending on
+   DOM structure.
+5. **Collection consent surface**: per-project toggles are keyed by
+   `local_repository_id` (device-local); providers are toggled via
+   `mypulse coding provider <tool> <on|off>` (§7). Downstream UIs should
+   surface these, not reimplement them.
+
 ---
 
 ## 11. Known limitations / 已知限制

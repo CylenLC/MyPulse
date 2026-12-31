@@ -66,17 +66,20 @@ scripted endpoint because the local ChatGPT quota was exhausted).
 | 参考服务端 CLI（serve、member add/list、token create、device list/revoke、project restrict/open/grant/revoke/list） | 在手动与脚本化运行中使用；HTTP 管理接口等价物已测试 |
 | 性能测试工具 | `scripts/perf_measure.sh`、`scripts/load_test.py`，结果见 `docs/performance-report.md` |
 
-Test count (this machine, macOS arm64): **113 automated tests** via
-`cargo test --workspace` (protocol 16, core unit 45, core integration 26,
-server unit 4, server API 17, CLI end-to-end / init / OAuth / fault-injection 5)
-— all green; `cargo clippy --workspace --all-targets -- -D warnings` and
+Test count (this machine, macOS arm64, after integrating main incl. PR #9):
+**131 automated tests** via
+`cargo test --workspace` (protocol 16, core unit 46, core integration 31,
+server unit 6, server API 27, CLI/daemon end-to-end / init / OAuth /
+fault-injection 5) — all green; `cargo clippy --workspace --all-targets -- -D warnings` and
 `cargo fmt --check` clean. Raw performance artifacts are stored in
 `docs/perf-results/`; coding-activity live evidence is stored in
-`docs/verification/coding-activity/`. Identity migration, repository lifecycle
+`docs/verification/coding-activity/` (real-tool run) and
+`docs/verification/coding-activity/no-model/` (token-free re-run).
+Identity migration, repository lifecycle
 and device presence changes are documented in `docs/identity-presence.md`; the
 end-to-end verification harness is `scripts/verify_e2e.py`.
 
-测试数量（本机，macOS arm64）：通过 `cargo test --workspace` 运行共 **113 个自动化测试**（协议 16、core 单元 45、core 集成 26、server 单元 4、server API 17、CLI 端到端 / init / OAuth / 故障注入 5），全部通过；`cargo clippy --workspace --all-targets -- -D warnings` 与 `cargo fmt --check` 均无告警。原始性能测试产物保存在 `docs/perf-results/`；编码活动活体证据保存在 `docs/verification/coding-activity/`。项目身份迁移、仓库生命周期和设备在线状态变更见 `docs/identity-presence.md`；端到端验证脚本为 `scripts/verify_e2e.py`。
+测试数量（本机，macOS arm64，集成 main 含 PR #9 后）：通过 `cargo test --workspace` 运行共 **131 个自动化测试**（协议 16、core 单元 46、core 集成 31、server 单元 6、server API 27、CLI/daemon 端到端 / init / OAuth / 故障注入 5），全部通过；`cargo clippy --workspace --all-targets -- -D warnings` 与 `cargo fmt --check` 均无告警。原始性能测试产物保存在 `docs/perf-results/`；编码活动活体证据保存在 `docs/verification/coding-activity/`（真实工具运行）与 `docs/verification/coding-activity/no-model/`（零 token 回归）。项目身份迁移、仓库生命周期和设备在线状态变更见 `docs/identity-presence.md`；端到端验证脚本为 `scripts/verify_e2e.py`。
 
 ## Development lines / 开发线状态
 
@@ -84,7 +87,7 @@ end-to-end verification harness is `scripts/verify_e2e.py`.
 |---|---|---|---|
 | A | Project identity migration, repository lifecycle, device presence (ISSUE-1/2/4) | **COMPLETE** | PR #9, merge commit `2b1fd57` (2026-12-31). Design, protocol/DB compatibility and rollback: `docs/identity-presence.md`. Non-blocking risks tracked as issues #11–#15. |
 | B | Tauri / Simulator | pending | Must rebase on `main` ≥ `2b1fd57`. |
-| C | AI tool adapters | pending | Must rebase on `main` ≥ `2b1fd57`. |
+| C | Desktop client (Tauri UI) | pending | Must rebase on `main` ≥ `2b1fd57`; consume the stable coding interface documented in `docs/coding-activity.md` §10.1. |
 | D | AI coding activity perception (Claude Code & Codex) | **COMPLETE (this PR)** | PR #16 on `feat/coding-activity`, integrated with main ≥ `2b1fd57` (server DB migration v6, presence semantics respected). Design & report: `docs/coding-activity.md`; live evidence: `docs/verification/coding-activity/`. |
 
 **Interface changes for lines B/C/D (from line A, PR #9)** / **开发线 A 对 B/C/D 的接口变更**：
