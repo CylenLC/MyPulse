@@ -72,6 +72,38 @@ verification harness is `scripts/verify_e2e.py`.
 
 测试数量（本机，macOS arm64）：通过 `cargo test --workspace` 运行共 **107 个自动化测试**（协议 15、core 单元 38、core 集成 20、server 单元 5、server API 24、CLI 5），全部通过；`cargo clippy --workspace --all-targets -- -D warnings` 与 `cargo fmt --check` 均无告警。原始性能测试产物保存在 `docs/perf-results/`。项目身份迁移、仓库生命周期和设备在线状态变更见 `docs/identity-presence.md`；端到端验证脚本为 `scripts/verify_e2e.py`。
 
+## Development lines / 开发线状态
+
+| Line | Scope | Status | Notes |
+|---|---|---|---|
+| A | Project identity migration, repository lifecycle, device presence (ISSUE-1/2/4) | **COMPLETE** | PR #9, merge commit `2b1fd57` (2026-12-31). Design, protocol/DB compatibility and rollback: `docs/identity-presence.md`. Non-blocking risks tracked as issues #11–#15. |
+| B | Tauri / Simulator | pending | Must rebase on `main` ≥ `2b1fd57`. |
+| C | AI tool adapters | pending | Must rebase on `main` ≥ `2b1fd57`. |
+| D | Dashboard redesign | pending | Must rebase on `main` ≥ `2b1fd57`. |
+
+**Interface changes for lines B/C/D (from line A, PR #9)** / **开发线 A 对 B/C/D 的接口变更**：
+
+1. Protocol (`schema_version=1`, additive only): new lifecycle events
+   `repository.migrated` and `device.offline`; optional fields
+   `DeviceHeartbeatPayload.{generation, heartbeat_interval_seconds}`,
+   `DeviceStateSnapshotPayload.generation`; 20 event types with regenerated
+   JSON schemas/fixtures.
+2. Semantic tightening: `DeviceView.online` is `true` only for
+   `presence == working|idle`. To detect "actively working", check
+   `presence == working` — do **not** use `online`.
+3. Server DB: migration **v5** (additive columns: `repositories.lifecycle` /
+   `merged_into`, `repo_local.updated_us/updated_sequence`,
+   `devices.presence_*`). Existing rows default to `active` / legacy presence
+   fallback; rollback instructions in `docs/identity-presence.md` and
+   `docs/deployment.md`.
+4. `GET /repositories` now returns only current active projects with real
+   metadata; historical/orphan rows stay in the DB for history/ACL resolution.
+5. Repository lifecycle events (`repository.migrated`, `device.offline`) are
+   never coalesced in the outbox; a graceful `mypulse stop` may take up to
+   ~1.2 s longer when the server is reachable.
+
+所有开发线 B/C/D 在开始前请同步最新 main（≥ `2b1fd57`）并阅读 `docs/identity-presence.md`。
+
 ## Implemented but not verified in this environment / 已实现但未在当前环境验证
 
 - **launchd / systemd user service installation** — unit/plist rendering is
