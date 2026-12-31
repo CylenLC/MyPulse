@@ -236,6 +236,11 @@ pub struct DashboardState {
     pub activity: Vec<ActivityItem>,
     #[serde(default)]
     pub summaries: Vec<SummaryView>,
+    /// Server-built activity graph (`Developer → Device → Repository →
+    /// Coding Session`), ACL-filtered for the viewer. Present since protocol
+    /// v1.2; older clients ignore it via `#[serde(default)]` semantics.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub graph: Option<crate::graph::ActivityGraphResponse>,
 }
 
 /// SSE incremental frame payload.

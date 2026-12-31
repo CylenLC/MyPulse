@@ -922,6 +922,7 @@ pub fn build_dashboard_state(
     let overlaps = build_overlaps(conn, viewer);
     let activity = build_activity(conn, viewer, None, 50, true).0;
     let summaries = build_summaries(conn, viewer, &SummaryFilter::default());
+    let graph = crate::graph::build_activity_graph(conn, viewer, now, offline_timeout, cursor);
     DashboardState {
         server_time: now,
         cursor,
@@ -932,6 +933,7 @@ pub fn build_dashboard_state(
         overlaps,
         activity,
         summaries,
+        graph: Some(graph),
     }
 }
 
