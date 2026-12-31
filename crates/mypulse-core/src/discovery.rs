@@ -624,11 +624,19 @@ async fn run_discovery(
                 is_main: true,
             }],
         };
+        // `git worktree list` lists the main worktree first. A walk can reach a
+        // linked worktree before the main one (e.g. when its directory sorts
+        // first), so always anchor the group at the main worktree instead of
+        // whichever candidate happened to be probed first.
+        let toplevel = worktrees
+            .first()
+            .map(|w| canonicalize_lenient(&w.path))
+            .unwrap_or_else(|| probe.toplevel.clone());
         groups.insert(
             key,
             RepoGroup {
                 common_dir: probe.git_common_dir.clone(),
-                toplevel: probe.toplevel.clone(),
+                toplevel,
                 git_dir: probe.absolute_git_dir.clone(),
                 origin,
                 worktrees,
@@ -709,7 +717,7 @@ async fn run_discovery(
         // Build worktree plans.
         let mut plans: Vec<WorktreePlan> = Vec::new();
         let mut seen_paths: HashSet<String> = HashSet::new();
-        for (idx, wt) in group.worktrees.iter().enumerate() {
+        for wt in &group.worktrees {
             if wt.bare || !wt.path.exists() {
                 continue;
             }
@@ -729,11 +737,9 @@ async fn run_discovery(
                         group.git_dir.clone()
                     }
                 });
-            let is_main = if idx == 0 {
-                true
-            } else {
-                wt.path == group.toplevel || canonical == group.toplevel
-            };
+            // `git worktree list --porcelain` marks the main worktree (the
+            // first entry); linked worktrees must never be treated as main.
+            let is_main = wt.is_main;
             let mut state = rt.runner.read_state(&canonical).await.unwrap_or(GitState {
                 branch: wt.branch.clone(),
                 head_commit: wt.head.clone(),

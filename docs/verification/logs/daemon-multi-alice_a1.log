@@ -1,0 +1,10 @@
+[2m2026-12-31T07:28:48.815629Z[0m [32m INFO[0m mypulse daemon started [3mdevice_id[0m[2m=[0m01a2cb00-5d54-73c0-a966-33c20edb667a [3mhome[0m[2m=[0m/tmp/mypulse-verify-multi/agents/alice_a1
+[2m2026-12-31T07:28:48.823275Z[0m [32m INFO[0m device state snapshot accepted by server
+[2m2026-12-31T07:28:48.943774Z[0m [32m INFO[0m initial discovery complete [3mrepositories[0m[2m=[0m1 [3mworktrees[0m[2m=[0m1 [3madded[0m[2m=[0m1 [3merrors[0m[2m=[0m0
+[2m2026-12-31T07:29:04.103948Z[0m [32m INFO[0m shutdown requested
+[2m2026-12-31T07:29:04.104369Z[0m [32m INFO[0m mypulse daemon stopped
+[2m2026-12-31T07:36:03.473114Z[0m [32m INFO[0m mypulse daemon started [3mdevice_id[0m[2m=[0m01a2cb00-5d54-73c0-a966-33c20edb667a [3mhome[0m[2m=[0m/tmp/mypulse-verify-multi/agents/alice_a1
+[2m2026-12-31T07:36:03.486054Z[0m [32m INFO[0m device state snapshot accepted by server
+[2m2026-12-31T07:36:03.649741Z[0m [32m INFO[0m initial discovery complete [3mrepositories[0m[2m=[0m1 [3mworktrees[0m[2m=[0m1 [3madded[0m[2m=[0m0 [3merrors[0m[2m=[0m0
+[2m2026-12-31T07:36:15.705750Z[0m [32m INFO[0m shutdown requested
+[2m2026-12-31T07:36:15.706016Z[0m [32m INFO[0m mypulse daemon stopped

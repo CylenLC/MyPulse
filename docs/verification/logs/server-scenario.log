@@ -1,0 +1,18 @@
+MyPulse server listening on http://127.0.0.1:64445
+  Dashboard: http://127.0.0.1:64445dashboard
+  Database:  /tmp/mypulse-verify-scen/servers/scenario/server.db
+  Dashboard auth: open (loopback / trusted network)   Admin API: enabled   GitHub webhook: disabled
+  Webhook URL: http://127.0.0.1:64445/api/v1/mypulse/github/webhook
+Press Ctrl+C to stop.
+MyPulse server listening on http://127.0.0.1:64445
+  Dashboard: http://127.0.0.1:64445dashboard
+  Database:  /tmp/mypulse-verify-scen/servers/scenario/server.db
+  Dashboard auth: open (loopback / trusted network)   Admin API: enabled   GitHub webhook: disabled
+  Webhook URL: http://127.0.0.1:64445/api/v1/mypulse/github/webhook
+Press Ctrl+C to stop.
+MyPulse server listening on http://127.0.0.1:64445
+  Dashboard: http://127.0.0.1:64445dashboard
+  Database:  /tmp/mypulse-verify-scen/servers/scenario/server.db
+  Dashboard auth: open (loopback / trusted network)   Admin API: enabled   GitHub webhook: disabled
+  Webhook URL: http://127.0.0.1:64445/api/v1/mypulse/github/webhook
+Press Ctrl+C to stop.

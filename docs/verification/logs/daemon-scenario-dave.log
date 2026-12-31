@@ -1,0 +1,15 @@
+[2m2026-12-31T07:27:11.683793Z[0m [32m INFO[0m mypulse daemon started [3mdevice_id[0m[2m=[0m01a2cafe-e224-73c9-9a69-31a3bc77eb32 [3mhome[0m[2m=[0m/tmp/mypulse-verify-scen/agents/dave
+[2m2026-12-31T07:27:11.689755Z[0m [32m INFO[0m device state snapshot accepted by server
+[2m2026-12-31T07:27:11.901939Z[0m [32m INFO[0m initial discovery complete [3mrepositories[0m[2m=[0m2 [3mworktrees[0m[2m=[0m2 [3madded[0m[2m=[0m2 [3merrors[0m[2m=[0m0
+[2m2026-12-31T07:27:52.886150Z[0m [32m INFO[0m shutdown requested
+[2m2026-12-31T07:27:52.886542Z[0m [32m INFO[0m mypulse daemon stopped
+[2m2026-12-31T07:27:59.648014Z[0m [32m INFO[0m mypulse daemon started [3mdevice_id[0m[2m=[0m01a2cafe-e224-73c9-9a69-31a3bc77eb32 [3mhome[0m[2m=[0m/tmp/mypulse-verify-scen/agents/dave
+[2m2026-12-31T07:27:59.655597Z[0m [32m INFO[0m device state snapshot accepted by server
+[2m2026-12-31T07:28:06.779420Z[0m [32m INFO[0m mypulse daemon started [3mdevice_id[0m[2m=[0m01a2cafe-e224-73c9-9a69-31a3bc77eb32 [3mhome[0m[2m=[0m/tmp/mypulse-verify-scen/agents/dave
+[2m2026-12-31T07:28:06.785421Z[0m [32m INFO[0m device state snapshot accepted by server
+[2m2026-12-31T07:28:07.127039Z[0m [32m INFO[0m initial discovery complete [3mrepositories[0m[2m=[0m2 [3mworktrees[0m[2m=[0m3 [3madded[0m[2m=[0m0 [3merrors[0m[2m=[0m0
+[2m2026-12-31T07:28:08.041410Z[0m [32m INFO[0m mypulse daemon started [3mdevice_id[0m[2m=[0m01a2cafe-e224-73c9-9a69-31a3bc77eb32 [3mhome[0m[2m=[0m/tmp/mypulse-verify-scen/agents/dave
+[2m2026-12-31T07:28:08.055344Z[0m [32m INFO[0m device state snapshot accepted by server
+[2m2026-12-31T07:28:08.338546Z[0m [32m INFO[0m initial discovery complete [3mrepositories[0m[2m=[0m2 [3mworktrees[0m[2m=[0m3 [3madded[0m[2m=[0m0 [3merrors[0m[2m=[0m0
+[2m2026-12-31T07:28:33.870801Z[0m [32m INFO[0m shutdown requested
+[2m2026-12-31T07:28:33.871143Z[0m [32m INFO[0m mypulse daemon stopped

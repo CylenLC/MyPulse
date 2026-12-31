@@ -1,0 +1,1081 @@
+{
+  "checks": [
+    {
+      "id": "C-single",
+      "name": "性能基线：单 Agent（默认参数）",
+      "steps": [
+        "满载默认参数（debounce=2s, flush=3s, heartbeat=60s）下采样空闲 65s（覆盖一次心跳）与 5 次真实文件改动",
+        "libproc 采样 RSS/CPU，轮询 /state 与 SSE 记录端到端延迟"
+      ],
+      "expected": "事件无丢失/重复、队列清空、延迟样本齐全、停止后无残留 socket/进程",
+      "actual": "idle_rss={'server': 8.3, 'perf_single_0': 11.83}, active_cpu%={'server': 0.0486, 'perf_single_0': 0.0133}, generated=5, received=5, lost=0, dup=0, latency_server p50/p95/max=5.203/5.377/5.377s, latency_sse p50/p95/max=5.162/5.348/5.348s",
+      "status": "PASS",
+      "evidence": {
+        "perf": {
+          "label": "single",
+          "agent_count": 1,
+          "environment": {
+            "platform": "darwin",
+            "python": "3.13.12",
+            "machine": "arm64"
+          },
+          "defaults_used": {
+            "debounce_seconds": 2,
+            "flush_window_seconds": 3,
+            "heartbeat_seconds": 60,
+            "offline_timeout_seconds": 180
+          },
+          "idle": {
+            "duration_s": 65.0,
+            "stats": {
+              "wall_seconds": 65.005,
+              "per_process": {
+                "server": {
+                  "rss_kb_avg": 8502.6,
+                  "rss_kb_max": 9872,
+                  "rss_mib_avg": 8.3,
+                  "cpu_seconds_delta": 0.0001,
+                  "cpu_percent": 0.0001,
+                  "samples": 129
+                },
+                "perf_single_0": {
+                  "rss_kb_avg": 12114.5,
+                  "rss_kb_max": 14864,
+                  "rss_mib_avg": 11.83,
+                  "cpu_seconds_delta": 0.0018,
+                  "cpu_percent": 0.0027,
+                  "samples": 129
+                }
+              }
+            },
+            "events_received": 1,
+            "traffic_per_agent": {
+              "perf_single_0": {
+                "bytes_sent": 442,
+                "events_sent": 1
+              }
+            },
+            "server_db_bytes_delta": 32960,
+            "agent_db_bytes_delta": {
+              "perf_single_0": 82400
+            }
+          },
+          "active": {
+            "wall_seconds": 28.21,
+            "rounds": 5,
+            "file_changes": 5,
+            "stats": {
+              "wall_seconds": 28.21,
+              "per_process": {
+                "server": {
+                  "rss_kb_avg": 9713.7,
+                  "rss_kb_max": 9792,
+                  "rss_mib_avg": 9.49,
+                  "cpu_seconds_delta": 0.0137,
+                  "cpu_percent": 0.0486,
+                  "samples": 56
+                },
+                "perf_single_0": {
+                  "rss_kb_avg": 13010.6,
+                  "rss_kb_max": 13216,
+                  "rss_mib_avg": 12.71,
+                  "cpu_seconds_delta": 0.0038,
+                  "cpu_percent": 0.0133,
+                  "samples": 56
+                }
+              }
+            },
+            "per_agent": {
+              "perf_single_0": {
+                "events_sent": 5,
+                "bytes_sent": 3335,
+                "rejected_events": 0,
+                "expired_dropped": 0,
+                "capacity_dropped": 0,
+                "pending_after": 0,
+                "db_bytes_before_active": 431912,
+                "db_bytes_after_active": 856272,
+                "idle_events_sent": 1,
+                "idle_bytes_sent": 442,
+                "idle_db_bytes_before": 349512,
+                "idle_db_bytes_after": 431912,
+                "device_id": "01a2cb02-d692-723b-8967-60d83e52c1f5"
+              }
+            },
+            "events_generated_sent_by_agents": 5,
+            "events_received_by_server": 5,
+            "duplicate_event_id_rows_persisted": 0,
+            "events_lost": 0,
+            "pending_after": {
+              "perf_single_0": 0
+            },
+            "agent_db_bytes_delta": {
+              "perf_single_0": 424360
+            },
+            "server_db_bytes_delta": 238960,
+            "latency_file_to_server_state": {
+              "samples": 5,
+              "p50": 5.203,
+              "p95": 5.377,
+              "max": 5.377,
+              "min": 5.182,
+              "values": [
+                5.182,
+                5.197,
+                5.203,
+                5.218,
+                5.377
+              ]
+            },
+            "latency_file_to_sse_update": {
+              "samples": 5,
+              "p50": 5.162,
+              "p95": 5.348,
+              "max": 5.348,
+              "min": 5.145,
+              "values": [
+                5.145,
+                5.152,
+                5.162,
+                5.169,
+                5.348
+              ]
+            },
+            "samples": [
+              {
+                "round": 0,
+                "agent_index": 0,
+                "server_state_latency_s": 5.377,
+                "sse_update_latency_s": 5.348,
+                "sse_event_id": "7",
+                "sse_event_type": "git.workspace_changed"
+              },
+              {
+                "round": 1,
+                "agent_index": 0,
+                "server_state_latency_s": 5.197,
+                "sse_update_latency_s": 5.152,
+                "sse_event_id": "8",
+                "sse_event_type": "git.workspace_changed"
+              },
+              {
+                "round": 2,
+                "agent_index": 0,
+                "server_state_latency_s": 5.182,
+                "sse_update_latency_s": 5.162,
+                "sse_event_id": "9",
+                "sse_event_type": "git.workspace_changed"
+              },
+              {
+                "round": 3,
+                "agent_index": 0,
+                "server_state_latency_s": 5.218,
+                "sse_update_latency_s": 5.169,
+                "sse_event_id": "10",
+                "sse_event_type": "git.workspace_changed"
+              },
+              {
+                "round": 4,
+                "agent_index": 0,
+                "server_state_latency_s": 5.203,
+                "sse_update_latency_s": 5.145,
+                "sse_event_id": "11",
+                "sse_event_type": "git.workspace_changed"
+              }
+            ],
+            "total_bytes_sent": 3335,
+            "server_counts_after": {
+              "events": 9,
+              "distinct_event_ids": 9,
+              "members": 1,
+              "repositories": 1,
+              "worktrees": 1,
+              "sessions": 0,
+              "activity": 1
+            }
+          },
+          "cleanup": {
+            "leftover_sockets": [],
+            "alive_agents": [],
+            "server_health_after_stop": false,
+            "agent_db_total_bytes": {
+              "perf_single_0": 98304
+            },
+            "server_db_total_bytes": 794976,
+            "agent_log_bytes": {
+              "perf_single_0": 626
+            }
+          }
+        }
+      },
+      "issue": null
+    },
+    {
+      "id": "C-three",
+      "name": "性能基线：三 Agent（默认参数）",
+      "steps": [
+        "满载默认参数（debounce=2s, flush=3s, heartbeat=60s）下采样空闲 65s（覆盖一次心跳）与 9 次真实文件改动",
+        "libproc 采样 RSS/CPU，轮询 /state 与 SSE 记录端到端延迟"
+      ],
+      "expected": "事件无丢失/重复、队列清空、延迟样本齐全、停止后无残留 socket/进程",
+      "actual": "idle_rss={'server': 9.48, 'perf_three_0': 11.9, 'perf_three_1': 12.74, 'perf_three_2': 12.08}, active_cpu%={'server': 0.0878, 'perf_three_0': 0.012, 'perf_three_1': 0.0125, 'perf_three_2': 0.0128}, generated=9, received=9, lost=0, dup=0, latency_server p50/p95/max=5.203/5.284/5.284s, latency_sse p50/p95/max=5.149/5.243/5.243s",
+      "status": "PASS",
+      "evidence": {
+        "perf": {
+          "label": "three",
+          "agent_count": 3,
+          "environment": {
+            "platform": "darwin",
+            "python": "3.13.12",
+            "machine": "arm64"
+          },
+          "defaults_used": {
+            "debounce_seconds": 2,
+            "flush_window_seconds": 3,
+            "heartbeat_seconds": 60,
+            "offline_timeout_seconds": 180
+          },
+          "idle": {
+            "duration_s": 65.0,
+            "stats": {
+              "wall_seconds": 65.004,
+              "per_process": {
+                "server": {
+                  "rss_kb_avg": 9708.3,
+                  "rss_kb_max": 9952,
+                  "rss_mib_avg": 9.48,
+                  "cpu_seconds_delta": 0.0001,
+                  "cpu_percent": 0.0002,
+                  "samples": 129
+                },
+                "perf_three_0": {
+                  "rss_kb_avg": 12187.8,
+                  "rss_kb_max": 12976,
+                  "rss_mib_avg": 11.9,
+                  "cpu_seconds_delta": 0.0013,
+                  "cpu_percent": 0.002,
+                  "samples": 129
+                },
+                "perf_three_1": {
+                  "rss_kb_avg": 13047.2,
+                  "rss_kb_max": 14736,
+                  "rss_mib_avg": 12.74,
+                  "cpu_seconds_delta": 0.0014,
+                  "cpu_percent": 0.0022,
+                  "samples": 129
+                },
+                "perf_three_2": {
+                  "rss_kb_avg": 12366.4,
+                  "rss_kb_max": 14864,
+                  "rss_mib_avg": 12.08,
+                  "cpu_seconds_delta": 0.0015,
+                  "cpu_percent": 0.0023,
+                  "samples": 129
+                }
+              }
+            },
+            "events_received": 3,
+            "traffic_per_agent": {
+              "perf_three_0": {
+                "bytes_sent": 442,
+                "events_sent": 1
+              },
+              "perf_three_1": {
+                "bytes_sent": 442,
+                "events_sent": 1
+              },
+              "perf_three_2": {
+                "bytes_sent": 442,
+                "events_sent": 1
+              }
+            },
+            "server_db_bytes_delta": 98880,
+            "agent_db_bytes_delta": {
+              "perf_three_0": 82400,
+              "perf_three_1": 82400,
+              "perf_three_2": 82400
+            }
+          },
+          "active": {
+            "wall_seconds": 16.86,
+            "rounds": 3,
+            "file_changes": 9,
+            "stats": {
+              "wall_seconds": 16.857,
+              "per_process": {
+                "server": {
+                  "rss_kb_avg": 10007.1,
+                  "rss_kb_max": 10096,
+                  "rss_mib_avg": 9.77,
+                  "cpu_seconds_delta": 0.0148,
+                  "cpu_percent": 0.0878,
+                  "samples": 34
+                },
+                "perf_three_0": {
+                  "rss_kb_avg": 12872.5,
+                  "rss_kb_max": 13104,
+                  "rss_mib_avg": 12.57,
+                  "cpu_seconds_delta": 0.002,
+                  "cpu_percent": 0.012,
+                  "samples": 34
+                },
+                "perf_three_1": {
+                  "rss_kb_avg": 12865.4,
+                  "rss_kb_max": 13104,
+                  "rss_mib_avg": 12.56,
+                  "cpu_seconds_delta": 0.0021,
+                  "cpu_percent": 0.0125,
+                  "samples": 34
+                },
+                "perf_three_2": {
+                  "rss_kb_avg": 12927.1,
+                  "rss_kb_max": 13136,
+                  "rss_mib_avg": 12.62,
+                  "cpu_seconds_delta": 0.0022,
+                  "cpu_percent": 0.0128,
+                  "samples": 34
+                }
+              }
+            },
+            "per_agent": {
+              "perf_three_0": {
+                "events_sent": 3,
+                "bytes_sent": 2001,
+                "rejected_events": 0,
+                "expired_dropped": 0,
+                "capacity_dropped": 0,
+                "pending_after": 0,
+                "db_bytes_before_active": 431912,
+                "db_bytes_after_active": 691472,
+                "idle_events_sent": 1,
+                "idle_bytes_sent": 442,
+                "idle_db_bytes_before": 349512,
+                "idle_db_bytes_after": 431912,
+                "device_id": "01a2cb04-964f-7428-81ad-b8f3be6c40a8"
+              },
+              "perf_three_1": {
+                "events_sent": 3,
+                "bytes_sent": 2001,
+                "rejected_events": 0,
+                "expired_dropped": 0,
+                "capacity_dropped": 0,
+                "pending_after": 0,
+                "db_bytes_before_active": 431912,
+                "db_bytes_after_active": 691472,
+                "idle_events_sent": 1,
+                "idle_bytes_sent": 442,
+                "idle_db_bytes_before": 349512,
+                "idle_db_bytes_after": 431912,
+                "device_id": "01a2cb04-9736-724f-a3e4-541e188c191d"
+              },
+              "perf_three_2": {
+                "events_sent": 3,
+                "bytes_sent": 2001,
+                "rejected_events": 0,
+                "expired_dropped": 0,
+                "capacity_dropped": 0,
+                "pending_after": 0,
+                "db_bytes_before_active": 431912,
+                "db_bytes_after_active": 691472,
+                "idle_events_sent": 1,
+                "idle_bytes_sent": 442,
+                "idle_db_bytes_before": 349512,
+                "idle_db_bytes_after": 431912,
+                "device_id": "01a2cb04-982e-7558-a849-59e3632aabff"
+              }
+            },
+            "events_generated_sent_by_agents": 9,
+            "events_received_by_server": 9,
+            "duplicate_event_id_rows_persisted": 0,
+            "events_lost": 0,
+            "pending_after": {
+              "perf_three_0": 0,
+              "perf_three_1": 0,
+              "perf_three_2": 0
+            },
+            "agent_db_bytes_delta": {
+              "perf_three_0": 259560,
+              "perf_three_1": 259560,
+              "perf_three_2": 259560
+            },
+            "server_db_bytes_delta": 416120,
+            "latency_file_to_server_state": {
+              "samples": 9,
+              "p50": 5.203,
+              "p95": 5.284,
+              "max": 5.284,
+              "min": 5.156,
+              "values": [
+                5.156,
+                5.156,
+                5.157,
+                5.203,
+                5.203,
+                5.203,
+                5.225,
+                5.283,
+                5.284
+              ]
+            },
+            "latency_file_to_sse_update": {
+              "samples": 9,
+              "p50": 5.149,
+              "p95": 5.243,
+              "max": 5.243,
+              "min": 5.142,
+              "values": [
+                5.142,
+                5.143,
+                5.143,
+                5.149,
+                5.149,
+                5.158,
+                5.219,
+                5.24,
+                5.243
+              ]
+            },
+            "samples": [
+              {
+                "round": 0,
+                "agent_index": 0,
+                "server_state_latency_s": 5.284,
+                "sse_update_latency_s": 5.243,
+                "sse_event_id": "21",
+                "sse_event_type": "git.workspace_changed"
+              },
+              {
+                "round": 0,
+                "agent_index": 1,
+                "server_state_latency_s": 5.283,
+                "sse_update_latency_s": 5.24,
+                "sse_event_id": "20",
+                "sse_event_type": "git.workspace_changed"
+              },
+              {
+                "round": 0,
+                "agent_index": 2,
+                "server_state_latency_s": 5.225,
+                "sse_update_latency_s": 5.219,
+                "sse_event_id": "19",
+                "sse_event_type": "git.workspace_changed"
+              },
+              {
+                "round": 1,
+                "agent_index": 0,
+                "server_state_latency_s": 5.203,
+                "sse_update_latency_s": 5.158,
+                "sse_event_id": "24",
+                "sse_event_type": "git.workspace_changed"
+              },
+              {
+                "round": 1,
+                "agent_index": 1,
+                "server_state_latency_s": 5.203,
+                "sse_update_latency_s": 5.149,
+                "sse_event_id": "22",
+                "sse_event_type": "git.workspace_changed"
+              },
+              {
+                "round": 1,
+                "agent_index": 2,
+                "server_state_latency_s": 5.203,
+                "sse_update_latency_s": 5.149,
+                "sse_event_id": "23",
+                "sse_event_type": "git.workspace_changed"
+              },
+              {
+                "round": 2,
+                "agent_index": 0,
+                "server_state_latency_s": 5.156,
+                "sse_update_latency_s": 5.143,
+                "sse_event_id": "27",
+                "sse_event_type": "git.workspace_changed"
+              },
+              {
+                "round": 2,
+                "agent_index": 1,
+                "server_state_latency_s": 5.156,
+                "sse_update_latency_s": 5.143,
+                "sse_event_id": "25",
+                "sse_event_type": "git.workspace_changed"
+              },
+              {
+                "round": 2,
+                "agent_index": 2,
+                "server_state_latency_s": 5.157,
+                "sse_update_latency_s": 5.142,
+                "sse_event_id": "26",
+                "sse_event_type": "git.workspace_changed"
+              }
+            ],
+            "total_bytes_sent": 6003,
+            "server_counts_after": {
+              "events": 21,
+              "distinct_event_ids": 21,
+              "members": 3,
+              "repositories": 3,
+              "worktrees": 3,
+              "sessions": 0,
+              "activity": 3
+            }
+          },
+          "cleanup": {
+            "leftover_sockets": [],
+            "alive_agents": [],
+            "server_health_after_stop": false,
+            "agent_db_total_bytes": {
+              "perf_three_0": 98304,
+              "perf_three_1": 98304,
+              "perf_three_2": 98304
+            },
+            "server_db_total_bytes": 1462416,
+            "agent_log_bytes": {
+              "perf_three_0": 625,
+              "perf_three_1": 625,
+              "perf_three_2": 625
+            }
+          }
+        }
+      },
+      "issue": null
+    }
+  ],
+  "issues": [],
+  "measurements": {
+    "environment": {
+      "workdir": "/tmp/mypulse-verify-perf",
+      "os": "Darwin 27.3.0 arm64",
+      "python": "3.13.12",
+      "git": "git version 2.54.0 (Apple Git-157)",
+      "binaries": {
+        "mypulse": {
+          "bytes": 12787504
+        },
+        "mypulse-server": {
+          "bytes": 7459264
+        },
+        "mypulse-daemon": {
+          "bytes": 12203296
+        }
+      },
+      "timestamp_utc": "2026-12-31T07:31:30Z",
+      "note": "All processes, repositories, credentials and databases are isolated under the workdir; test-only overrides are listed per phase."
+    },
+    "perf": {
+      "single_agent": {
+        "label": "single",
+        "agent_count": 1,
+        "environment": {
+          "platform": "darwin",
+          "python": "3.13.12",
+          "machine": "arm64"
+        },
+        "defaults_used": {
+          "debounce_seconds": 2,
+          "flush_window_seconds": 3,
+          "heartbeat_seconds": 60,
+          "offline_timeout_seconds": 180
+        },
+        "idle": {
+          "duration_s": 65.0,
+          "stats": {
+            "wall_seconds": 65.005,
+            "per_process": {
+              "server": {
+                "rss_kb_avg": 8502.6,
+                "rss_kb_max": 9872,
+                "rss_mib_avg": 8.3,
+                "cpu_seconds_delta": 0.0001,
+                "cpu_percent": 0.0001,
+                "samples": 129
+              },
+              "perf_single_0": {
+                "rss_kb_avg": 12114.5,
+                "rss_kb_max": 14864,
+                "rss_mib_avg": 11.83,
+                "cpu_seconds_delta": 0.0018,
+                "cpu_percent": 0.0027,
+                "samples": 129
+              }
+            }
+          },
+          "events_received": 1,
+          "traffic_per_agent": {
+            "perf_single_0": {
+              "bytes_sent": 442,
+              "events_sent": 1
+            }
+          },
+          "server_db_bytes_delta": 32960,
+          "agent_db_bytes_delta": {
+            "perf_single_0": 82400
+          }
+        },
+        "active": {
+          "wall_seconds": 28.21,
+          "rounds": 5,
+          "file_changes": 5,
+          "stats": {
+            "wall_seconds": 28.21,
+            "per_process": {
+              "server": {
+                "rss_kb_avg": 9713.7,
+                "rss_kb_max": 9792,
+                "rss_mib_avg": 9.49,
+                "cpu_seconds_delta": 0.0137,
+                "cpu_percent": 0.0486,
+                "samples": 56
+              },
+              "perf_single_0": {
+                "rss_kb_avg": 13010.6,
+                "rss_kb_max": 13216,
+                "rss_mib_avg": 12.71,
+                "cpu_seconds_delta": 0.0038,
+                "cpu_percent": 0.0133,
+                "samples": 56
+              }
+            }
+          },
+          "per_agent": {
+            "perf_single_0": {
+              "events_sent": 5,
+              "bytes_sent": 3335,
+              "rejected_events": 0,
+              "expired_dropped": 0,
+              "capacity_dropped": 0,
+              "pending_after": 0,
+              "db_bytes_before_active": 431912,
+              "db_bytes_after_active": 856272,
+              "idle_events_sent": 1,
+              "idle_bytes_sent": 442,
+              "idle_db_bytes_before": 349512,
+              "idle_db_bytes_after": 431912,
+              "device_id": "01a2cb02-d692-723b-8967-60d83e52c1f5"
+            }
+          },
+          "events_generated_sent_by_agents": 5,
+          "events_received_by_server": 5,
+          "duplicate_event_id_rows_persisted": 0,
+          "events_lost": 0,
+          "pending_after": {
+            "perf_single_0": 0
+          },
+          "agent_db_bytes_delta": {
+            "perf_single_0": 424360
+          },
+          "server_db_bytes_delta": 238960,
+          "latency_file_to_server_state": {
+            "samples": 5,
+            "p50": 5.203,
+            "p95": 5.377,
+            "max": 5.377,
+            "min": 5.182,
+            "values": [
+              5.182,
+              5.197,
+              5.203,
+              5.218,
+              5.377
+            ]
+          },
+          "latency_file_to_sse_update": {
+            "samples": 5,
+            "p50": 5.162,
+            "p95": 5.348,
+            "max": 5.348,
+            "min": 5.145,
+            "values": [
+              5.145,
+              5.152,
+              5.162,
+              5.169,
+              5.348
+            ]
+          },
+          "samples": [
+            {
+              "round": 0,
+              "agent_index": 0,
+              "server_state_latency_s": 5.377,
+              "sse_update_latency_s": 5.348,
+              "sse_event_id": "7",
+              "sse_event_type": "git.workspace_changed"
+            },
+            {
+              "round": 1,
+              "agent_index": 0,
+              "server_state_latency_s": 5.197,
+              "sse_update_latency_s": 5.152,
+              "sse_event_id": "8",
+              "sse_event_type": "git.workspace_changed"
+            },
+            {
+              "round": 2,
+              "agent_index": 0,
+              "server_state_latency_s": 5.182,
+              "sse_update_latency_s": 5.162,
+              "sse_event_id": "9",
+              "sse_event_type": "git.workspace_changed"
+            },
+            {
+              "round": 3,
+              "agent_index": 0,
+              "server_state_latency_s": 5.218,
+              "sse_update_latency_s": 5.169,
+              "sse_event_id": "10",
+              "sse_event_type": "git.workspace_changed"
+            },
+            {
+              "round": 4,
+              "agent_index": 0,
+              "server_state_latency_s": 5.203,
+              "sse_update_latency_s": 5.145,
+              "sse_event_id": "11",
+              "sse_event_type": "git.workspace_changed"
+            }
+          ],
+          "total_bytes_sent": 3335,
+          "server_counts_after": {
+            "events": 9,
+            "distinct_event_ids": 9,
+            "members": 1,
+            "repositories": 1,
+            "worktrees": 1,
+            "sessions": 0,
+            "activity": 1
+          }
+        },
+        "cleanup": {
+          "leftover_sockets": [],
+          "alive_agents": [],
+          "server_health_after_stop": false,
+          "agent_db_total_bytes": {
+            "perf_single_0": 98304
+          },
+          "server_db_total_bytes": 794976,
+          "agent_log_bytes": {
+            "perf_single_0": 626
+          }
+        }
+      },
+      "three_agents": {
+        "label": "three",
+        "agent_count": 3,
+        "environment": {
+          "platform": "darwin",
+          "python": "3.13.12",
+          "machine": "arm64"
+        },
+        "defaults_used": {
+          "debounce_seconds": 2,
+          "flush_window_seconds": 3,
+          "heartbeat_seconds": 60,
+          "offline_timeout_seconds": 180
+        },
+        "idle": {
+          "duration_s": 65.0,
+          "stats": {
+            "wall_seconds": 65.004,
+            "per_process": {
+              "server": {
+                "rss_kb_avg": 9708.3,
+                "rss_kb_max": 9952,
+                "rss_mib_avg": 9.48,
+                "cpu_seconds_delta": 0.0001,
+                "cpu_percent": 0.0002,
+                "samples": 129
+              },
+              "perf_three_0": {
+                "rss_kb_avg": 12187.8,
+                "rss_kb_max": 12976,
+                "rss_mib_avg": 11.9,
+                "cpu_seconds_delta": 0.0013,
+                "cpu_percent": 0.002,
+                "samples": 129
+              },
+              "perf_three_1": {
+                "rss_kb_avg": 13047.2,
+                "rss_kb_max": 14736,
+                "rss_mib_avg": 12.74,
+                "cpu_seconds_delta": 0.0014,
+                "cpu_percent": 0.0022,
+                "samples": 129
+              },
+              "perf_three_2": {
+                "rss_kb_avg": 12366.4,
+                "rss_kb_max": 14864,
+                "rss_mib_avg": 12.08,
+                "cpu_seconds_delta": 0.0015,
+                "cpu_percent": 0.0023,
+                "samples": 129
+              }
+            }
+          },
+          "events_received": 3,
+          "traffic_per_agent": {
+            "perf_three_0": {
+              "bytes_sent": 442,
+              "events_sent": 1
+            },
+            "perf_three_1": {
+              "bytes_sent": 442,
+              "events_sent": 1
+            },
+            "perf_three_2": {
+              "bytes_sent": 442,
+              "events_sent": 1
+            }
+          },
+          "server_db_bytes_delta": 98880,
+          "agent_db_bytes_delta": {
+            "perf_three_0": 82400,
+            "perf_three_1": 82400,
+            "perf_three_2": 82400
+          }
+        },
+        "active": {
+          "wall_seconds": 16.86,
+          "rounds": 3,
+          "file_changes": 9,
+          "stats": {
+            "wall_seconds": 16.857,
+            "per_process": {
+              "server": {
+                "rss_kb_avg": 10007.1,
+                "rss_kb_max": 10096,
+                "rss_mib_avg": 9.77,
+                "cpu_seconds_delta": 0.0148,
+                "cpu_percent": 0.0878,
+                "samples": 34
+              },
+              "perf_three_0": {
+                "rss_kb_avg": 12872.5,
+                "rss_kb_max": 13104,
+                "rss_mib_avg": 12.57,
+                "cpu_seconds_delta": 0.002,
+                "cpu_percent": 0.012,
+                "samples": 34
+              },
+              "perf_three_1": {
+                "rss_kb_avg": 12865.4,
+                "rss_kb_max": 13104,
+                "rss_mib_avg": 12.56,
+                "cpu_seconds_delta": 0.0021,
+                "cpu_percent": 0.0125,
+                "samples": 34
+              },
+              "perf_three_2": {
+                "rss_kb_avg": 12927.1,
+                "rss_kb_max": 13136,
+                "rss_mib_avg": 12.62,
+                "cpu_seconds_delta": 0.0022,
+                "cpu_percent": 0.0128,
+                "samples": 34
+              }
+            }
+          },
+          "per_agent": {
+            "perf_three_0": {
+              "events_sent": 3,
+              "bytes_sent": 2001,
+              "rejected_events": 0,
+              "expired_dropped": 0,
+              "capacity_dropped": 0,
+              "pending_after": 0,
+              "db_bytes_before_active": 431912,
+              "db_bytes_after_active": 691472,
+              "idle_events_sent": 1,
+              "idle_bytes_sent": 442,
+              "idle_db_bytes_before": 349512,
+              "idle_db_bytes_after": 431912,
+              "device_id": "01a2cb04-964f-7428-81ad-b8f3be6c40a8"
+            },
+            "perf_three_1": {
+              "events_sent": 3,
+              "bytes_sent": 2001,
+              "rejected_events": 0,
+              "expired_dropped": 0,
+              "capacity_dropped": 0,
+              "pending_after": 0,
+              "db_bytes_before_active": 431912,
+              "db_bytes_after_active": 691472,
+              "idle_events_sent": 1,
+              "idle_bytes_sent": 442,
+              "idle_db_bytes_before": 349512,
+              "idle_db_bytes_after": 431912,
+              "device_id": "01a2cb04-9736-724f-a3e4-541e188c191d"
+            },
+            "perf_three_2": {
+              "events_sent": 3,
+              "bytes_sent": 2001,
+              "rejected_events": 0,
+              "expired_dropped": 0,
+              "capacity_dropped": 0,
+              "pending_after": 0,
+              "db_bytes_before_active": 431912,
+              "db_bytes_after_active": 691472,
+              "idle_events_sent": 1,
+              "idle_bytes_sent": 442,
+              "idle_db_bytes_before": 349512,
+              "idle_db_bytes_after": 431912,
+              "device_id": "01a2cb04-982e-7558-a849-59e3632aabff"
+            }
+          },
+          "events_generated_sent_by_agents": 9,
+          "events_received_by_server": 9,
+          "duplicate_event_id_rows_persisted": 0,
+          "events_lost": 0,
+          "pending_after": {
+            "perf_three_0": 0,
+            "perf_three_1": 0,
+            "perf_three_2": 0
+          },
+          "agent_db_bytes_delta": {
+            "perf_three_0": 259560,
+            "perf_three_1": 259560,
+            "perf_three_2": 259560
+          },
+          "server_db_bytes_delta": 416120,
+          "latency_file_to_server_state": {
+            "samples": 9,
+            "p50": 5.203,
+            "p95": 5.284,
+            "max": 5.284,
+            "min": 5.156,
+            "values": [
+              5.156,
+              5.156,
+              5.157,
+              5.203,
+              5.203,
+              5.203,
+              5.225,
+              5.283,
+              5.284
+            ]
+          },
+          "latency_file_to_sse_update": {
+            "samples": 9,
+            "p50": 5.149,
+            "p95": 5.243,
+            "max": 5.243,
+            "min": 5.142,
+            "values": [
+              5.142,
+              5.143,
+              5.143,
+              5.149,
+              5.149,
+              5.158,
+              5.219,
+              5.24,
+              5.243
+            ]
+          },
+          "samples": [
+            {
+              "round": 0,
+              "agent_index": 0,
+              "server_state_latency_s": 5.284,
+              "sse_update_latency_s": 5.243,
+              "sse_event_id": "21",
+              "sse_event_type": "git.workspace_changed"
+            },
+            {
+              "round": 0,
+              "agent_index": 1,
+              "server_state_latency_s": 5.283,
+              "sse_update_latency_s": 5.24,
+              "sse_event_id": "20",
+              "sse_event_type": "git.workspace_changed"
+            },
+            {
+              "round": 0,
+              "agent_index": 2,
+              "server_state_latency_s": 5.225,
+              "sse_update_latency_s": 5.219,
+              "sse_event_id": "19",
+              "sse_event_type": "git.workspace_changed"
+            },
+            {
+              "round": 1,
+              "agent_index": 0,
+              "server_state_latency_s": 5.203,
+              "sse_update_latency_s": 5.158,
+              "sse_event_id": "24",
+              "sse_event_type": "git.workspace_changed"
+            },
+            {
+              "round": 1,
+              "agent_index": 1,
+              "server_state_latency_s": 5.203,
+              "sse_update_latency_s": 5.149,
+              "sse_event_id": "22",
+              "sse_event_type": "git.workspace_changed"
+            },
+            {
+              "round": 1,
+              "agent_index": 2,
+              "server_state_latency_s": 5.203,
+              "sse_update_latency_s": 5.149,
+              "sse_event_id": "23",
+              "sse_event_type": "git.workspace_changed"
+            },
+            {
+              "round": 2,
+              "agent_index": 0,
+              "server_state_latency_s": 5.156,
+              "sse_update_latency_s": 5.143,
+              "sse_event_id": "27",
+              "sse_event_type": "git.workspace_changed"
+            },
+            {
+              "round": 2,
+              "agent_index": 1,
+              "server_state_latency_s": 5.156,
+              "sse_update_latency_s": 5.143,
+              "sse_event_id": "25",
+              "sse_event_type": "git.workspace_changed"
+            },
+            {
+              "round": 2,
+              "agent_index": 2,
+              "server_state_latency_s": 5.157,
+              "sse_update_latency_s": 5.142,
+              "sse_event_id": "26",
+              "sse_event_type": "git.workspace_changed"
+            }
+          ],
+          "total_bytes_sent": 6003,
+          "server_counts_after": {
+            "events": 21,
+            "distinct_event_ids": 21,
+            "members": 3,
+            "repositories": 3,
+            "worktrees": 3,
+            "sessions": 0,
+            "activity": 3
+          }
+        },
+        "cleanup": {
+          "leftover_sockets": [],
+          "alive_agents": [],
+          "server_health_after_stop": false,
+          "agent_db_total_bytes": {
+            "perf_three_0": 98304,
+            "perf_three_1": 98304,
+            "perf_three_2": 98304
+          },
+          "server_db_total_bytes": 1462416,
+          "agent_log_bytes": {
+            "perf_three_0": 625,
+            "perf_three_1": 625,
+            "perf_three_2": 625
+          }
+        }
+      }
+    }
+  },
+  "artifacts": {}
+}

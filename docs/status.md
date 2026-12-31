@@ -1,8 +1,8 @@
 # Implementation status, verification boundaries and known issues / 实现状态、验证边界与已知问题
 
-Version: v0.1.0 (protocol v1). Last updated: 2026-12-30.
+Version: v0.1.0 (protocol v1). Last updated: 2026-12-31.
 
-版本：v0.1.0（协议 v1）。最后更新：2026-12-30。
+版本：v0.1.0（协议 v1）。最后更新：2026-12-31。
 
 This document distinguishes **implemented and verified** (automated tests or
 real local measurements), **implemented but not verified in this environment**,
@@ -61,14 +61,15 @@ real team of 20 people or a live GitHub/Claude Code/Codex installation.
 | 参考服务端 CLI（serve、member add/list、token create、device list/revoke、project restrict/open/grant/revoke/list） | 在手动与脚本化运行中使用；HTTP 管理接口等价物已测试 |
 | 性能测试工具 | `scripts/perf_measure.sh`、`scripts/load_test.py`，结果见 `docs/performance-report.md` |
 
-Test count (this machine, macOS arm64): **75 automated tests** via
-`cargo test --workspace` (protocol 15, core unit 32, core integration 11,
-server unit 2, server API 12, CLI end-to-end 1, CLI fault-injection 2) — all
-green; `cargo clippy --workspace --all-targets -- -D warnings` and
+Test count (this machine, macOS arm64): **95 automated tests** via
+`cargo test --workspace` (protocol 15, core unit 37, core integration 18,
+server unit 4, server API 16, CLI tests 5) — all green;
+`cargo clippy --workspace --all-targets -- -D warnings` and
 `cargo fmt --check` clean. Raw performance artifacts are stored in
-`docs/perf-results/`.
+`docs/perf-results/`. Single-host end-to-end and multi-instance verification
+evidence is recorded in `docs/verification-report.md`.
 
-测试数量（本机，macOS arm64）：通过 `cargo test --workspace` 运行共 **75 个自动化测试**（协议 15、core 单元 32、core 集成 11、server 单元 2、server API 12、CLI 端到端 1、CLI 故障注入 2），全部通过；`cargo clippy --workspace --all-targets -- -D warnings` 与 `cargo fmt --check` 均无告警。原始性能测试产物保存在 `docs/perf-results/`。
+测试数量（本机，macOS arm64）：通过 `cargo test --workspace` 运行共 **95 个自动化测试**（协议 15、core 单元 37、core 集成 18、server 单元 4、server API 16、CLI 5），全部通过；`cargo clippy --workspace --all-targets -- -D warnings` 与 `cargo fmt --check` 均无告警。原始性能测试产物保存在 `docs/perf-results/`。单机端到端与多实例验证证据记录在 `docs/verification-report.md`。
 
 ## Implemented but not verified in this environment / 已实现但未在当前环境验证
 

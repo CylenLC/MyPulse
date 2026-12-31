@@ -1,0 +1,964 @@
+{
+  "server_time": "2026-12-31T07:36:15.688491Z",
+  "cursor": 79,
+  "members": [
+    {
+      "member": {
+        "id": "mem_46ec9960d971",
+        "name": "Alice",
+        "handle": "alice"
+      },
+      "devices": [
+        {
+          "device_id": "01a2cb00-5d54-73c0-a966-33c20edb667a",
+          "member_id": "mem_46ec9960d971",
+          "name": "alice-macbook",
+          "os": "macos",
+          "arch": "aarch64",
+          "agent_version": "0.1.0",
+          "online": true,
+          "paused": false,
+          "first_seen_at": "2026-12-31T07:28:48.475245Z",
+          "last_seen_at": "2026-12-31T07:36:14.505698Z",
+          "last_sequence": 19,
+          "pending_events": 0,
+          "online_since": "2026-12-31T07:28:48.814484Z"
+        },
+        {
+          "device_id": "01a2cb00-5d9c-7122-b46c-63ead9fc680b",
+          "member_id": "mem_46ec9960d971",
+          "name": "alice-linux",
+          "os": "macos",
+          "arch": "aarch64",
+          "agent_version": "0.1.0",
+          "online": true,
+          "paused": false,
+          "first_seen_at": "2026-12-31T07:28:48.544152Z",
+          "last_seen_at": "2026-12-31T07:36:14.598006Z",
+          "last_sequence": 18,
+          "pending_events": 0,
+          "online_since": "2026-12-31T07:28:49.008961Z"
+        }
+      ],
+      "online": true,
+      "worktrees": [
+        {
+          "workspace_id": "ws_b59d1a99fc034b2ebdd89ebc6500e098",
+          "repository_id": "repo_43dcc9057b9cd537",
+          "local_repository_id": "lr_8b121f89405049e08843e794d5a7f298",
+          "member_id": "mem_46ec9960d971",
+          "device_id": "01a2cb00-5d54-73c0-a966-33c20edb667a",
+          "member_name": "Alice",
+          "repository_name": "alpha",
+          "branch": "feat/auth",
+          "head_commit": "b09aedbbf5b0e521b4d97dc4aeafb35302329762",
+          "detached": false,
+          "is_main": true,
+          "ahead": null,
+          "behind": null,
+          "modified_files": 1,
+          "staged_files": 0,
+          "untracked_files": 2,
+          "added_lines": 1,
+          "deleted_lines": 1,
+          "has_uncommitted_changes": true,
+          "changed_files": [
+            "src/shared.py"
+          ],
+          "last_activity_at": "2026-12-31T07:29:00.817450Z",
+          "updated_at": "2026-12-31T07:36:03.485002Z",
+          "last_sequence": 9223372036854775807,
+          "active": true,
+          "open_sessions": [
+            {
+              "session_id": "sess_01a2cb00722d745592fe6cce98e6c824",
+              "workspace_id": "ws_b59d1a99fc034b2ebdd89ebc6500e098",
+              "repository_id": "repo_43dcc9057b9cd537",
+              "member_id": "mem_46ec9960d971",
+              "device_id": "01a2cb00-5d54-73c0-a966-33c20edb667a",
+              "source": "session-cli",
+              "objective": "Alice: implement auth",
+              "status": "active",
+              "blockers": [],
+              "started_at": "2026-12-31T07:28:53.805756Z",
+              "updated_at": "2026-12-31T07:28:53.805756Z"
+            }
+          ]
+        },
+        {
+          "workspace_id": "ws_3eaa62532fb444c8ac82e2b695746a5b",
+          "repository_id": "repo_6fbaf41b00db256e",
+          "local_repository_id": "lr_60c6e74431314be9b362942a864a8e02",
+          "member_id": "mem_46ec9960d971",
+          "device_id": "01a2cb00-5d9c-7122-b46c-63ead9fc680b",
+          "member_name": "Alice",
+          "repository_name": "alpha-notes",
+          "branch": "main",
+          "head_commit": "7de4924c72b3016c63046349c6bf538576f783a5",
+          "detached": false,
+          "is_main": true,
+          "ahead": 0,
+          "behind": 0,
+          "modified_files": 1,
+          "staged_files": 0,
+          "untracked_files": 0,
+          "added_lines": 1,
+          "deleted_lines": 1,
+          "has_uncommitted_changes": true,
+          "changed_files": [
+            "README.md"
+          ],
+          "last_activity_at": "2026-12-31T07:28:52.511561Z",
+          "updated_at": "2026-12-31T07:36:03.584443Z",
+          "last_sequence": 9223372036854775807,
+          "active": true,
+          "open_sessions": [
+            {
+              "session_id": "sess_01a2cb007d3a71e5bd7856949a2be6d7",
+              "workspace_id": "ws_3eaa62532fb444c8ac82e2b695746a5b",
+              "repository_id": "repo_6fbaf41b00db256e",
+              "member_id": "mem_46ec9960d971",
+              "device_id": "01a2cb00-5d9c-7122-b46c-63ead9fc680b",
+              "source": "session-cli",
+              "objective": "Alice第二设备: write notes",
+              "status": "active",
+              "blockers": [],
+              "started_at": "2026-12-31T07:28:56.634763Z",
+              "updated_at": "2026-12-31T07:28:56.634763Z"
+            }
+          ]
+        }
+      ],
+      "sessions": [
+        {
+          "session_id": "sess_01a2cb007d3a71e5bd7856949a2be6d7",
+          "workspace_id": "ws_3eaa62532fb444c8ac82e2b695746a5b",
+          "repository_id": "repo_6fbaf41b00db256e",
+          "member_id": "mem_46ec9960d971",
+          "device_id": "01a2cb00-5d9c-7122-b46c-63ead9fc680b",
+          "source": "session-cli",
+          "objective": "Alice第二设备: write notes",
+          "status": "active",
+          "blockers": [],
+          "started_at": "2026-12-31T07:28:56.634763Z",
+          "updated_at": "2026-12-31T07:28:56.634763Z"
+        },
+        {
+          "session_id": "sess_01a2cb00722d745592fe6cce98e6c824",
+          "workspace_id": "ws_b59d1a99fc034b2ebdd89ebc6500e098",
+          "repository_id": "repo_43dcc9057b9cd537",
+          "member_id": "mem_46ec9960d971",
+          "device_id": "01a2cb00-5d54-73c0-a966-33c20edb667a",
+          "source": "session-cli",
+          "objective": "Alice: implement auth",
+          "status": "active",
+          "blockers": [],
+          "started_at": "2026-12-31T07:28:53.805756Z",
+          "updated_at": "2026-12-31T07:28:53.805756Z"
+        }
+      ],
+      "recent_activity": [
+        {
+          "cursor": 8,
+          "kind": "session",
+          "event_type": "session.started",
+          "member_id": "mem_46ec9960d971",
+          "member_name": "Alice",
+          "repository_id": "repo_6fbaf41b00db256e",
+          "repository_name": "alpha-notes",
+          "workspace_id": "ws_3eaa62532fb444c8ac82e2b695746a5b",
+          "session_id": "sess_01a2cb007d3a71e5bd7856949a2be6d7",
+          "source": "session-cli",
+          "occurred_at": "2026-12-31T07:28:56.634996Z",
+          "summary": "开始工作：Alice第二设备: write notes",
+          "detail": {
+            "objective": "Alice第二设备: write notes",
+            "status": "active",
+            "source": "session-cli"
+          }
+        },
+        {
+          "cursor": 5,
+          "kind": "session",
+          "event_type": "session.started",
+          "member_id": "mem_46ec9960d971",
+          "member_name": "Alice",
+          "repository_id": "repo_43dcc9057b9cd537",
+          "repository_name": "alpha",
+          "workspace_id": "ws_b59d1a99fc034b2ebdd89ebc6500e098",
+          "session_id": "sess_01a2cb00722d745592fe6cce98e6c824",
+          "source": "session-cli",
+          "occurred_at": "2026-12-31T07:28:53.806003Z",
+          "summary": "开始工作：Alice: implement auth",
+          "detail": {
+            "objective": "Alice: implement auth",
+            "status": "active",
+            "source": "session-cli"
+          }
+        },
+        {
+          "cursor": 2,
+          "kind": "worktree",
+          "event_type": "worktree.discovered",
+          "member_id": "mem_46ec9960d971",
+          "member_name": "Alice",
+          "repository_id": "repo_6fbaf41b00db256e",
+          "repository_name": "alpha-notes",
+          "workspace_id": "ws_3eaa62532fb444c8ac82e2b695746a5b",
+          "source": "worktree-discovery",
+          "occurred_at": "2026-12-31T07:28:49.121998Z",
+          "summary": "创建工作树，分支 main",
+          "detail": {
+            "branch": "main",
+            "detached": false,
+            "is_main": true
+          }
+        },
+        {
+          "cursor": 1,
+          "kind": "worktree",
+          "event_type": "worktree.discovered",
+          "member_id": "mem_46ec9960d971",
+          "member_name": "Alice",
+          "repository_id": "repo_43dcc9057b9cd537",
+          "repository_name": "alpha",
+          "workspace_id": "ws_b59d1a99fc034b2ebdd89ebc6500e098",
+          "source": "worktree-discovery",
+          "occurred_at": "2026-12-31T07:28:48.925392Z",
+          "summary": "创建工作树，分支 feat/auth",
+          "detail": {
+            "branch": "feat/auth",
+            "detached": false,
+            "is_main": true
+          }
+        }
+      ],
+      "last_updated_at": "2026-12-31T07:36:14.598006Z"
+    },
+    {
+      "member": {
+        "id": "mem_73e7a7796de8",
+        "name": "Bob",
+        "handle": "bob"
+      },
+      "devices": [
+        {
+          "device_id": "01a2cb00-5ddc-74be-a9bc-4d1b8efbc003",
+          "member_id": "mem_73e7a7796de8",
+          "name": "bob-macbook",
+          "os": "macos",
+          "arch": "aarch64",
+          "agent_version": "0.1.0",
+          "online": true,
+          "paused": false,
+          "first_seen_at": "2026-12-31T07:28:48.608125Z",
+          "last_seen_at": "2026-12-31T07:36:14.717024Z",
+          "last_sequence": 16,
+          "pending_events": 0,
+          "online_since": "2026-12-31T07:28:49.191146Z"
+        }
+      ],
+      "online": true,
+      "worktrees": [
+        {
+          "workspace_id": "ws_93ec612ffc1e44c5a0c217e4e07ae5d1",
+          "repository_id": "repo_43dcc9057b9cd537",
+          "local_repository_id": "lr_48f058f0c991475b865ab433955e7170",
+          "member_id": "mem_73e7a7796de8",
+          "device_id": "01a2cb00-5ddc-74be-a9bc-4d1b8efbc003",
+          "member_name": "Bob",
+          "repository_name": "alpha",
+          "branch": "feat/dashboard",
+          "head_commit": "b09aedbbf5b0e521b4d97dc4aeafb35302329762",
+          "detached": false,
+          "is_main": true,
+          "ahead": null,
+          "behind": null,
+          "modified_files": 1,
+          "staged_files": 0,
+          "untracked_files": 1,
+          "added_lines": 1,
+          "deleted_lines": 1,
+          "has_uncommitted_changes": true,
+          "changed_files": [
+            "src/shared.py"
+          ],
+          "last_activity_at": "2026-12-31T07:28:52.494961Z",
+          "updated_at": "2026-12-31T07:36:03.699352Z",
+          "last_sequence": 9223372036854775807,
+          "active": true,
+          "open_sessions": [
+            {
+              "session_id": "sess_01a2cb0075df7735980b21eff6f0921d",
+              "workspace_id": "ws_93ec612ffc1e44c5a0c217e4e07ae5d1",
+              "repository_id": "repo_43dcc9057b9cd537",
+              "member_id": "mem_73e7a7796de8",
+              "device_id": "01a2cb00-5ddc-74be-a9bc-4d1b8efbc003",
+              "source": "session-cli",
+              "objective": "Bob: build dashboard",
+              "status": "active",
+              "blockers": [],
+              "started_at": "2026-12-31T07:28:54.751049Z",
+              "updated_at": "2026-12-31T07:28:54.751049Z"
+            }
+          ]
+        }
+      ],
+      "sessions": [
+        {
+          "session_id": "sess_01a2cb0075df7735980b21eff6f0921d",
+          "workspace_id": "ws_93ec612ffc1e44c5a0c217e4e07ae5d1",
+          "repository_id": "repo_43dcc9057b9cd537",
+          "member_id": "mem_73e7a7796de8",
+          "device_id": "01a2cb00-5ddc-74be-a9bc-4d1b8efbc003",
+          "source": "session-cli",
+          "objective": "Bob: build dashboard",
+          "status": "active",
+          "blockers": [],
+          "started_at": "2026-12-31T07:28:54.751049Z",
+          "updated_at": "2026-12-31T07:28:54.751049Z"
+        }
+      ],
+      "recent_activity": [
+        {
+          "cursor": 6,
+          "kind": "session",
+          "event_type": "session.started",
+          "member_id": "mem_73e7a7796de8",
+          "member_name": "Bob",
+          "repository_id": "repo_43dcc9057b9cd537",
+          "repository_name": "alpha",
+          "workspace_id": "ws_93ec612ffc1e44c5a0c217e4e07ae5d1",
+          "session_id": "sess_01a2cb0075df7735980b21eff6f0921d",
+          "source": "session-cli",
+          "occurred_at": "2026-12-31T07:28:54.751300Z",
+          "summary": "开始工作：Bob: build dashboard",
+          "detail": {
+            "objective": "Bob: build dashboard",
+            "status": "active",
+            "source": "session-cli"
+          }
+        },
+        {
+          "cursor": 3,
+          "kind": "worktree",
+          "event_type": "worktree.discovered",
+          "member_id": "mem_73e7a7796de8",
+          "member_name": "Bob",
+          "repository_id": "repo_43dcc9057b9cd537",
+          "repository_name": "alpha",
+          "workspace_id": "ws_93ec612ffc1e44c5a0c217e4e07ae5d1",
+          "source": "worktree-discovery",
+          "occurred_at": "2026-12-31T07:28:49.308862Z",
+          "summary": "创建工作树，分支 feat/dashboard",
+          "detail": {
+            "branch": "feat/dashboard",
+            "detached": false,
+            "is_main": true
+          }
+        }
+      ],
+      "last_updated_at": "2026-12-31T07:36:14.717024Z"
+    },
+    {
+      "member": {
+        "id": "mem_d6a9fbc4c135",
+        "name": "Charlie",
+        "handle": "charlie"
+      },
+      "devices": [
+        {
+          "device_id": "01a2cb00-5e1f-71f2-ab9b-e368c1b6493c",
+          "member_id": "mem_d6a9fbc4c135",
+          "name": "charlie-macbook",
+          "os": "macos",
+          "arch": "aarch64",
+          "agent_version": "0.1.0",
+          "online": true,
+          "paused": false,
+          "first_seen_at": "2026-12-31T07:28:48.679512Z",
+          "last_seen_at": "2026-12-31T07:36:14.826367Z",
+          "last_sequence": 18,
+          "pending_events": 0,
+          "online_since": "2026-12-31T07:28:49.378585Z"
+        }
+      ],
+      "online": true,
+      "worktrees": [
+        {
+          "workspace_id": "ws_cce98d1c486e48c586102021f1a6eb04",
+          "repository_id": "repo_de27f8c76487826c",
+          "local_repository_id": "lr_dcb9ab521a0747dc9e3c782914635c44",
+          "member_id": "mem_d6a9fbc4c135",
+          "device_id": "01a2cb00-5e1f-71f2-ab9b-e368c1b6493c",
+          "member_name": "Charlie",
+          "repository_name": "beta",
+          "branch": "main",
+          "head_commit": "efa793041fdf0321717d37a8b4a147e3cacaf918",
+          "detached": false,
+          "is_main": true,
+          "ahead": 0,
+          "behind": 0,
+          "modified_files": 1,
+          "staged_files": 0,
+          "untracked_files": 1,
+          "added_lines": 1,
+          "deleted_lines": 1,
+          "has_uncommitted_changes": true,
+          "changed_files": [
+            "src/beta.py"
+          ],
+          "last_activity_at": "2026-12-31T07:28:52.481538Z",
+          "updated_at": "2026-12-31T07:36:03.814192Z",
+          "last_sequence": 9223372036854775807,
+          "active": true,
+          "open_sessions": [
+            {
+              "session_id": "sess_01a2cb007a2a754dad2170863c8d8d4e",
+              "workspace_id": "ws_cce98d1c486e48c586102021f1a6eb04",
+              "repository_id": "repo_de27f8c76487826c",
+              "member_id": "mem_d6a9fbc4c135",
+              "device_id": "01a2cb00-5e1f-71f2-ab9b-e368c1b6493c",
+              "source": "session-cli",
+              "objective": "Charlie: write beta",
+              "status": "active",
+              "blockers": [],
+              "started_at": "2026-12-31T07:28:55.850826Z",
+              "updated_at": "2026-12-31T07:28:55.850826Z"
+            }
+          ]
+        }
+      ],
+      "sessions": [
+        {
+          "session_id": "sess_01a2cb007a2a754dad2170863c8d8d4e",
+          "workspace_id": "ws_cce98d1c486e48c586102021f1a6eb04",
+          "repository_id": "repo_de27f8c76487826c",
+          "member_id": "mem_d6a9fbc4c135",
+          "device_id": "01a2cb00-5e1f-71f2-ab9b-e368c1b6493c",
+          "source": "session-cli",
+          "objective": "Charlie: write beta",
+          "status": "active",
+          "blockers": [],
+          "started_at": "2026-12-31T07:28:55.850826Z",
+          "updated_at": "2026-12-31T07:28:55.850826Z"
+        }
+      ],
+      "recent_activity": [
+        {
+          "cursor": 7,
+          "kind": "session",
+          "event_type": "session.started",
+          "member_id": "mem_d6a9fbc4c135",
+          "member_name": "Charlie",
+          "repository_id": "repo_de27f8c76487826c",
+          "repository_name": "beta",
+          "workspace_id": "ws_cce98d1c486e48c586102021f1a6eb04",
+          "session_id": "sess_01a2cb007a2a754dad2170863c8d8d4e",
+          "source": "session-cli",
+          "occurred_at": "2026-12-31T07:28:55.851075Z",
+          "summary": "开始工作：Charlie: write beta",
+          "detail": {
+            "objective": "Charlie: write beta",
+            "status": "active",
+            "source": "session-cli"
+          }
+        },
+        {
+          "cursor": 4,
+          "kind": "worktree",
+          "event_type": "worktree.discovered",
+          "member_id": "mem_d6a9fbc4c135",
+          "member_name": "Charlie",
+          "repository_id": "repo_de27f8c76487826c",
+          "repository_name": "beta",
+          "workspace_id": "ws_cce98d1c486e48c586102021f1a6eb04",
+          "source": "worktree-discovery",
+          "occurred_at": "2026-12-31T07:28:49.489284Z",
+          "summary": "创建工作树，分支 main",
+          "detail": {
+            "branch": "main",
+            "detached": false,
+            "is_main": true
+          }
+        }
+      ],
+      "last_updated_at": "2026-12-31T07:36:14.826367Z"
+    }
+  ],
+  "repositories": [
+    {
+      "repository_id": "repo_43dcc9057b9cd537",
+      "name": "alpha",
+      "canonical_remote": "github.com/acme/alpha",
+      "host": "github.com",
+      "owner": "acme",
+      "has_remote": true,
+      "first_seen_at": "2026-12-31T07:28:48.925246Z",
+      "updated_at": "2026-12-31T07:36:03.699352Z",
+      "visibility": "team",
+      "owner_member_id": "mem_46ec9960d971",
+      "active_members": [
+        "Alice",
+        "Bob"
+      ],
+      "active_workspaces": 2,
+      "open_sessions": 2,
+      "issues": [],
+      "pull_requests": []
+    },
+    {
+      "repository_id": "repo_6fbaf41b00db256e",
+      "name": "alpha-notes",
+      "canonical_remote": "github.com/acme/alpha-notes",
+      "host": "github.com",
+      "owner": "acme",
+      "has_remote": true,
+      "first_seen_at": "2026-12-31T07:28:49.121877Z",
+      "updated_at": "2026-12-31T07:36:03.584443Z",
+      "visibility": "team",
+      "owner_member_id": "mem_46ec9960d971",
+      "active_members": [
+        "Alice"
+      ],
+      "active_workspaces": 1,
+      "open_sessions": 1,
+      "issues": [],
+      "pull_requests": []
+    },
+    {
+      "repository_id": "repo_de27f8c76487826c",
+      "name": "beta",
+      "canonical_remote": "github.com/acme/beta",
+      "host": "github.com",
+      "owner": "acme",
+      "has_remote": true,
+      "first_seen_at": "2026-12-31T07:28:49.489153Z",
+      "updated_at": "2026-12-31T07:36:03.814192Z",
+      "visibility": "team",
+      "owner_member_id": "mem_d6a9fbc4c135",
+      "active_members": [
+        "Charlie"
+      ],
+      "active_workspaces": 1,
+      "open_sessions": 1,
+      "issues": [],
+      "pull_requests": []
+    }
+  ],
+  "worktrees": [
+    {
+      "workspace_id": "ws_b59d1a99fc034b2ebdd89ebc6500e098",
+      "repository_id": "repo_43dcc9057b9cd537",
+      "local_repository_id": "lr_8b121f89405049e08843e794d5a7f298",
+      "member_id": "mem_46ec9960d971",
+      "device_id": "01a2cb00-5d54-73c0-a966-33c20edb667a",
+      "member_name": "Alice",
+      "repository_name": "alpha",
+      "branch": "feat/auth",
+      "head_commit": "b09aedbbf5b0e521b4d97dc4aeafb35302329762",
+      "detached": false,
+      "is_main": true,
+      "ahead": null,
+      "behind": null,
+      "modified_files": 1,
+      "staged_files": 0,
+      "untracked_files": 2,
+      "added_lines": 1,
+      "deleted_lines": 1,
+      "has_uncommitted_changes": true,
+      "changed_files": [
+        "src/shared.py"
+      ],
+      "last_activity_at": "2026-12-31T07:29:00.817450Z",
+      "updated_at": "2026-12-31T07:36:03.485002Z",
+      "last_sequence": 9223372036854775807,
+      "active": true,
+      "open_sessions": [
+        {
+          "session_id": "sess_01a2cb00722d745592fe6cce98e6c824",
+          "workspace_id": "ws_b59d1a99fc034b2ebdd89ebc6500e098",
+          "repository_id": "repo_43dcc9057b9cd537",
+          "member_id": "mem_46ec9960d971",
+          "device_id": "01a2cb00-5d54-73c0-a966-33c20edb667a",
+          "source": "session-cli",
+          "objective": "Alice: implement auth",
+          "status": "active",
+          "blockers": [],
+          "started_at": "2026-12-31T07:28:53.805756Z",
+          "updated_at": "2026-12-31T07:28:53.805756Z"
+        }
+      ]
+    },
+    {
+      "workspace_id": "ws_93ec612ffc1e44c5a0c217e4e07ae5d1",
+      "repository_id": "repo_43dcc9057b9cd537",
+      "local_repository_id": "lr_48f058f0c991475b865ab433955e7170",
+      "member_id": "mem_73e7a7796de8",
+      "device_id": "01a2cb00-5ddc-74be-a9bc-4d1b8efbc003",
+      "member_name": "Bob",
+      "repository_name": "alpha",
+      "branch": "feat/dashboard",
+      "head_commit": "b09aedbbf5b0e521b4d97dc4aeafb35302329762",
+      "detached": false,
+      "is_main": true,
+      "ahead": null,
+      "behind": null,
+      "modified_files": 1,
+      "staged_files": 0,
+      "untracked_files": 1,
+      "added_lines": 1,
+      "deleted_lines": 1,
+      "has_uncommitted_changes": true,
+      "changed_files": [
+        "src/shared.py"
+      ],
+      "last_activity_at": "2026-12-31T07:28:52.494961Z",
+      "updated_at": "2026-12-31T07:36:03.699352Z",
+      "last_sequence": 9223372036854775807,
+      "active": true,
+      "open_sessions": [
+        {
+          "session_id": "sess_01a2cb0075df7735980b21eff6f0921d",
+          "workspace_id": "ws_93ec612ffc1e44c5a0c217e4e07ae5d1",
+          "repository_id": "repo_43dcc9057b9cd537",
+          "member_id": "mem_73e7a7796de8",
+          "device_id": "01a2cb00-5ddc-74be-a9bc-4d1b8efbc003",
+          "source": "session-cli",
+          "objective": "Bob: build dashboard",
+          "status": "active",
+          "blockers": [],
+          "started_at": "2026-12-31T07:28:54.751049Z",
+          "updated_at": "2026-12-31T07:28:54.751049Z"
+        }
+      ]
+    },
+    {
+      "workspace_id": "ws_3eaa62532fb444c8ac82e2b695746a5b",
+      "repository_id": "repo_6fbaf41b00db256e",
+      "local_repository_id": "lr_60c6e74431314be9b362942a864a8e02",
+      "member_id": "mem_46ec9960d971",
+      "device_id": "01a2cb00-5d9c-7122-b46c-63ead9fc680b",
+      "member_name": "Alice",
+      "repository_name": "alpha-notes",
+      "branch": "main",
+      "head_commit": "7de4924c72b3016c63046349c6bf538576f783a5",
+      "detached": false,
+      "is_main": true,
+      "ahead": 0,
+      "behind": 0,
+      "modified_files": 1,
+      "staged_files": 0,
+      "untracked_files": 0,
+      "added_lines": 1,
+      "deleted_lines": 1,
+      "has_uncommitted_changes": true,
+      "changed_files": [
+        "README.md"
+      ],
+      "last_activity_at": "2026-12-31T07:28:52.511561Z",
+      "updated_at": "2026-12-31T07:36:03.584443Z",
+      "last_sequence": 9223372036854775807,
+      "active": true,
+      "open_sessions": [
+        {
+          "session_id": "sess_01a2cb007d3a71e5bd7856949a2be6d7",
+          "workspace_id": "ws_3eaa62532fb444c8ac82e2b695746a5b",
+          "repository_id": "repo_6fbaf41b00db256e",
+          "member_id": "mem_46ec9960d971",
+          "device_id": "01a2cb00-5d9c-7122-b46c-63ead9fc680b",
+          "source": "session-cli",
+          "objective": "Alice第二设备: write notes",
+          "status": "active",
+          "blockers": [],
+          "started_at": "2026-12-31T07:28:56.634763Z",
+          "updated_at": "2026-12-31T07:28:56.634763Z"
+        }
+      ]
+    },
+    {
+      "workspace_id": "ws_cce98d1c486e48c586102021f1a6eb04",
+      "repository_id": "repo_de27f8c76487826c",
+      "local_repository_id": "lr_dcb9ab521a0747dc9e3c782914635c44",
+      "member_id": "mem_d6a9fbc4c135",
+      "device_id": "01a2cb00-5e1f-71f2-ab9b-e368c1b6493c",
+      "member_name": "Charlie",
+      "repository_name": "beta",
+      "branch": "main",
+      "head_commit": "efa793041fdf0321717d37a8b4a147e3cacaf918",
+      "detached": false,
+      "is_main": true,
+      "ahead": 0,
+      "behind": 0,
+      "modified_files": 1,
+      "staged_files": 0,
+      "untracked_files": 1,
+      "added_lines": 1,
+      "deleted_lines": 1,
+      "has_uncommitted_changes": true,
+      "changed_files": [
+        "src/beta.py"
+      ],
+      "last_activity_at": "2026-12-31T07:28:52.481538Z",
+      "updated_at": "2026-12-31T07:36:03.814192Z",
+      "last_sequence": 9223372036854775807,
+      "active": true,
+      "open_sessions": [
+        {
+          "session_id": "sess_01a2cb007a2a754dad2170863c8d8d4e",
+          "workspace_id": "ws_cce98d1c486e48c586102021f1a6eb04",
+          "repository_id": "repo_de27f8c76487826c",
+          "member_id": "mem_d6a9fbc4c135",
+          "device_id": "01a2cb00-5e1f-71f2-ab9b-e368c1b6493c",
+          "source": "session-cli",
+          "objective": "Charlie: write beta",
+          "status": "active",
+          "blockers": [],
+          "started_at": "2026-12-31T07:28:55.850826Z",
+          "updated_at": "2026-12-31T07:28:55.850826Z"
+        }
+      ]
+    }
+  ],
+  "sessions": [
+    {
+      "session_id": "sess_01a2cb007d3a71e5bd7856949a2be6d7",
+      "workspace_id": "ws_3eaa62532fb444c8ac82e2b695746a5b",
+      "repository_id": "repo_6fbaf41b00db256e",
+      "member_id": "mem_46ec9960d971",
+      "device_id": "01a2cb00-5d9c-7122-b46c-63ead9fc680b",
+      "source": "session-cli",
+      "objective": "Alice第二设备: write notes",
+      "status": "active",
+      "blockers": [],
+      "started_at": "2026-12-31T07:28:56.634763Z",
+      "updated_at": "2026-12-31T07:28:56.634763Z"
+    },
+    {
+      "session_id": "sess_01a2cb007a2a754dad2170863c8d8d4e",
+      "workspace_id": "ws_cce98d1c486e48c586102021f1a6eb04",
+      "repository_id": "repo_de27f8c76487826c",
+      "member_id": "mem_d6a9fbc4c135",
+      "device_id": "01a2cb00-5e1f-71f2-ab9b-e368c1b6493c",
+      "source": "session-cli",
+      "objective": "Charlie: write beta",
+      "status": "active",
+      "blockers": [],
+      "started_at": "2026-12-31T07:28:55.850826Z",
+      "updated_at": "2026-12-31T07:28:55.850826Z"
+    },
+    {
+      "session_id": "sess_01a2cb0075df7735980b21eff6f0921d",
+      "workspace_id": "ws_93ec612ffc1e44c5a0c217e4e07ae5d1",
+      "repository_id": "repo_43dcc9057b9cd537",
+      "member_id": "mem_73e7a7796de8",
+      "device_id": "01a2cb00-5ddc-74be-a9bc-4d1b8efbc003",
+      "source": "session-cli",
+      "objective": "Bob: build dashboard",
+      "status": "active",
+      "blockers": [],
+      "started_at": "2026-12-31T07:28:54.751049Z",
+      "updated_at": "2026-12-31T07:28:54.751049Z"
+    },
+    {
+      "session_id": "sess_01a2cb00722d745592fe6cce98e6c824",
+      "workspace_id": "ws_b59d1a99fc034b2ebdd89ebc6500e098",
+      "repository_id": "repo_43dcc9057b9cd537",
+      "member_id": "mem_46ec9960d971",
+      "device_id": "01a2cb00-5d54-73c0-a966-33c20edb667a",
+      "source": "session-cli",
+      "objective": "Alice: implement auth",
+      "status": "active",
+      "blockers": [],
+      "started_at": "2026-12-31T07:28:53.805756Z",
+      "updated_at": "2026-12-31T07:28:53.805756Z"
+    }
+  ],
+  "overlaps": [
+    {
+      "repository_id": "repo_43dcc9057b9cd537",
+      "repository_name": "alpha",
+      "kind": "cross_member",
+      "left": {
+        "member_id": "mem_73e7a7796de8",
+        "member_name": "Bob",
+        "device_id": "01a2cb00-5ddc-74be-a9bc-4d1b8efbc003",
+        "workspace_id": "ws_93ec612ffc1e44c5a0c217e4e07ae5d1",
+        "branch": "feat/dashboard",
+        "session_id": "sess_01a2cb0075df7735980b21eff6f0921d",
+        "objective": "Bob: build dashboard"
+      },
+      "right": {
+        "member_id": "mem_46ec9960d971",
+        "member_name": "Alice",
+        "device_id": "01a2cb00-5d54-73c0-a966-33c20edb667a",
+        "workspace_id": "ws_b59d1a99fc034b2ebdd89ebc6500e098",
+        "branch": "feat/auth",
+        "session_id": "sess_01a2cb00722d745592fe6cce98e6c824",
+        "objective": "Alice: implement auth"
+      },
+      "reasons": [
+        {
+          "kind": "changed_files",
+          "detail": "src/shared.py"
+        },
+        {
+          "kind": "related_branch",
+          "detail": "feat/*"
+        }
+      ],
+      "classification": "potential_overlap"
+    }
+  ],
+  "activity": [
+    {
+      "cursor": 1,
+      "kind": "worktree",
+      "event_type": "worktree.discovered",
+      "member_id": "mem_46ec9960d971",
+      "member_name": "Alice",
+      "repository_id": "repo_43dcc9057b9cd537",
+      "repository_name": "alpha",
+      "workspace_id": "ws_b59d1a99fc034b2ebdd89ebc6500e098",
+      "source": "worktree-discovery",
+      "occurred_at": "2026-12-31T07:28:48.925392Z",
+      "summary": "创建工作树，分支 feat/auth",
+      "detail": {
+        "branch": "feat/auth",
+        "detached": false,
+        "is_main": true
+      }
+    },
+    {
+      "cursor": 2,
+      "kind": "worktree",
+      "event_type": "worktree.discovered",
+      "member_id": "mem_46ec9960d971",
+      "member_name": "Alice",
+      "repository_id": "repo_6fbaf41b00db256e",
+      "repository_name": "alpha-notes",
+      "workspace_id": "ws_3eaa62532fb444c8ac82e2b695746a5b",
+      "source": "worktree-discovery",
+      "occurred_at": "2026-12-31T07:28:49.121998Z",
+      "summary": "创建工作树，分支 main",
+      "detail": {
+        "branch": "main",
+        "detached": false,
+        "is_main": true
+      }
+    },
+    {
+      "cursor": 3,
+      "kind": "worktree",
+      "event_type": "worktree.discovered",
+      "member_id": "mem_73e7a7796de8",
+      "member_name": "Bob",
+      "repository_id": "repo_43dcc9057b9cd537",
+      "repository_name": "alpha",
+      "workspace_id": "ws_93ec612ffc1e44c5a0c217e4e07ae5d1",
+      "source": "worktree-discovery",
+      "occurred_at": "2026-12-31T07:28:49.308862Z",
+      "summary": "创建工作树，分支 feat/dashboard",
+      "detail": {
+        "branch": "feat/dashboard",
+        "detached": false,
+        "is_main": true
+      }
+    },
+    {
+      "cursor": 4,
+      "kind": "worktree",
+      "event_type": "worktree.discovered",
+      "member_id": "mem_d6a9fbc4c135",
+      "member_name": "Charlie",
+      "repository_id": "repo_de27f8c76487826c",
+      "repository_name": "beta",
+      "workspace_id": "ws_cce98d1c486e48c586102021f1a6eb04",
+      "source": "worktree-discovery",
+      "occurred_at": "2026-12-31T07:28:49.489284Z",
+      "summary": "创建工作树，分支 main",
+      "detail": {
+        "branch": "main",
+        "detached": false,
+        "is_main": true
+      }
+    },
+    {
+      "cursor": 5,
+      "kind": "session",
+      "event_type": "session.started",
+      "member_id": "mem_46ec9960d971",
+      "member_name": "Alice",
+      "repository_id": "repo_43dcc9057b9cd537",
+      "repository_name": "alpha",
+      "workspace_id": "ws_b59d1a99fc034b2ebdd89ebc6500e098",
+      "session_id": "sess_01a2cb00722d745592fe6cce98e6c824",
+      "source": "session-cli",
+      "occurred_at": "2026-12-31T07:28:53.806003Z",
+      "summary": "开始工作：Alice: implement auth",
+      "detail": {
+        "objective": "Alice: implement auth",
+        "status": "active",
+        "source": "session-cli"
+      }
+    },
+    {
+      "cursor": 6,
+      "kind": "session",
+      "event_type": "session.started",
+      "member_id": "mem_73e7a7796de8",
+      "member_name": "Bob",
+      "repository_id": "repo_43dcc9057b9cd537",
+      "repository_name": "alpha",
+      "workspace_id": "ws_93ec612ffc1e44c5a0c217e4e07ae5d1",
+      "session_id": "sess_01a2cb0075df7735980b21eff6f0921d",
+      "source": "session-cli",
+      "occurred_at": "2026-12-31T07:28:54.751300Z",
+      "summary": "开始工作：Bob: build dashboard",
+      "detail": {
+        "objective": "Bob: build dashboard",
+        "status": "active",
+        "source": "session-cli"
+      }
+    },
+    {
+      "cursor": 7,
+      "kind": "session",
+      "event_type": "session.started",
+      "member_id": "mem_d6a9fbc4c135",
+      "member_name": "Charlie",
+      "repository_id": "repo_de27f8c76487826c",
+      "repository_name": "beta",
+      "workspace_id": "ws_cce98d1c486e48c586102021f1a6eb04",
+      "session_id": "sess_01a2cb007a2a754dad2170863c8d8d4e",
+      "source": "session-cli",
+      "occurred_at": "2026-12-31T07:28:55.851075Z",
+      "summary": "开始工作：Charlie: write beta",
+      "detail": {
+        "objective": "Charlie: write beta",
+        "status": "active",
+        "source": "session-cli"
+      }
+    },
+    {
+      "cursor": 8,
+      "kind": "session",
+      "event_type": "session.started",
+      "member_id": "mem_46ec9960d971",
+      "member_name": "Alice",
+      "repository_id": "repo_6fbaf41b00db256e",
+      "repository_name": "alpha-notes",
+      "workspace_id": "ws_3eaa62532fb444c8ac82e2b695746a5b",
+      "session_id": "sess_01a2cb007d3a71e5bd7856949a2be6d7",
+      "source": "session-cli",
+      "occurred_at": "2026-12-31T07:28:56.634996Z",
+      "summary": "开始工作：Alice第二设备: write notes",
+      "detail": {
+        "objective": "Alice第二设备: write notes",
+        "status": "active",
+        "source": "session-cli"
+      }
+    }
+  ],
+  "summaries": []
+}

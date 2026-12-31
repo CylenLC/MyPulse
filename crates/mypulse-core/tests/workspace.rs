@@ -1348,3 +1348,91 @@ async fn new_repositories_default_to_private_and_explicit_choice_wins() {
     assert!(env2.rt.shares_repository(&repo2.repository_id));
     assert!(env2.store.pending_count().unwrap() > 0);
 }
+
+#[tokio::test]
+async fn linked_worktree_sorting_before_main_is_not_marked_main() {
+    // Regression: a linked worktree whose directory sorts before the main
+    // repository (e.g. "aa-wt" vs "zb-main") was previously picked as the
+    // group's "toplevel", marking both worktrees as is_main and misreporting
+    // the repository's main path.
+    let env = make_env(|_| {});
+    let main = env.root.join("zb-main");
+    init_repo_with_commit(&main).unwrap();
+    git_sync(
+        &main,
+        &[
+            "remote",
+            "add",
+            "origin",
+            "https://github.com/acme/zeta.git",
+        ],
+    )
+    .unwrap();
+    let wt = env.root.join("aa-wt");
+    git_sync(
+        &main,
+        &[
+            "worktree",
+            "add",
+            "-q",
+            "-b",
+            "feat/linked",
+            wt.to_str().unwrap(),
+        ],
+    )
+    .unwrap();
+
+    let report = discover_full(&env.rt).await;
+    assert!(report.errors.is_empty(), "{:?}", report.errors);
+    let repos = env.store.list_repositories(false).unwrap();
+    assert_eq!(repos.len(), 1);
+    let repo = &repos[0];
+    assert!(
+        repo.main_path.ends_with("zb-main"),
+        "repository main_path should be the real main worktree, got {}",
+        repo.main_path
+    );
+    let workspaces = env.store.list_workspaces(false).unwrap();
+    assert_eq!(workspaces.len(), 2);
+    let mains: Vec<_> = workspaces.iter().filter(|w| w.is_main).collect();
+    assert_eq!(
+        mains.len(),
+        1,
+        "exactly one workspace must be the main worktree"
+    );
+    assert!(mains[0].path.ends_with("zb-main"));
+    let linked = workspaces
+        .iter()
+        .find(|w| w.path.ends_with("aa-wt"))
+        .expect("linked worktree registered");
+    assert!(!linked.is_main);
+    assert_eq!(linked.repository_id, repo.repository_id);
+
+    // The repository.discovered / main worktree.discovered events must point at
+    // the real main workspace.
+    let events = outbox_events(&env.store);
+    let main_ws = mains[0].workspace_id.as_str();
+    let discovered = events
+        .iter()
+        .find(|e| e.event_type() == EventType::RepositoryDiscovered)
+        .expect("repository.discovered event");
+    assert_eq!(discovered.workspace_id.as_deref(), Some(main_ws));
+    let main_wt_event = events
+        .iter()
+        .filter(|e| e.event_type() == EventType::WorktreeDiscovered)
+        .find(|e| e.workspace_id.as_deref() == Some(main_ws))
+        .expect("main worktree.discovered event");
+    assert!(matches!(
+        &main_wt_event.body,
+        EventBody::WorktreeDiscovered(p) if p.is_main
+    ));
+    let linked_event = events
+        .iter()
+        .filter(|e| e.event_type() == EventType::WorktreeDiscovered)
+        .find(|e| e.workspace_id.as_deref() == Some(linked.workspace_id.as_str()))
+        .expect("linked worktree.discovered event");
+    assert!(matches!(
+        &linked_event.body,
+        EventBody::WorktreeDiscovered(p) if !p.is_main
+    ));
+}
