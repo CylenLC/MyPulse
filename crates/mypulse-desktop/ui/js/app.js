@@ -1934,6 +1934,18 @@
   }
 
   function onDocumentKeydown(ev) {
+    // macOS-native shortcuts (work while typing; they never insert text).
+    if ((ev.metaKey || ev.ctrlKey) && !ev.shiftKey && !ev.altKey) {
+      var viewsByIndex = ["overview", "members", "projects", "activity", "settings"];
+      var key = String(ev.key || "").toLowerCase();
+      if (key === ",") { ev.preventDefault(); navigate("settings"); return; }
+      if (key === "r") { ev.preventDefault(); refreshState(); refreshAgent(); return; }
+      if (/^[1-5]$/.test(ev.key)) {
+        ev.preventDefault();
+        navigate(viewsByIndex[Number(ev.key) - 1]);
+        return;
+      }
+    }
     var t = ev.target;
     if (!t) return;
     if (t.id === "excludeInput" && ev.key === "Enter") {

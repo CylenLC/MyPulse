@@ -117,6 +117,7 @@
 | `MyPulse.app` release 主进程（空闲 / SSE 已连接） | **34.1 MiB** | **0.01%** | PID 91772，`proc_pid_rusage` 采样 |
 | WebKit 内容进程（release 对应的新增进程） | **126.7 MiB** | 0.02% | PID 93778，系统 XPC 子进程，ppid=1；按启动时间关联，无法 100% 归属 |
 | 合计（release，桌面端相关） | ≈ 161 MiB | ≈ 0.03%（空闲） | |
+| **活跃**：release 主进程 + 内容进程（连续 12 次 `git commit` / 约 12s，SSE 实时推送 5 条新事件） | 40.8 MiB + 96.9 MiB | **0.01% + 0.01%** | PID 74471 / 74822；活动数 12 → 17，界面实时刷新无卡顿 |
 | `mypulse-desktop` debug 主进程 | 42.5 MiB | 0.00% | 对照，未 strip |
 | debug 期间候选 WebKit 内容进程 | 75.0 MiB | 0.00% | 同上，按时间关联 |
 

@@ -57,7 +57,7 @@
 
 ## 5. 剩余集成风险 / 待合并后回归
 
-1. **合并后同步**：PR #9 合并后需将 `main` 合并进 `feat/desktop-client`，在 PR #9 的 Server + Agent 上重跑桌面端回归：确认 `device.offline` 正常停止后成员显示"已停止"（而非 3 分钟后"离线"）、断连设备显示"连接异常"、迁移项目只出现新项目且 worktree/会话不丢失。
+1. **合并后同步**：已用 `git merge --no-commit --no-ff pr-9` 做过 dry-run：`README.md`、`crates/mypulse-server/static/app.js`、`crates/mypulse-server/tests/api.rs` 全部自动合并，**无冲突**（随后 `git merge --abort`，未保留任何 PR #9 代码）。合并后需将 `main` 合并进 `feat/desktop-client`，在 PR #9 的 Server + Agent 上重跑桌面端回归：确认 `device.offline` 正常停止后成员显示"已停止"（而非 3 分钟后"离线"）、断连设备显示"连接异常"、迁移项目只出现新项目且 worktree/会话不丢失。
 2. **历史活动的 repository_id**：迁移前产生的活动项可能保留旧 `repository_id`；项目详情"最近事件"按当前 `repository_id` 过滤，迁移后的旧活动可能不计入新项目。可考虑合并后按 `repository_name` + 迁移映射补充，或在 UI 上标注。
 3. **成员级聚合优先级**：多设备成员（一台 working、一台 stopped）聚合为 working；若产品希望显示"部分设备已停止"的提示，可在成员详情设备列表查看（当前已有逐设备 presence）。该聚合口径需与开发线 B/D 确认一致。
 4. **活动流中的 `device.offline`**：会在活动时间线显示"设备离线"事件；不会单独触发 macOS 通知（通知只针对连接异常 / Agent 异常 / 恢复，符合"避免噪音"要求）。若需要"成员停止工作"协作通知可后续接入。

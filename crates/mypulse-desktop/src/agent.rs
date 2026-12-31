@@ -449,3 +449,19 @@ pub fn desktop_autostart_set(enable: bool) -> Result<bool, String> {
         Err("当前平台暂未支持桌面端开机自启管理".to_string())
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::strip_ansi;
+
+    #[test]
+    fn strips_ansi_color_codes_from_daemon_logs() {
+        let raw = "\u{1b}[2m2026-12-31 INFO\u{1b}[0m device state snapshot accepted\n\u{1b}[32mok\u{1b}[39m";
+        assert_eq!(
+            strip_ansi(raw),
+            "2026-12-31 INFO device state snapshot accepted\nok"
+        );
+        assert_eq!(strip_ansi("plain text"), "plain text");
+        assert_eq!(strip_ansi("\u{1b}[?25l"), "");
+    }
+}

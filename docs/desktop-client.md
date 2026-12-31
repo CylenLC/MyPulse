@@ -61,6 +61,7 @@
 | 凭证 | 看板令牌：`security add/find-generic-password`（`dev.mypulse.desktop` / `dashboard-token`），失败回退 0600 文件；不写入 `settings.json`，不传给前端；Agent 的设备令牌由 `mypulse_core::auth::load_credentials` 读取 |
 | 设置 | 服务器、身份与设备、扫描目录 / 忽略目录（CRUD 后保存并自动重启 Agent）、采集状态与隐私开关只读展示、启动与后台、通知、主题 / 材质 / 透明度 / 辅助功能、Agent 状态 / 诊断 / 日志 |
 | 页面 | 总览、成员（列表 + 详情）、项目（列表 + 详情）、活动（成员 / 项目 / 类型 / 时间 / 搜索筛选 + 历史加载 + 新事件悬浮提示）、设置 |
+| 键盘快捷键 | `⌘,` 设置 · `⌘R` 立即刷新（数据 + Agent）· `⌘1…⌘5` 切换五个视图 |
 
 ## 3. 安全 / Security
 
