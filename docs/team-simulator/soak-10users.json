@@ -182,7 +182,50 @@
   "flag_count_raw": 24,
   "artifact_note": "5 s samples from `status --json`; raw monitor flags within ±0.6 s of intentional agent_stop/shutdown are snapshot-lag artifacts (state.json is flushed every 1.5 s) and are listed in unexpected_down_flags_correlated.",
   "avg_agents_cpu_percent_total": 0.01,
-  "avg_agents_cpu_percent_per_agent": 0.001
+  "avg_agents_cpu_percent_per_agent": 0.001,
+  "merged_main_soak": {
+   "binary_note": "Release binaries rebuilt from merged main (2b1fd57 PR #9 + 7642d35 docs) after origin/main was merged into feat/team-simulator; agent/server code identical to the instrumented soak above",
+   "duration_logical_s": 1824.2,
+   "planned_duration_s": 1920,
+   "end_note": "run reached 30.4 of 32 planned minutes and was terminated externally at ~18:21 (operator interrupt during monitoring), not a simulator crash; no unexpected agent/server exits were observed before termination",
+   "status_samples": 29,
+   "avg_devices_online": 9.31,
+   "avg_members_online": 6.9,
+   "avg_devices_working": 5.86,
+   "avg_presence_counts": {
+    "working": 5.86,
+    "idle": 3.45,
+    "stopped": 4.69,
+    "unknown": 0.0,
+    "offline": 0.0
+   },
+   "min_devices_online": 2,
+   "max_devices_online": 14,
+   "actions_total": 10985,
+   "action_errors": 0,
+   "agent_stop_reasons": {
+    "off_hours": 56,
+    "break": 64
+   },
+   "agent_start": 131,
+   "agent_stop": 120,
+   "server_pause_resume_cycles": 12,
+   "db": {
+    "final_events": 16775,
+    "duplicate_event_ids": 0,
+    "device_offline_events": 116,
+    "repository_migrated_events": 0,
+    "session_started": 500,
+    "session_completed": 487,
+    "repositories": [
+     [
+      "active",
+      3
+     ]
+    ],
+    "historical_workspaces": 77
+   }
+  }
  },
  "samples": [
   {

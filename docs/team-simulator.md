@@ -466,6 +466,10 @@ MYPULSE_SIM_SKIP_INTEGRATION=1 python3 -m unittest discover -s tests/team_simula
   monitor liveness flags fall within ±1.5 s of an intentional `agent_stop` or
   graceful shutdown (snapshot lag) — listed in the JSON artifact. Raw metrics:
   [`docs/team-simulator/soak-10users.json`](team-simulator/soak-10users.json).
+  A second 30.4-minute soak against the final merged-main binaries (after
+  `origin/main` was merged into `feat/team-simulator`) confirmed the same
+  behavior: 10,985 actions / **0 errors** / 16,775 events / 0 duplicate event
+  IDs, avg 9.3/14 devices online (see `merged_main_soak` in the JSON).
 - **Screenshots** (actual Dashboard rendered from a live default run,
   captured with the existing headless-Chrome verification helper `scripts/capture_dashboard.py`):
   - [`screenshots/team_sim_members.png`](team-simulator/screenshots/team_sim_members.png)
@@ -487,7 +491,7 @@ MYPULSE_SIM_SKIP_INTEGRATION=1 python3 -m unittest discover -s tests/team_simula
 | Dashboard continuously shows multi-user activity | screenshots + soak stats (activity/cursor/events keep increasing; SSE-backed dashboard) |
 | Same project multi-user & multi-device aggregation | default roster (`atlas` 3 members / `orbit` Alice 2 devices + Dave / `relay` 3 members) verified in state + DB + screenshots |
 | Fixed seed reproduces logical behaviour | integration test compares per-actor sequences across two runs; unit tests for deterministic roster |
-| ≥ 30 min continuous, no unexpected exits | 32 min soak (10 users / 14 agents, PR #9 binaries), monitor checks `status --json` every 5 s; 0 unexplained exits (flags correlated to intentional stops/shutdown), 0 errors, 0 duplicates |
+| ≥ 30 min continuous, no unexpected exits | 32 min soak (10 users / 14 agents, PR #9 binaries), monitor checks `status --json` every 5 s; 0 unexplained exits (flags correlated to intentional stops/shutdown), 0 errors, 0 duplicates; plus 30.4 min soak on final merged-main binaries (0 errors / 0 duplicates, no unexpected exits before external interrupt) |
 | No leftover agent child processes after normal stop | `stop`/`shutdown` checks; integration test asserts zero daemons & server gone |
 | Isolated from real user env | workdir-only processes/repos/homes/creds/DB; loopback-only server; env sanitization; marker-protected clean |
 | No regression to `verify_e2e.py` | file untouched; `--phase multi --no-build` → 9/9 PASS |
@@ -669,5 +673,15 @@ example/docs/screenshots and `.gitignore` were changed.
     them.
   - Soak evidence was collected against PR #9 binaries built from `35cefec`
     (public interface identical to merged `2b1fd57`); the merged binaries were
-    validated by the full test suite + `verify_e2e.py --phase all` (34/34),
-    not by another 32-minute soak.
+    additionally validated by the full test suite + `verify_e2e.py --phase all`
+    (34/34) **and by a 30.4-minute merged-binary soak** (10 users / 14 agents,
+    seed 42, 10,985 actions / 0 errors / 16,775 events / 0 duplicate event IDs,
+    avg 9.3/14 devices online; recorded in `merged_main_soak` inside
+    [`soak-10users.json`](team-simulator/soak-10users.json)). That soak reached
+    30.4 of 32 planned minutes and was ended by an external operator interrupt
+    (not a simulator crash); with no monitor attached for that run, the
+    instrumented CPU/RSS numbers above come from the first soak. Note: the
+    merged API intentionally does not expose `lifecycle`/`merged_into` over
+    `/repositories` (the endpoint filters `lifecycle='active'`); repository
+    migration state is verified via the SQLite DB and `repository.migrated`
+    events, as the integration test does.
