@@ -398,6 +398,8 @@
       eln.className = "fg-node fg-" + n.kind;
       eln.setAttribute("role", "listitem");
       eln.setAttribute("data-node-id", n.id);
+      eln.tabIndex = 0;
+      eln.setAttribute("aria-label", (n.label || n.id) + (n.status ? "，状态 " + n.status : ""));
       eln.appendChild(dot);
       eln.appendChild(main);
       if (n.kind === "session" && n.source) {
@@ -567,6 +569,23 @@
     nodesEl.addEventListener("click", function (ev) {
       var n = ev.target.closest(".fg-node");
       if (!n) return;
+      var id = n.getAttribute("data-node-id");
+      if (id.indexOf("group:") === 0) {
+        expanded[id] = !expanded[id];
+        render();
+        return;
+      }
+      selectedId = id === selectedId ? null : id;
+      render();
+      onSelect(selectedId ? nodeById[selectedId] : null);
+    });
+
+    // Keyboard access: Enter/Space on a focused node behaves like a click.
+    nodesEl.addEventListener("keydown", function (ev) {
+      if (ev.key !== "Enter" && ev.key !== " ") return;
+      var n = ev.target.closest(".fg-node");
+      if (!n) return;
+      ev.preventDefault();
       var id = n.getAttribute("data-node-id");
       if (id.indexOf("group:") === 0) {
         expanded[id] = !expanded[id];

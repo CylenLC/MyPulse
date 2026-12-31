@@ -3448,3 +3448,192 @@ async fn identity_migration_cycle_reactivates_original_without_merged_into_loop(
         ]
     );
 }
+
+// ---------------------------------------------------------------------------
+// Activity Graph (`Developer → Device → Repository → Coding Session`)
+// ---------------------------------------------------------------------------
+
+fn graph_node_ids(body: &Value) -> Vec<String> {
+    body["nodes"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|n| n["id"].as_str().unwrap().to_string())
+        .collect()
+}
+
+#[tokio::test]
+async fn activity_graph_contract_layering_and_stability() {
+    let s = start_server().await;
+    let alice = new_member_device(&s, "Alice", "alice", None, "alice-mbp").await;
+    let ad = alice.device_id;
+    let events = vec![
+        repo_discovered(ad, 1, at(1), "repo_x", "lr_x", "x-repo"),
+        worktree_discovered(ad, 2, at(2), "repo_x", "ws_x", "feat/flow"),
+        session_started(ad, 3, at(3), "repo_x", "ws_x", "sess_x", Some("Build flow")),
+        workspace_changed(ad, 4, at(4), "repo_x", "ws_x", 2, &["a.rs"]),
+    ];
+    let (_, body) = post_batch(&s, &alice.token, &events).await;
+    assert!(body["results"].as_array().unwrap().iter().all(|r| r["status"] == "accepted"), "{body}");
+
+    let (status, g) = get_json(&s, "/api/v1/mypulse/activity-graph", Some(&alice.token)).await;
+    assert_eq!(status, StatusCode::OK);
+    assert!(g["revision"].is_i64());
+    assert!(g["generated_at"].is_string());
+    let rev1 = g["revision"].as_i64().unwrap();
+
+    let nodes = graph_node_ids(&g);
+    assert!(nodes.contains(&format!("member:{}", alice.member_id)), "{nodes:?}");
+    assert!(nodes.contains(&format!("device:{}", ad)), "{nodes:?}");
+    assert!(nodes.contains(&"repo:repo_x".to_string()), "{nodes:?}");
+    assert!(nodes.contains(&"session:sess_x".to_string()), "{nodes:?}");
+
+    // Layer-1/2/3/4 edges with stable ids.
+    let edges: Vec<String> = g["edges"].as_array().unwrap()
+        .iter().map(|e| e["id"].as_str().unwrap().to_string()).collect();
+    let owns = format!("edge:member:{}:device:{}", alice.member_id, ad);
+    assert!(edges.contains(&owns), "{edges:?}");
+    assert!(edges.iter().any(|e| e.starts_with("edge:device:") && e.contains("repo:repo_x") && e.contains("ws_x")), "{edges:?}");
+    assert!(edges.contains(&"edge:repo:repo_x:session:sess_x".to_string()), "{edges:?}");
+
+    // A fresh open session and a fresh workspace are active; the heartbeat
+    // has not marked the device working so the owns edge stays inactive.
+    let edge_active = |id: &str| -> bool {
+        g["edges"].as_array().unwrap().iter()
+            .find(|e| e["id"] == id)
+            .map(|e| e["active"].as_bool().unwrap())
+            .unwrap()
+    };
+    assert!(edge_active(&"edge:repo:repo_x:session:sess_x"));
+    let ws_edge = edges.iter().find(|e| e.starts_with("edge:device:") && e.contains("ws_x")).unwrap().clone();
+    assert!(edge_active(&ws_edge));
+
+    // Branch and workspace identity ride on edge attributes, never as layers.
+    let ws_detail = &g["edges"].as_array().unwrap().iter()
+        .find(|e| e["id"] == ws_edge).unwrap()["detail"];
+    assert_eq!(ws_detail["workspace_id"], "ws_x");
+    assert_eq!(ws_detail["branch"], "feat/x"); // per workspace_changed helper mapping
+
+    // Session node carries member/device/repo/workspace + source.
+    let sess = g["nodes"].as_array().unwrap().iter()
+        .find(|n| n["id"] == "session:sess_x").unwrap();
+    assert_eq!(sess["source"], "claude-code");
+    assert_eq!(sess["detail"]["member_id"], alice.member_id.as_str());
+    assert_eq!(sess["detail"]["workspace_id"], "ws_x");
+
+    // Stability: a further event bumps revision but keeps all ids identical.
+    let (_, body) = post_batch(&s, &alice.token, &[workspace_changed(ad, 5, at(5), "repo_x", "ws_x", 3, &["b.rs"])]).await;
+    assert!(body["results"][0]["status"] == "accepted", "{body}");
+    let (_, g2) = get_json(&s, "/api/v1/mypulse/activity-graph", Some(&alice.token)).await;
+    assert!(g2["revision"].as_i64().unwrap() > rev1, "revision must advance");
+    let nodes2 = graph_node_ids(&g2);
+    let added: Vec<&String> = nodes2.iter().filter(|n| !nodes.contains(n)).collect();
+    let removed: Vec<&String> = nodes.iter().filter(|n| !nodes2.contains(n)).collect();
+    assert!(added.is_empty() && removed.is_empty(), "ids must be stable: +{added:?} -{removed:?}");
+
+    // The embedded copy in /state must match the standalone snapshot.
+    let (_, st) = get_json(&s, "/api/v1/mypulse/state", Some(&alice.token)).await;
+    assert_eq!(st["graph"]["revision"], g2["revision"]);
+    assert_eq!(graph_node_ids(&st["graph"]).len(), nodes2.len());
+}
+
+#[tokio::test]
+async fn activity_graph_acl_isolation() {
+    let s = start_server().await;
+    let alice = new_member_device(&s, "Alice", "alice", None, "alice-dev").await;
+    let bob = new_member_device(&s, "Bob", "bob", None, "bob-dev").await;
+    let bd = bob.device_id;
+    let events = vec![
+        repo_discovered(bd, 1, at(1), "repo_team", "lr_team", "team-repo"),
+        worktree_discovered(bd, 2, at(2), "repo_team", "ws_team", "main"),
+        session_started(bd, 3, at(3), "repo_team", "ws_team", "sess_team", Some("Team objective")),
+        repo_discovered(bd, 4, at(4), "repo_hidden", "lr_hidden", "hidden-repo"),
+        worktree_discovered(bd, 5, at(5), "repo_hidden", "ws_hidden", "feat/secret"),
+        session_started(bd, 6, at(6), "repo_hidden", "ws_hidden", "sess_hidden", Some("Hidden objective")),
+    ];
+    let (_, body) = post_batch(&s, &bob.token, &events).await;
+    assert!(body["results"].as_array().unwrap().iter().all(|r| r["status"] == "accepted"), "{body}");
+    let (status, _) = patch_visibility(&s, &bob.token, "repo_hidden", "private").await;
+    assert_eq!(status, StatusCode::OK);
+
+    // Alice's graph: no hidden repository node, no session node, no branch,
+    // no workspace edge and no aggregate count leaking it. The text check
+    // covers both the standalone snapshot and the graph embedded in /state.
+    for path in ["/api/v1/mypulse/activity-graph", "/api/v1/mypulse/state"] {
+        let (status, g) = get_json(&s, path, Some(&alice.token)).await;
+        assert_eq!(status, StatusCode::OK, "{path}");
+        let text = g.to_string();
+        assert!(
+            !text.contains("hidden-repo") && !text.contains("repo_hidden")
+                && !text.contains("sess_hidden") && !text.contains("ws_hidden")
+                && !text.contains("feat/secret") && !text.contains("Hidden objective"),
+            "graph leak via {path}: {text}"
+        );
+    }
+
+    // Alice still sees the team topology (repo node, session node).
+    let (_, g) = get_json(&s, "/api/v1/mypulse/activity-graph", Some(&alice.token)).await;
+    let nodes = graph_node_ids(&g);
+    assert!(nodes.contains(&"repo:repo_team".to_string()), "{nodes:?}");
+    assert!(nodes.contains(&"session:sess_team".to_string()), "{nodes:?}");
+    // Bob's own graph contains everything, including his private repository.
+    let (_, g) = get_json(&s, "/api/v1/mypulse/activity-graph", Some(&bob.token)).await;
+    let nodes = graph_node_ids(&g);
+    assert!(nodes.contains(&"repo:repo_hidden".to_string()), "{nodes:?}");
+    assert!(nodes.contains(&"session:sess_hidden".to_string()), "{nodes:?}");
+
+    // Admin sees the full graph.
+    let (_, g) = get_json(&s, "/api/v1/mypulse/activity-graph", Some(&s.admin_token)).await;
+    let text = g.to_string();
+    assert!(text.contains("repo_hidden") && text.contains("sess_team"), "{text}");
+}
+
+#[tokio::test]
+async fn activity_graph_presence_aggregation_multi_device() {
+    let s = start_server().await;
+    let alice = new_member_device(&s, "Alice", "alice", None, "alice-mbp").await;
+    // Second device for the same member.
+    let (_, tok2) = {
+        let resp = s.http
+            .post(s.url("/api/v1/mypulse/admin/members/alice/tokens"))
+            .bearer_auth(&s.admin_token)
+            .json(&json!({"label": "second"}))
+            .send().await.unwrap();
+        assert_eq!(resp.status(), StatusCode::OK);
+        let v: Value = resp.json().await.unwrap();
+        (v["member_id"].as_str().unwrap().to_string(), v["enrollment_token"].as_str().unwrap().to_string())
+    };
+    let reg2 = register_device(&s, &tok2, "alice-imac").await;
+    let d2 = reg2.device_id;
+
+    // Device 1 idle (heartbeat), device 2 working (open session). Events are
+    // per-device and must be posted with the matching device token.
+    let (_, body) = post_batch(&s, &alice.token, &[heartbeat_event(alice.device_id, 1, at(1), 1, 2)]).await;
+    assert!(body["results"][0]["status"] == "accepted", "{body}");
+    let d2_events = vec![
+        repo_discovered(d2, 1, at(1), "repo_y", "lr_y", "y-repo"),
+        worktree_discovered(d2, 2, at(2), "repo_y", "ws_y", "main"),
+        session_started(d2, 3, at(3), "repo_y", "ws_y", "sess_y", Some("Work on Y")),
+    ];
+    let (_, body) = post_batch(&s, &reg2.access_token, &d2_events).await;
+    assert!(body["results"].as_array().unwrap().iter().all(|r| r["status"] == "accepted"), "{body}");
+
+    let (_, g) = get_json(&s, "/api/v1/mypulse/activity-graph", Some(&alice.token)).await;
+    let nodes = g["nodes"].as_array().unwrap();
+    let member = nodes.iter().find(|n| n["id"] == format!("member:{}", alice.member_id)).unwrap();
+    // working > idle: one working device wins the aggregate.
+    assert_eq!(member["status"], "working");
+    assert_eq!(member["detail"]["devices"], 2);
+    // Both device nodes exist; the owns edge of the working device is active.
+    let device_ids: Vec<String> = nodes.iter()
+        .filter(|n| n["kind"] == "device")
+        .map(|n| n["id"].as_str().unwrap().to_string())
+        .collect();
+    assert_eq!(device_ids.len(), 2, "{device_ids:?}");
+    let edges = g["edges"].as_array().unwrap();
+    let owns_active: Vec<bool> = edges.iter()
+        .filter(|e| e["kind"] == "owns")
+        .map(|e| e["active"].as_bool().unwrap())
+        .collect();
+    assert_eq!(owns_active, vec![false, true], "exactly the working device's owns edge is active");
+}
