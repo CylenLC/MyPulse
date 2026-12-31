@@ -738,7 +738,11 @@ async fn two_members_real_repos_end_to_end() {
     let mut sse = sse_resp;
     let mut buf = String::new();
     let deadline = Instant::now() + Duration::from_secs(5);
-    while !buf.contains("event: state") && Instant::now() < deadline {
+    // Wait for the complete state frame payload (the header line alone can be
+    // split across chunks when the frame is large).
+    while !(buf.contains("\"handle\":\"alice\"") && buf.contains("\"handle\":\"bob\""))
+        && Instant::now() < deadline
+    {
         if let Ok(Some(chunk)) = tokio::time::timeout(Duration::from_secs(2), sse.chunk())
             .await
             .unwrap_or(Ok(None))
@@ -766,7 +770,9 @@ async fn two_members_real_repos_end_to_end() {
         }
         match tokio::time::timeout(Duration::from_millis(1500), sse.chunk()).await {
             Ok(Ok(Some(chunk))) => buf.push_str(&String::from_utf8_lossy(&chunk)),
-            _ => break,
+            // A 3 s client-side batch flush window can legitimately exceed the
+            // 1.5 s read slice; keep waiting until the overall deadline.
+            _ => continue,
         }
     }
     assert!(saw_live, "live SSE update with the new step must arrive");

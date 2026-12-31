@@ -294,6 +294,7 @@ fn session_payload(
         blockers: None,
         related_issue: None,
         related_pr: None,
+        coding: None,
         updated_at: None,
         ended_at: None,
     }
@@ -592,6 +593,7 @@ async fn late_events_do_not_overwrite_current_state() {
             blockers: None,
             related_issue: None,
             related_pr: None,
+            coding: None,
             updated_at: None,
             ended_at: Some(at(120)),
         }),
@@ -691,6 +693,7 @@ async fn test_results_and_activity_timeline_filtering() {
             blockers: Some(vec!["Waiting for API changes".into()]),
             related_issue: None,
             related_pr: None,
+            coding: None,
             updated_at: None,
             ended_at: None,
         }),
@@ -861,6 +864,7 @@ async fn snapshot_sets_authoritative_device_state() {
             related_issue: None,
             related_pr: None,
             test_status: None,
+            coding: None,
             started_at: at(150),
             updated_at: at(200),
             ended_at: None,
@@ -1093,6 +1097,7 @@ async fn potential_overlap_detection_flags_real_signals_only() {
             blockers: None,
             related_issue: Some("#42".into()),
             related_pr: None,
+            coding: None,
             updated_at: None,
             ended_at: None,
         }),
@@ -1134,6 +1139,7 @@ async fn potential_overlap_detection_flags_real_signals_only() {
             blockers: None,
             related_issue: Some("#042".into()),
             related_pr: None,
+            coding: None,
             updated_at: None,
             ended_at: None,
         }),
@@ -2072,6 +2078,7 @@ async fn repository_visibility_private_is_owner_only() {
             related_issue: None,
             related_pr: None,
             test_status: None,
+            coding: None,
             started_at: at(9),
             updated_at: at(9),
             ended_at: None,
@@ -2580,4 +2587,159 @@ async fn summaries_ingest_read_filter_and_visibility() {
     }
     let (_, body) = post_batch(&s, &bob.token, &[empty]).await;
     assert_eq!(body["results"][0]["status"], "rejected");
+}
+
+#[tokio::test]
+async fn coding_activity_metadata_is_projected_and_timeline_explains_state() {
+    let s = start_server().await;
+    let m = new_member_device(&s, "Alice", "alice", None, "dev").await;
+    let dev = m.device_id;
+    let repo_ev = repo_discovered(dev, 1, at(10), "repo_code", "lr_local", "mypulse");
+    let wt_ev = worktree_discovered(dev, 2, at(11), "repo_code", "ws_1", "feat/auth");
+    let meta_active = CodingSessionMeta {
+        tool: CodingTool::ClaudeCode,
+        native_session_id: Some("cc-native-1".into()),
+        activity_state: Some(CodingActivityState::Active),
+        state_evidence: Some(StateEvidence::Observed),
+        state_reason: Some("hook_prompt_submitted".into()),
+        confidence: Some(Confidence::High),
+        activity_source: Some("claude-code.hooks".into()),
+        tool_version: Some("2.1.358".into()),
+        is_worktree: Some(true),
+        recent_files_changed: Some(3),
+        activity_summary: Some(
+            "正在项目 mypulse 的 feat/auth 分支使用 Claude Code 开发（独立 worktree） · 最近修改了 3 个文件"
+                .into(),
+        ),
+        last_activity_at: Some(at(100)),
+    };
+    let mut payload = session_payload(
+        Some("Implement coding activity"),
+        None,
+        Some(SessionStatus::Active),
+    );
+    payload.source = EventSource::ClaudeCode;
+    payload.coding = Some(meta_active.clone());
+    payload.updated_at = Some(at(100));
+    let started = make_event(
+        dev,
+        3,
+        at(100),
+        EventSource::ClaudeCode,
+        ctx(Some("repo_code"), Some("ws_1"), Some("sess_code_1")),
+        EventBody::SessionStarted(payload),
+    );
+    let (status, body) = post_batch(&s, &m.token, &[repo_ev, wt_ev, started]).await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+
+    let (status, state) = get_json(&s, "/api/v1/mypulse/state", None).await;
+    assert_eq!(status, StatusCode::OK);
+    let session = state["sessions"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|x| x["session_id"] == "sess_code_1")
+        .expect("coding session in dashboard state");
+    assert_eq!(session["coding"]["tool"], "claude-code");
+    assert_eq!(session["coding"]["native_session_id"], "cc-native-1");
+    assert_eq!(session["coding"]["activity_state"], "active");
+    assert_eq!(session["coding"]["state_evidence"], "observed");
+    assert_eq!(session["coding"]["state_reason"], "hook_prompt_submitted");
+    assert_eq!(session["coding"]["confidence"], "high");
+    assert_eq!(session["coding"]["is_worktree"], true);
+    assert_eq!(session["coding"]["recent_files_changed"], 3);
+    assert_eq!(session["workspace_id"], "ws_1");
+
+    // Transition to inferred idle (e.g. local metadata observer) — the
+    // timeline explains the state and preserves observed/inferred distinction.
+    let meta_idle = CodingSessionMeta {
+        activity_state: Some(CodingActivityState::Idle),
+        state_evidence: Some(StateEvidence::Inferred),
+        state_reason: Some("registry_status_idle".into()),
+        confidence: Some(Confidence::Medium),
+        activity_source: Some("claude-code.session-registry".into()),
+        activity_summary: Some(
+            "Claude Code 会话空闲 · 项目 mypulse 的 feat/auth 分支（独立 worktree）".into(),
+        ),
+        last_activity_at: Some(at(120)),
+        ..meta_active.clone()
+    };
+    let mut update_payload = session_payload(None, None, Some(SessionStatus::Active));
+    update_payload.source = EventSource::ClaudeCode;
+    update_payload.coding = Some(meta_idle.clone());
+    update_payload.updated_at = Some(at(120));
+    let idle = make_event(
+        dev,
+        4,
+        at(120),
+        EventSource::ClaudeCode,
+        ctx(Some("repo_code"), Some("ws_1"), Some("sess_code_1")),
+        EventBody::SessionUpdated(update_payload),
+    );
+    let (_, body) = post_batch(&s, &m.token, &[idle]).await;
+    assert_eq!(body["results"][0]["status"], "accepted");
+
+    // A coding-only update with the same state (file-count refresh) must not
+    // add timeline noise.
+    let mut refresh_payload = session_payload(None, None, Some(SessionStatus::Active));
+    refresh_payload.source = EventSource::ClaudeCode;
+    refresh_payload.coding = Some(CodingSessionMeta {
+        recent_files_changed: Some(4),
+        activity_summary: Some(
+            "Claude Code 会话空闲 · 项目 mypulse 的 feat/auth 分支（独立 worktree） · 最近修改了 4 个文件".into(),
+        ),
+        ..meta_idle.clone()
+    });
+    refresh_payload.updated_at = Some(at(130));
+    let refresh = make_event(
+        dev,
+        5,
+        at(130),
+        EventSource::ClaudeCode,
+        ctx(Some("repo_code"), Some("ws_1"), Some("sess_code_1")),
+        EventBody::SessionUpdated(refresh_payload),
+    );
+    let (_, body) = post_batch(&s, &m.token, &[refresh]).await;
+    assert_eq!(body["results"][0]["status"], "accepted");
+
+    let (status, state) = get_json(&s, "/api/v1/mypulse/state", None).await;
+    assert_eq!(status, StatusCode::OK);
+    let session = state["sessions"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|x| x["session_id"] == "sess_code_1")
+        .unwrap();
+    assert_eq!(session["coding"]["activity_state"], "idle");
+    assert_eq!(session["coding"]["state_evidence"], "inferred");
+    assert_eq!(session["coding"]["recent_files_changed"], 4);
+
+    let (_, activity) = get_json(&s, "/api/v1/mypulse/activity", None).await;
+    let items = activity["items"].as_array().unwrap();
+    let start_item = items
+        .iter()
+        .find(|a| a["event_type"] == "session.started" && a["session_id"] == "sess_code_1")
+        .expect("coding session started item");
+    assert!(start_item["summary"]
+        .as_str()
+        .unwrap()
+        .starts_with("开始 AI 编码："));
+    assert_eq!(start_item["detail"]["coding"]["tool"], "claude-code");
+    let idle_items: Vec<_> = items
+        .iter()
+        .filter(|a| a["event_type"] == "session.updated" && a["session_id"] == "sess_code_1")
+        .collect();
+    assert_eq!(
+        idle_items.len(),
+        1,
+        "state transition yields one timeline entry"
+    );
+    assert!(idle_items[0]["summary"]
+        .as_str()
+        .unwrap()
+        .contains("会话空闲"));
+    assert_eq!(
+        idle_items[0]["detail"]["coding"]["state_evidence"],
+        "inferred"
+    );
 }

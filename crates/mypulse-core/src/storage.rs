@@ -8,7 +8,7 @@ use std::sync::Mutex;
 use anyhow::{bail, Context, Result};
 use chrono::{DateTime, Utc};
 use mypulse_protocol::events::{ActivityEvent, EventSource, EventType, SessionStatus};
-use mypulse_protocol::models::{TestStatus, WorkSession, WorktreeSnapshot};
+use mypulse_protocol::models::{CodingSessionMeta, TestStatus, WorkSession, WorktreeSnapshot};
 use rusqlite::{params, Connection, OptionalExtension, Row};
 use uuid::Uuid;
 
@@ -115,6 +115,8 @@ pub struct SessionRow {
     pub related_issue: Option<String>,
     pub related_pr: Option<String>,
     pub test_status: Option<TestStatus>,
+    /// Additive AI coding activity metadata (None for human/CLI sessions).
+    pub coding: Option<CodingSessionMeta>,
     pub started_at: DateTime<Utc>,
     pub updated_at: DateTime<Utc>,
     pub ended_at: Option<DateTime<Utc>>,
@@ -139,6 +141,7 @@ impl SessionRow {
             related_issue: self.related_issue.clone(),
             related_pr: self.related_pr.clone(),
             test_status: self.test_status.clone(),
+            coding: self.coding.clone(),
             started_at: self.started_at,
             updated_at: self.updated_at,
             ended_at: self.ended_at,
@@ -279,9 +282,15 @@ CREATE TABLE IF NOT EXISTS sessions (
     updated_at TEXT NOT NULL,
     ended_at TEXT,
     last_reported_at TEXT NOT NULL,
-    agent_key TEXT
+    agent_key TEXT,
+    coding_json TEXT
 );
 CREATE INDEX IF NOT EXISTS idx_sessions_agent ON sessions(agent_key);
+CREATE TABLE IF NOT EXISTS coding_projects (
+    local_repository_id TEXT PRIMARY KEY,
+    enabled INTEGER NOT NULL DEFAULT 1,
+    updated_at TEXT NOT NULL
+);
 CREATE TABLE IF NOT EXISTS outbox (
     id INTEGER PRIMARY KEY AUTOINCREMENT,
     event_id TEXT NOT NULL UNIQUE,
@@ -320,6 +329,14 @@ impl Store {
         conn.pragma_update(None, "synchronous", "NORMAL")?;
         conn.pragma_update(None, "busy_timeout", 5000)?;
         conn.execute_batch(SCHEMA_V1)?;
+        // Additive migration for databases created before coding activity
+        // metadata existed (old rows simply have NULL coding_json).
+        let has_coding: bool = conn
+            .prepare("SELECT 1 FROM pragma_table_info('sessions') WHERE name='coding_json'")?
+            .exists([])?;
+        if !has_coding {
+            conn.execute_batch("ALTER TABLE sessions ADD COLUMN coding_json TEXT;")?;
+        }
         let _ = restrict_file(path);
         Ok(Store {
             conn: Mutex::new(conn),
@@ -1074,8 +1091,8 @@ impl Store {
         let conn = self.lock();
         conn.execute(
             "INSERT INTO sessions(session_id, workspace_id, local_repository_id, repository_id, source, objective, current_step, status,
-                latest_summary, blockers_json, related_issue, related_pr, test_status_json, started_at, updated_at, ended_at, last_reported_at, agent_key)
-             VALUES(?1,?2,?3,?4,?5,?6,?7,?8,?9,?10,?11,?12,?13,?14,?15,?16,?17,?18)
+                latest_summary, blockers_json, related_issue, related_pr, test_status_json, started_at, updated_at, ended_at, last_reported_at, agent_key, coding_json)
+             VALUES(?1,?2,?3,?4,?5,?6,?7,?8,?9,?10,?11,?12,?13,?14,?15,?16,?17,?18,?19)
              ON CONFLICT(session_id) DO UPDATE SET
                workspace_id=excluded.workspace_id,
                local_repository_id=excluded.local_repository_id,
@@ -1093,7 +1110,8 @@ impl Store {
                updated_at=excluded.updated_at,
                ended_at=excluded.ended_at,
                last_reported_at=excluded.last_reported_at,
-               agent_key=excluded.agent_key",
+               agent_key=excluded.agent_key,
+               coding_json=excluded.coding_json",
             params![
                 s.session_id,
                 s.workspace_id,
@@ -1113,6 +1131,7 @@ impl Store {
                 s.ended_at.map(fmt_ts),
                 fmt_ts(s.last_reported_at),
                 s.agent_key,
+                s.coding.as_ref().map(serde_json::to_string).transpose()?,
             ],
         )?;
         Ok(())
@@ -1170,6 +1189,64 @@ impl Store {
             .optional()?)
     }
 
+    /// Find the most recent session bound to a coding-tool agent key,
+    /// regardless of whether it is still open. Used to resume a native coding
+    /// session without creating a duplicate MyPulse session.
+    pub fn find_session_by_agent_key(&self, agent_key: &str) -> Result<Option<SessionRow>> {
+        let conn = self.lock();
+        Ok(conn
+            .query_row(
+                &format!("{SESSION_SELECT} WHERE agent_key=?1 ORDER BY started_at DESC LIMIT 1"),
+                params![agent_key],
+                row_to_session,
+            )
+            .optional()?)
+    }
+
+    /// Per-project coding-activity collection switch (default: enabled).
+    ///
+    /// Keyed by the stable `local_repository_id` (clone identity) rather than
+    /// the logical `repository_id`, so the switch survives remote identity
+    /// migrations where only `repository_id` changes.
+    pub fn coding_project_enabled(&self, local_repository_id: &str) -> Result<bool> {
+        let conn = self.lock();
+        let v: Option<i64> = conn
+            .query_row(
+                "SELECT enabled FROM coding_projects WHERE local_repository_id=?1",
+                params![local_repository_id],
+                |r| r.get(0),
+            )
+            .optional()?;
+        Ok(v.map(|x| x != 0).unwrap_or(true))
+    }
+
+    pub fn set_coding_project_enabled(
+        &self,
+        local_repository_id: &str,
+        enabled: bool,
+    ) -> Result<()> {
+        let conn = self.lock();
+        conn.execute(
+            "INSERT INTO coding_projects(local_repository_id, enabled, updated_at) VALUES(?1,?2,?3)
+             ON CONFLICT(local_repository_id) DO UPDATE SET enabled=excluded.enabled, updated_at=excluded.updated_at",
+            params![local_repository_id, enabled as i64, fmt_ts(Utc::now())],
+        )?;
+        Ok(())
+    }
+
+    pub fn list_coding_project_controls(&self) -> Result<Vec<(String, bool)>> {
+        let conn = self.lock();
+        let mut stmt = conn.prepare(
+            "SELECT local_repository_id, enabled FROM coding_projects ORDER BY local_repository_id",
+        )?;
+        let rows = stmt
+            .query_map([], |r| {
+                Ok((r.get::<_, String>(0)?, r.get::<_, i64>(1)? != 0))
+            })?
+            .collect::<std::result::Result<Vec<_>, _>>()?;
+        Ok(rows)
+    }
+
     pub fn latest_open_session(&self) -> Result<Option<SessionRow>> {
         let conn = self.lock();
         Ok(conn
@@ -1187,7 +1264,7 @@ const WORKSPACE_SELECT: &str = "SELECT workspace_id, local_repository_id, reposi
     has_uncommitted_changes, changed_files_json, last_activity_at, discovered_at, updated_at, removed_at FROM workspaces";
 
 const SESSION_SELECT: &str = "SELECT session_id, workspace_id, local_repository_id, repository_id, source, objective, current_step, status, \
-    latest_summary, blockers_json, related_issue, related_pr, test_status_json, started_at, updated_at, ended_at, last_reported_at, agent_key FROM sessions";
+    latest_summary, blockers_json, related_issue, related_pr, test_status_json, started_at, updated_at, ended_at, last_reported_at, agent_key, coding_json FROM sessions";
 
 fn row_to_repository(r: &Row<'_>) -> rusqlite::Result<RepositoryRow> {
     let first: String = r.get(9)?;
@@ -1256,6 +1333,7 @@ fn row_to_session(r: &Row<'_>) -> rusqlite::Result<SessionRow> {
     let ended: Option<String> = r.get(15)?;
     let reported: String = r.get(16)?;
     let status: String = r.get(7)?;
+    let coding_json: Option<String> = r.get(18)?;
     Ok(SessionRow {
         session_id: r.get(0)?,
         workspace_id: r.get(1)?,
@@ -1270,6 +1348,7 @@ fn row_to_session(r: &Row<'_>) -> rusqlite::Result<SessionRow> {
         related_issue: r.get(10)?,
         related_pr: r.get(11)?,
         test_status,
+        coding: coding_json.and_then(|j| serde_json::from_str::<CodingSessionMeta>(&j).ok()),
         started_at: parse_ts(&started),
         updated_at: parse_ts(&updated),
         ended_at: ended.map(|s| parse_ts(&s)),
@@ -1410,6 +1489,7 @@ mod tests {
                 blockers: Some(vec!["waiting".into()]),
                 related_issue: None,
                 related_pr: None,
+                coding: None,
                 updated_at: None,
                 ended_at: None,
             }),
@@ -1432,6 +1512,7 @@ mod tests {
                 blockers: Some(vec!["still".into()]),
                 related_issue: None,
                 related_pr: None,
+                coding: None,
                 updated_at: None,
                 ended_at: None,
             }),
@@ -1486,6 +1567,7 @@ mod tests {
                 blockers: None,
                 related_issue: None,
                 related_pr: None,
+                coding: None,
                 updated_at: None,
                 ended_at: None,
             }),
@@ -1586,6 +1668,7 @@ mod tests {
                 summary: None,
                 reported_at: now,
             }),
+            coding: None,
             started_at: now,
             updated_at: now,
             ended_at: None,

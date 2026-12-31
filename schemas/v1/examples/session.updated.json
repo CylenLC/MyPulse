@@ -5,6 +5,20 @@
   "local_repository_id": "lr_4f1c2a9b",
   "occurred_at": "2026-12-30T12:00:13Z",
   "payload": {
+    "coding": {
+      "activity_source": "claude-code.hooks",
+      "activity_state": "active",
+      "activity_summary": "正在项目 MyPulse 的 feat/example 分支使用 Claude Code 开发（独立 worktree） · 最近修改了 5 个文件",
+      "confidence": "high",
+      "is_worktree": true,
+      "last_activity_at": "2026-12-30T12:00:00Z",
+      "native_session_id": "cc-example-1",
+      "recent_files_changed": 5,
+      "state_evidence": "observed",
+      "state_reason": "hook_prompt_submitted",
+      "tool": "claude-code",
+      "tool_version": "2.1.358"
+    },
     "current_step": "Implement storage API",
     "source": "claude-code",
     "status": "active",

@@ -3,6 +3,156 @@
   "$schema": "http://json-schema.org/draft-07/schema#",
   "additionalProperties": false,
   "definitions": {
+    "CodingActivityState": {
+      "description": "Coarse state of an AI coding tool session. Deliberately separate from the MyPulse work-session lifecycle (`WorkSession.status`).",
+      "oneOf": [
+        {
+          "description": "Recent observable work activity exists.",
+          "enum": [
+            "active"
+          ],
+          "type": "string"
+        },
+        {
+          "description": "The session exists but has had no recent activity.",
+          "enum": [
+            "idle"
+          ],
+          "type": "string"
+        },
+        {
+          "description": "There is explicit evidence that the session ended.",
+          "enum": [
+            "completed"
+          ],
+          "type": "string"
+        },
+        {
+          "description": "The state cannot be determined reliably.",
+          "enum": [
+            "unknown"
+          ],
+          "type": "string"
+        }
+      ]
+    },
+    "CodingSessionMeta": {
+      "description": "Privacy-preserving metadata about an AI coding activity session. Only metadata is represented here: no prompts, messages, source code, diffs, command lines, environment variables or absolute paths.",
+      "properties": {
+        "activity_source": {
+          "description": "Provider channel that produced the observation, e.g. `claude-code.hooks`, `claude-code.session-registry`, `codex.hooks`, `codex.rollout-metadata`.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "activity_state": {
+          "anyOf": [
+            {
+              "$ref": "#/definitions/CodingActivityState"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "activity_summary": {
+          "description": "Deterministic, rule-generated activity description. Never an LLM summary and never derived from prompts or source code.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "confidence": {
+          "anyOf": [
+            {
+              "$ref": "#/definitions/Confidence"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "is_worktree": {
+          "description": "Whether the session runs in a linked worktree (`false` = main worktree).",
+          "type": [
+            "boolean",
+            "null"
+          ]
+        },
+        "last_activity_at": {
+          "description": "Last observed activity time of the coding session.",
+          "format": "date-time",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "native_session_id": {
+          "description": "Identifier assigned by the coding tool itself (Claude Code session id or Codex thread id). Opaque; never a prompt or title.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "recent_files_changed": {
+          "description": "Number of files currently modified/staged/untracked in the associated worktree (from the existing Git watcher). Counts only, never paths.",
+          "format": "uint32",
+          "minimum": 0.0,
+          "type": [
+            "integer",
+            "null"
+          ]
+        },
+        "state_evidence": {
+          "anyOf": [
+            {
+              "$ref": "#/definitions/StateEvidence"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "state_reason": {
+          "description": "Short machine-readable reason for the current state, e.g. `hook_prompt_submitted`, `hook_turn_stopped`, `hook_session_end`, `process_exited`, `inactivity_timeout`.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "tool": {
+          "$ref": "#/definitions/CodingTool"
+        },
+        "tool_version": {
+          "description": "Version of the observed coding tool, only when the tool itself reported it (hook payload, session registry or rollout metadata).",
+          "type": [
+            "string",
+            "null"
+          ]
+        }
+      },
+      "required": [
+        "tool"
+      ],
+      "type": "object"
+    },
+    "CodingTool": {
+      "description": "AI coding tool that produced a coding session.\n\nAdded as an additive, optional extension on session payloads/snapshots in protocol v1. Older clients and servers ignore the `coding` object.",
+      "enum": [
+        "claude-code",
+        "codex"
+      ],
+      "type": "string"
+    },
+    "Confidence": {
+      "enum": [
+        "high",
+        "medium",
+        "low"
+      ],
+      "type": "string"
+    },
     "EventSource": {
       "description": "Origin of an event. Distinct values let the dashboard label whether data was automatically observed, actively reported, or received from GitHub.",
       "enum": [
@@ -40,6 +190,14 @@
           "type": "string"
         }
       ]
+    },
+    "StateEvidence": {
+      "description": "How a state was obtained: directly reported by the tool (`observed`) or derived from local metadata, process state or time windows (`inferred`).",
+      "enum": [
+        "observed",
+        "inferred"
+      ],
+      "type": "string"
     }
   },
   "properties": {
@@ -78,6 +236,17 @@
             "array",
             "null"
           ]
+        },
+        "coding": {
+          "anyOf": [
+            {
+              "$ref": "#/definitions/CodingSessionMeta"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "Additive AI coding activity metadata (optional; absent on all events produced by older clients)."
         },
         "current_step": {
           "type": [

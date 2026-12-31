@@ -188,6 +188,52 @@ Core entities and read models are defined in
 
 核心实体与读模型定义在 `crates/mypulse-protocol/src/models.rs`，并导出到 `schemas/v1/models.schema.json`，包括：`Member`、`Device`、`Repository`、`LocalRepository`（仅本地）、`Worktree`/`WorkspaceState`、`WorkSession`、`ActivityItem`、`OverlapItem`、`DashboardState`、`StreamUpdate`。
 
+## AI coding activity metadata (additive v1 extension) / AI 编程活动元数据（v1 兼容新增）
+
+Session payloads (`session.started/updated/completed/blocked`) and `WorkSession`
+read models may carry an optional `coding` object. It is absent for
+human/CLI-only sessions and is ignored by older parsers (additive, no new event
+type on this branch; `schema_version` stays `1`):
+
+```json
+"coding": {
+  "tool": "claude-code",
+  "native_session_id": "cc-example-1",
+  "activity_state": "active",
+  "state_evidence": "observed",
+  "state_reason": "hook_prompt_submitted",
+  "confidence": "high",
+  "activity_source": "claude-code.hooks",
+  "tool_version": "2.1.358",
+  "is_worktree": true,
+  "recent_files_changed": 5,
+  "activity_summary": "正在项目 MyPulse 的 feat/example 分支使用 Claude Code 开发（独立 worktree） · 最近修改了 5 个文件",
+  "last_activity_at": "2026-12-30T12:00:00Z"
+}
+```
+
+| Field | Values / meaning |
+|---|---|
+| `tool` | `claude-code` \| `codex` |
+| `native_session_id?` | Tool-native session/thread id (opaque UUID) |
+| `activity_state?` | `active` \| `idle` \| `completed` \| `unknown` — AI tool state, separate from `status` |
+| `state_evidence?` | `observed` (directly reported by the tool) \| `inferred` (local metadata / process state / time window) |
+| `state_reason?` | Short machine-readable reason (`hook_prompt_submitted`, `hook_turn_stopped`, `hook_session_end`, `process_exited`, `inactivity_timeout`, …) |
+| `confidence?` | `high` \| `medium` \| `low` |
+| `activity_source?` | `claude-code.hooks`, `claude-code.session-registry`, `codex.hooks`, `codex.notify`, `codex.rollout-metadata` |
+| `tool_version?` | Only when reported by the tool itself |
+| `is_worktree?` | `true` = linked worktree, `false` = main worktree |
+| `recent_files_changed?` | Changed-file count from the existing Git watcher (counts only, no paths) |
+| `activity_summary?` | Deterministic rule-based text; scrubbed and gated by `privacy.share_summaries` |
+| `last_activity_at?` | Last observed coding-session activity |
+
+Privacy: no prompts, conversation text, source code, diffs, command lines,
+environment variables, credentials or absolute paths are represented here.
+`completed` is never inferred; inferred ends use `activity_state=unknown` with
+session `status=stale`. See [docs/coding-activity.md](coding-activity.md).
+
+会话负载与 `WorkSession` 可携带可选 `coding` 对象（人类/CLI 会话省略）。这是 v1 内的兼容新增（本分支不新增事件类型，`schema_version` 仍为 1）；旧解析器忽略该字段。`activity_state` 与工作会话生命周期 `status` 相互独立；`observed` 表示工具直接上报，`inferred` 表示由本地元数据/进程状态/时间窗口推断；`completed` 绝不会被推断，推断结束使用 `activity_state=unknown` 且会话 `status=stale`。字段不包含提示词、对话、源码、diff、命令、环境变量、凭据或绝对路径。
+
 ## Versioning / 版本演进
 
 v1 is frozen. Compatible additions (new optional payload fields, new source

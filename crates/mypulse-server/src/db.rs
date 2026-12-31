@@ -277,6 +277,11 @@ CREATE INDEX idx_summaries_repo ON summaries(repository_id, occurred_us);
 CREATE INDEX idx_summaries_member ON summaries(member_id, occurred_us);
 "#;
 
+/// v5: additive AI coding activity metadata on sessions (JSON, nullable).
+const MIGRATION_V5: &str = r#"
+ALTER TABLE sessions ADD COLUMN coding_json TEXT;
+"#;
+
 impl Db {
     pub fn open(path: &Path) -> Result<Db> {
         if let Some(parent) = path.parent() {
@@ -316,11 +321,12 @@ fn migrate(conn: &mut Connection) -> Result<()> {
             |r| r.get(0),
         )
         .unwrap_or(0);
-    let migrations: [(i64, &str); 4] = [
+    let migrations: [(i64, &str); 5] = [
         (1, MIGRATION_V1),
         (2, MIGRATION_V2),
         (3, MIGRATION_V3),
         (4, MIGRATION_V4),
+        (5, MIGRATION_V5),
     ];
     for (version, sql) in migrations {
         if current >= version {
@@ -369,7 +375,7 @@ mod tests {
                 r.get(0)
             })
             .unwrap();
-        assert_eq!(version, 4);
+        assert_eq!(version, 5);
         let cols: Vec<String> = conn
             .prepare("SELECT name FROM pragma_table_info('repositories')")
             .unwrap()
@@ -438,7 +444,7 @@ mod tests {
                     r.get(0)
                 })
                 .unwrap();
-            assert_eq!(version, 4);
+            assert_eq!(version, 5);
             let rows: Vec<(String, Option<String>, String)> = conn
                 .prepare("SELECT repository_id, owner_member_id, visibility FROM repositories ORDER BY repository_id")
                 .unwrap()
@@ -461,7 +467,7 @@ mod tests {
             .lock()
             .query_row("SELECT COUNT(*) FROM schema_migrations", [], |r| r.get(0))
             .unwrap();
-        assert_eq!(versions, 4);
+        assert_eq!(versions, 5);
         drop(db);
         let _ = std::fs::remove_file(path);
     }

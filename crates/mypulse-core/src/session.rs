@@ -285,6 +285,7 @@ pub async fn start(rt: &WorkspaceRuntime, req: StartRequest) -> Result<SessionOu
                     },
                     related_issue: issue.clone(),
                     related_pr: pr.clone(),
+                    coding: None,
                     updated_at: Some(now),
                     ended_at: None,
                 };
@@ -326,6 +327,7 @@ pub async fn start(rt: &WorkspaceRuntime, req: StartRequest) -> Result<SessionOu
         related_issue: issue.clone(),
         related_pr: pr.clone(),
         test_status: None,
+        coding: None,
         started_at: now,
         updated_at: now,
         ended_at: None,
@@ -345,6 +347,7 @@ pub async fn start(rt: &WorkspaceRuntime, req: StartRequest) -> Result<SessionOu
         blockers: None,
         related_issue: issue,
         related_pr: pr,
+        coding: None,
         updated_at: Some(now),
         ended_at: None,
     };
@@ -416,6 +419,7 @@ pub async fn update(rt: &WorkspaceRuntime, req: UpdateRequest) -> Result<Session
             blockers: if was_blocked { Some(Vec::new()) } else { None },
             related_issue: issue,
             related_pr: pr,
+            coding: None,
             updated_at: Some(now),
             ended_at: None,
         };
@@ -467,6 +471,7 @@ pub async fn block(rt: &WorkspaceRuntime, req: BlockRequest) -> Result<SessionOu
         blockers: Some(session.blockers.clone()),
         related_issue: None,
         related_pr: None,
+        coding: None,
         updated_at: Some(now),
         ended_at: None,
     };
@@ -502,6 +507,16 @@ pub async fn finish(rt: &WorkspaceRuntime, req: FinishRequest) -> Result<Session
     session.ended_at = Some(now);
     session.updated_at = now;
     session.last_reported_at = now;
+    // A manual finish of an AI coding session is explicit end evidence.
+    if let Some(c) = session.coding.as_mut() {
+        c.activity_state = Some(mypulse_protocol::models::CodingActivityState::Completed);
+        c.state_evidence = Some(mypulse_protocol::models::StateEvidence::Observed);
+        c.state_reason = Some("manual_finish".to_string());
+        c.confidence = Some(mypulse_protocol::models::Confidence::High);
+        c.activity_source = Some("session-cli.manual".to_string());
+        c.last_activity_at = Some(now);
+    }
+    let coding = session.coding.clone();
     rt.store.save_session(&session)?;
     let payload = SessionPayload {
         source: parse_source(&session.source),
@@ -512,6 +527,7 @@ pub async fn finish(rt: &WorkspaceRuntime, req: FinishRequest) -> Result<Session
         blockers: None,
         related_issue: None,
         related_pr: None,
+        coding,
         updated_at: Some(now),
         ended_at: Some(now),
     };
@@ -530,8 +546,8 @@ pub async fn finish(rt: &WorkspaceRuntime, req: FinishRequest) -> Result<Session
 }
 
 enum TestTarget {
-    Session(SessionRow),
-    Workspace(Option<crate::storage::WorkspaceRow>),
+    Session(Box<SessionRow>),
+    Workspace(Option<Box<crate::storage::WorkspaceRow>>),
 }
 
 async fn resolve_test_target(
@@ -541,14 +557,14 @@ async fn resolve_test_target(
     cwd: Option<&Path>,
 ) -> Result<TestTarget> {
     if let Some(s) = resolve_open_session(rt, session, agent_key, cwd).await? {
-        return Ok(TestTarget::Session(s));
+        return Ok(TestTarget::Session(Box::new(s)));
     }
     if let Some(needle) = session {
         // Explicit session id that may already be finished.
         let s = resolve_by_id(rt, needle)?;
-        return Ok(TestTarget::Session(s));
+        return Ok(TestTarget::Session(Box::new(s)));
     }
-    let ws = resolve_workspace(rt, cwd, None).await;
+    let ws = resolve_workspace(rt, cwd, None).await.map(Box::new);
     Ok(TestTarget::Workspace(ws))
 }
 
@@ -584,7 +600,7 @@ pub async fn test_started(rt: &WorkspaceRuntime, req: TestStartRequest) -> Resul
         .emit(EventSource::TestReporter, test_ctx(&target), body)?
         .is_some();
     let session = match target {
-        TestTarget::Session(s) => Some(s),
+        TestTarget::Session(s) => Some(*s),
         _ => None,
     };
     Ok(SessionOutcome {
@@ -625,7 +641,7 @@ pub async fn test_completed(
     };
     let mut session_row = None;
     if let TestTarget::Session(s) = &target {
-        let mut s = s.clone();
+        let mut s = (**s).clone();
         s.test_status = Some(status.clone());
         s.updated_at = now;
         s.last_reported_at = now;
@@ -693,6 +709,11 @@ pub fn expire_stale_sessions(rt: &WorkspaceRuntime, now: DateTime<Utc>) -> Resul
         if !status.is_open() {
             continue;
         }
+        // AI coding sessions have their own evidence-based state machine
+        // (hooks + observers + inactivity windows); never expire them here.
+        if s.coding.is_some() {
+            continue;
+        }
         if now - s.last_reported_at < threshold {
             continue;
         }
@@ -709,6 +730,7 @@ pub fn expire_stale_sessions(rt: &WorkspaceRuntime, now: DateTime<Utc>) -> Resul
             blockers: None,
             related_issue: None,
             related_pr: None,
+            coding: None,
             updated_at: Some(now),
             ended_at: Some(now),
         };

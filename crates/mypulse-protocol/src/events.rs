@@ -5,7 +5,7 @@ use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 use uuid::Uuid;
 
-use crate::models::DeviceDescriptor;
+use crate::models::{CodingSessionMeta, DeviceDescriptor};
 use crate::{ProtocolError, MAX_PAYLOAD_BYTES, SCHEMA_VERSION};
 
 /// Origin of an event. Distinct values let the dashboard label whether data was
@@ -378,6 +378,10 @@ pub struct SessionPayload {
     pub related_issue: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub related_pr: Option<String>,
+    /// Additive AI coding activity metadata (optional; absent on all events
+    /// produced by older clients).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub coding: Option<CodingSessionMeta>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub updated_at: Option<DateTime<Utc>>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -781,6 +785,77 @@ mod tests {
             event.validate(),
             Err(ProtocolError::InvalidField("event_id"))
         );
+    }
+
+    #[test]
+    fn session_payload_coding_extension_is_backward_compatible() {
+        use crate::models::*;
+        // An event produced by an older client (no `coding` field) still parses.
+        let legacy = serde_json::json!({
+            "schema_version": 1,
+            "event_id": "01900000-0000-7000-8000-000000000001",
+            "device_id": "01900000-0000-7000-8000-0000000000aa",
+            "session_id": "sess_1",
+            "sequence": 1,
+            "occurred_at": "2026-12-30T12:00:00Z",
+            "source": "claude-code",
+            "event_type": "session.updated",
+            "payload": {"source": "claude-code", "status": "active"}
+        });
+        let event = parse_event(legacy).unwrap();
+        match event.body {
+            EventBody::SessionUpdated(p) => assert!(p.coding.is_none()),
+            other => panic!("unexpected {other:?}"),
+        }
+        // A new event carrying the additive coding metadata round-trips and
+        // keeps the exact wire event type/schema version.
+        let meta = CodingSessionMeta {
+            tool: CodingTool::ClaudeCode,
+            native_session_id: Some("cc-1".into()),
+            activity_state: Some(CodingActivityState::Idle),
+            state_evidence: Some(StateEvidence::Observed),
+            state_reason: Some("hook_turn_stopped".into()),
+            confidence: Some(Confidence::High),
+            activity_source: Some("claude-code.hooks".into()),
+            tool_version: Some("2.1.358".into()),
+            is_worktree: Some(true),
+            recent_files_changed: Some(2),
+            activity_summary: Some("Codex/Claude summary".into()),
+            last_activity_at: Some(Utc::now()),
+        };
+        let mut event = sample_workspace_event();
+        event.body = EventBody::SessionUpdated(SessionPayload {
+            source: EventSource::ClaudeCode,
+            objective: None,
+            current_step: None,
+            status: Some(SessionStatus::Active),
+            latest_summary: None,
+            blockers: None,
+            related_issue: None,
+            related_pr: None,
+            coding: Some(meta.clone()),
+            updated_at: None,
+            ended_at: None,
+        });
+        event.session_id = Some("sess_1".into());
+        let wire = serde_json::to_value(&event).unwrap();
+        assert_eq!(wire["event_type"], "session.updated");
+        assert_eq!(wire["payload"]["coding"]["tool"], "claude-code");
+        assert_eq!(wire["payload"]["coding"]["activity_state"], "idle");
+        assert_eq!(wire["payload"]["coding"]["state_evidence"], "observed");
+        event.validate().unwrap();
+        let back: ActivityEvent = serde_json::from_value(wire).unwrap();
+        assert_eq!(back, event);
+        // Old work-session snapshots without coding still parse.
+        let ws: crate::models::WorkSession = serde_json::from_value(serde_json::json!({
+            "session_id": "s",
+            "source": "claude-code",
+            "status": "active",
+            "started_at": "2026-12-30T12:00:00Z",
+            "updated_at": "2026-12-30T12:00:00Z"
+        }))
+        .unwrap();
+        assert!(ws.coding.is_none());
     }
 
     #[test]

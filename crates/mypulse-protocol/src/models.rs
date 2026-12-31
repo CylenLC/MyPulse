@@ -7,6 +7,159 @@ use serde::{Deserialize, Serialize};
 
 use crate::events::{EventSource, SessionStatus, TestOutcome};
 
+/// AI coding tool that produced a coding session.
+///
+/// Added as an additive, optional extension on session payloads/snapshots in
+/// protocol v1. Older clients and servers ignore the `coding` object.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "kebab-case")]
+pub enum CodingTool {
+    ClaudeCode,
+    Codex,
+}
+
+impl CodingTool {
+    pub fn as_str(&self) -> &'static str {
+        match self {
+            CodingTool::ClaudeCode => "claude-code",
+            CodingTool::Codex => "codex",
+        }
+    }
+
+    pub fn display_name(&self) -> &'static str {
+        match self {
+            CodingTool::ClaudeCode => "Claude Code",
+            CodingTool::Codex => "Codex",
+        }
+    }
+
+    pub fn parse(value: &str) -> Option<CodingTool> {
+        match value {
+            "claude-code" => Some(CodingTool::ClaudeCode),
+            "codex" => Some(CodingTool::Codex),
+            _ => None,
+        }
+    }
+}
+
+/// Coarse state of an AI coding tool session. Deliberately separate from the
+/// MyPulse work-session lifecycle (`WorkSession.status`).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "snake_case")]
+pub enum CodingActivityState {
+    /// Recent observable work activity exists.
+    Active,
+    /// The session exists but has had no recent activity.
+    Idle,
+    /// There is explicit evidence that the session ended.
+    Completed,
+    /// The state cannot be determined reliably.
+    Unknown,
+}
+
+impl CodingActivityState {
+    pub fn as_str(&self) -> &'static str {
+        match self {
+            CodingActivityState::Active => "active",
+            CodingActivityState::Idle => "idle",
+            CodingActivityState::Completed => "completed",
+            CodingActivityState::Unknown => "unknown",
+        }
+    }
+
+    pub fn parse(value: &str) -> Option<Self> {
+        match value {
+            "active" => Some(CodingActivityState::Active),
+            "idle" => Some(CodingActivityState::Idle),
+            "completed" => Some(CodingActivityState::Completed),
+            "unknown" => Some(CodingActivityState::Unknown),
+            _ => None,
+        }
+    }
+}
+
+/// How a state was obtained: directly reported by the tool (`observed`) or
+/// derived from local metadata, process state or time windows (`inferred`).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "snake_case")]
+pub enum StateEvidence {
+    Observed,
+    Inferred,
+}
+
+impl StateEvidence {
+    pub fn as_str(&self) -> &'static str {
+        match self {
+            StateEvidence::Observed => "observed",
+            StateEvidence::Inferred => "inferred",
+        }
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "snake_case")]
+pub enum Confidence {
+    High,
+    Medium,
+    Low,
+}
+
+impl Confidence {
+    pub fn as_str(&self) -> &'static str {
+        match self {
+            Confidence::High => "high",
+            Confidence::Medium => "medium",
+            Confidence::Low => "low",
+        }
+    }
+}
+
+/// Privacy-preserving metadata about an AI coding activity session. Only
+/// metadata is represented here: no prompts, messages, source code, diffs,
+/// command lines, environment variables or absolute paths.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, JsonSchema)]
+pub struct CodingSessionMeta {
+    pub tool: CodingTool,
+    /// Identifier assigned by the coding tool itself (Claude Code session id
+    /// or Codex thread id). Opaque; never a prompt or title.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub native_session_id: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub activity_state: Option<CodingActivityState>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub state_evidence: Option<StateEvidence>,
+    /// Short machine-readable reason for the current state, e.g.
+    /// `hook_prompt_submitted`, `hook_turn_stopped`, `hook_session_end`,
+    /// `process_exited`, `inactivity_timeout`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub state_reason: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub confidence: Option<Confidence>,
+    /// Provider channel that produced the observation, e.g.
+    /// `claude-code.hooks`, `claude-code.session-registry`, `codex.hooks`,
+    /// `codex.rollout-metadata`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub activity_source: Option<String>,
+    /// Version of the observed coding tool, only when the tool itself reported
+    /// it (hook payload, session registry or rollout metadata).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub tool_version: Option<String>,
+    /// Whether the session runs in a linked worktree (`false` = main worktree).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub is_worktree: Option<bool>,
+    /// Number of files currently modified/staged/untracked in the associated
+    /// worktree (from the existing Git watcher). Counts only, never paths.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub recent_files_changed: Option<u32>,
+    /// Deterministic, rule-generated activity description. Never an LLM
+    /// summary and never derived from prompts or source code.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub activity_summary: Option<String>,
+    /// Last observed activity time of the coding session.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub last_activity_at: Option<DateTime<Utc>>,
+}
+
 /// Member as exposed by the server API. `github_login` links GitHub activity.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, JsonSchema)]
 pub struct MemberView {
@@ -231,6 +384,9 @@ pub struct WorkSession {
     pub related_pr: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub test_status: Option<TestStatus>,
+    /// Additive AI coding activity metadata (absent for human/CLI sessions).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub coding: Option<CodingSessionMeta>,
     pub started_at: DateTime<Utc>,
     pub updated_at: DateTime<Utc>,
     #[serde(default, skip_serializing_if = "Option::is_none")]

@@ -94,6 +94,21 @@ enum Command {
     },
     /// Translate a coding-agent hook payload (stdin or JSON argument)
     Hook(HookArgs),
+    /// Show or toggle AI coding activity providers (Claude Code, Codex, git/files)
+    Providers {
+        #[command(subcommand)]
+        cmd: Option<ProvidersCmd>,
+    },
+    /// Inspect coding-activity collection status and per-project controls
+    Coding {
+        #[command(subcommand)]
+        cmd: Option<CodingCmd>,
+    },
+    /// Install, inspect or uninstall Claude Code / Codex hooks explicitly
+    Hooks {
+        #[command(subcommand)]
+        cmd: HooksCmd,
+    },
     /// Manage AI progress summaries (status, enable, disable, set-key, clear-key)
     Ai {
         #[command(subcommand)]
@@ -324,6 +339,69 @@ enum TestCmd {
         duration_ms: Option<u64>,
         #[arg(long)]
         summary: Option<String>,
+    },
+}
+
+#[derive(Debug, Subcommand)]
+enum ProvidersCmd {
+    /// List providers, hook status and enabled/disabled state (default)
+    List,
+    /// Enable a provider without restarting the daemon
+    Enable {
+        /// Provider: claude-code, codex or git-files
+        provider: String,
+    },
+    /// Disable a provider independently (stops collection immediately)
+    Disable {
+        /// Provider: claude-code, codex or git-files
+        provider: String,
+    },
+}
+
+#[derive(Debug, Subcommand)]
+enum CodingCmd {
+    /// Show coding-activity status, providers, hooks and observer diagnostics (default)
+    Status,
+    /// List known projects and their per-project coding collection switch
+    Projects,
+    /// Enable or disable coding-activity collection for one project
+    Project {
+        /// Repository name, id or local path
+        repo: String,
+        /// Collect coding activity for this project
+        #[arg(long)]
+        enable: bool,
+        /// Stop collecting coding activity for this project
+        #[arg(long)]
+        disable: bool,
+    },
+    /// Show or edit collection ignore rules (`project:<glob>`, `branch:<glob>`, or bare glob)
+    Ignore {
+        /// Add an ignore rule
+        #[arg(long)]
+        add: Option<String>,
+        /// Remove an ignore rule
+        #[arg(long)]
+        remove: Option<String>,
+        /// Clear all ignore rules
+        #[arg(long)]
+        clear: bool,
+    },
+}
+
+#[derive(Debug, Subcommand)]
+enum HooksCmd {
+    /// Show whether MyPulse hooks are installed (never modifies files)
+    Status,
+    /// Merge MyPulse hooks into the user's Claude Code or Codex config explicitly
+    Install {
+        /// Tool: claude-code or codex
+        adapter: String,
+    },
+    /// Remove only MyPulse-managed hooks, preserving all other config
+    Uninstall {
+        /// Tool: claude-code or codex
+        adapter: String,
     },
 }
 
@@ -1397,16 +1475,24 @@ async fn cmd_hook(paths: &AppPaths, args: HookArgs, json_out: bool) -> Result<()
         for r in results {
             if json_out {
                 print_json(r);
+            } else if let Some(skipped) = r["skipped"].as_str() {
+                if std::env::var("MYPULSE_HOOK_STRICT").ok().as_deref() == Some("1") {
+                    eprintln!("mypulse hook: skipped ({skipped})");
+                }
             } else {
                 println!(
-                    "{} {} ({})",
+                    "{} {} ({}{})",
                     if r["resumed"] == true {
                         "Resumed"
                     } else {
                         "Session"
                     },
                     r["session"]["session_id"].as_str().unwrap_or("-"),
-                    r["status"].as_str().unwrap_or("-")
+                    r["status"].as_str().unwrap_or("-"),
+                    r["coding"]["activity_state"]
+                        .as_str()
+                        .map(|s| format!(" / {s}"))
+                        .unwrap_or_default()
                 );
             }
         }
@@ -1461,6 +1547,15 @@ fn config_get(cfg: &AppConfig, key: &str) -> Result<Value> {
         "ai.summary_on_session_finish" => json!(cfg.ai.summary_on_session_finish),
         "ai.max_summary_chars" => json!(cfg.ai.max_summary_chars),
         "sharing.default_visibility" => json!(cfg.sharing.default_visibility()),
+        "coding.enabled" => json!(cfg.coding.enabled),
+        "coding.poll_seconds" => json!(cfg.coding.poll_seconds),
+        "coding.active_window_seconds" => json!(cfg.coding.active_window_seconds),
+        "coding.idle_after_seconds" => json!(cfg.coding.idle_after_seconds),
+        "coding.abandoned_after_seconds" => json!(cfg.coding.abandoned_after_seconds),
+        "coding.ignore" => json!(cfg.coding.ignore),
+        "coding.providers.claude_code.enabled" => json!(cfg.coding.providers.claude_code.enabled),
+        "coding.providers.codex.enabled" => json!(cfg.coding.providers.codex.enabled),
+        "coding.providers.git_files.enabled" => json!(cfg.coding.providers.git_files.enabled),
         other => bail!("unknown config key '{other}'"),
     };
     Ok(v)
@@ -1555,6 +1650,15 @@ fn config_set(cfg: &mut AppConfig, key: &str, value: &str) -> Result<()> {
         }
         "ai.summary_on_session_finish" => cfg.ai.summary_on_session_finish = b()?,
         "ai.max_summary_chars" => cfg.ai.max_summary_chars = num(value)? as usize,
+        "coding.enabled" => cfg.coding.enabled = b()?,
+        "coding.poll_seconds" => cfg.coding.poll_seconds = num(value)?,
+        "coding.active_window_seconds" => cfg.coding.active_window_seconds = num(value)?,
+        "coding.idle_after_seconds" => cfg.coding.idle_after_seconds = num(value)?,
+        "coding.abandoned_after_seconds" => cfg.coding.abandoned_after_seconds = num(value)?,
+        "coding.ignore" => cfg.coding.ignore = list(value),
+        "coding.providers.claude_code.enabled" => cfg.coding.providers.claude_code.enabled = b()?,
+        "coding.providers.codex.enabled" => cfg.coding.providers.codex.enabled = b()?,
+        "coding.providers.git_files.enabled" => cfg.coding.providers.git_files.enabled = b()?,
         "sharing.default_visibility" => {
             let v = value.trim().to_ascii_lowercase();
             if v != "private" && v != "team" {
@@ -1781,6 +1885,464 @@ fn print_sync_status(v: &Value) {
     );
 }
 
+fn offline_coding_status(paths: &AppPaths) -> Value {
+    let cfg = AppConfig::load(&paths.config_file()).unwrap_or_default();
+    let store = Store::open(&paths.db_file()).ok();
+    let hooks = mypulse_core::coding::hooks::status_all();
+    let mut providers = Vec::new();
+    for (name, config_enabled) in [
+        (
+            "claude-code",
+            cfg.coding.enabled && cfg.coding.providers.claude_code.enabled,
+        ),
+        (
+            "codex",
+            cfg.coding.enabled && cfg.coding.providers.codex.enabled,
+        ),
+        (
+            "git-files",
+            cfg.coding.enabled && cfg.coding.providers.git_files.enabled,
+        ),
+    ] {
+        let override_val = store.as_ref().and_then(|s| {
+            s.meta_get(&format!("coding.provider.{name}.enabled"))
+                .ok()
+                .flatten()
+        });
+        let enabled = cfg.coding.enabled
+            && match override_val.as_deref() {
+                Some("false") => false,
+                Some("true") => true,
+                _ => config_enabled,
+            };
+        providers.push(json!({
+            "name": name,
+            "enabled": enabled,
+            "config_enabled": config_enabled,
+            "hooks": match name {
+                "claude-code" => hooks["claude"].clone(),
+                "codex" => hooks["codex"].clone(),
+                _ => Value::Null,
+            },
+        }));
+    }
+    let repos = store
+        .as_ref()
+        .and_then(|s| s.list_repositories(false).ok())
+        .unwrap_or_default();
+    let projects: Vec<Value> = repos
+        .iter()
+        .map(|r| {
+            json!({
+                "repository_id": r.repository_id,
+                "local_repository_id": r.local_repository_id,
+                "name": r.name,
+                "local_path": r.main_path,
+                "coding_enabled": store
+                    .as_ref()
+                    .map(|s| s.coding_project_enabled(&r.local_repository_id).unwrap_or(true))
+                    .unwrap_or(true),
+            })
+        })
+        .collect();
+    json!({
+        "enabled": cfg.coding.enabled,
+        "daemon_running": false,
+        "providers": providers,
+        "projects": projects,
+        "config": {
+            "poll_seconds": cfg.coding.poll_seconds,
+            "active_window_seconds": cfg.coding.active_window_seconds,
+            "idle_after_seconds": cfg.coding.idle_after_seconds,
+            "abandoned_after_seconds": cfg.coding.abandoned_after_seconds,
+            "ignore": cfg.coding.ignore,
+        },
+        "hooks": hooks,
+        "paths": {
+            "home": paths.home,
+            "claude_config_dir": mypulse_core::coding::claude_config_dir(),
+            "codex_home": mypulse_core::coding::codex_home_dir(),
+        },
+    })
+}
+
+async fn fetch_coding_status(paths: &AppPaths) -> Value {
+    match call(paths, "coding.status", Value::Null, 5).await {
+        Ok(mut v) => {
+            if let Some(obj) = v.as_object_mut() {
+                obj.insert("daemon_running".into(), json!(true));
+            }
+            v
+        }
+        Err(_) => offline_coding_status(paths),
+    }
+}
+
+fn print_coding_status(v: &Value) {
+    println!(
+        "Coding activity: {}  (daemon: {})",
+        if v["enabled"] == true {
+            "enabled"
+        } else {
+            "disabled"
+        },
+        if v["daemon_running"] == true {
+            "running"
+        } else {
+            "stopped (diagnostics unavailable)"
+        }
+    );
+    if let Some(cfg) = v.get("config") {
+        println!(
+            "  poll {}s · active window {}s · idle after {}s · abandon after {}s",
+            cfg["poll_seconds"],
+            cfg["active_window_seconds"],
+            cfg["idle_after_seconds"],
+            cfg["abandoned_after_seconds"]
+        );
+        if let Some(ignore) = cfg["ignore"].as_array() {
+            if !ignore.is_empty() {
+                println!(
+                    "  ignore rules: {}",
+                    ignore
+                        .iter()
+                        .filter_map(|x| x.as_str())
+                        .collect::<Vec<_>>()
+                        .join(", ")
+                );
+            }
+        }
+    }
+    if let Some(providers) = v["providers"].as_array() {
+        for p in providers {
+            let name = p["name"].as_str().unwrap_or("-");
+            println!(
+                "\n  [{}] {}  ({})",
+                if p["enabled"] == true { "ON " } else { "OFF" },
+                name,
+                p["mode"].as_str().unwrap_or("")
+            );
+            if let Some(h) = p.get("hooks").filter(|h| !h.is_null()) {
+                println!(
+                    "    hooks: {} · {} managed · {} foreign · path {}",
+                    if h["installed"] == true {
+                        "installed"
+                    } else {
+                        "not installed"
+                    },
+                    h["managed_hooks"].as_u64().unwrap_or(0),
+                    h["foreign_hooks"].as_u64().unwrap_or(0),
+                    h["path"].as_str().unwrap_or("-")
+                );
+                if let Some(note) = h["note"].as_str().filter(|n| !n.is_empty()) {
+                    println!("    note: {note}");
+                }
+            }
+            if let Some(obs) = p.get("observer").filter(|o| o.is_object()) {
+                if let Some(n) = obs["entries_observed"]
+                    .as_u64()
+                    .or_else(|| obs["sessions_observed"].as_u64())
+                {
+                    println!("    observer: {n} live/recent entries");
+                }
+            }
+        }
+    }
+    if let Some(projects) = v["projects"].as_array() {
+        if !projects.is_empty() {
+            println!("\n  projects:");
+            for p in projects {
+                println!(
+                    "    {} {} ({})",
+                    if p["coding_enabled"] == true {
+                        "✓"
+                    } else {
+                        "✗"
+                    },
+                    p["name"].as_str().unwrap_or("-"),
+                    p["repository_id"].as_str().unwrap_or("-")
+                );
+            }
+        }
+    }
+    if let Some(tools) = v.get("tools") {
+        println!("\n  detected tools:");
+        for (name, t) in [("claude", &tools["claude"]), ("codex", &tools["codex"])] {
+            if t["installed"] == true {
+                println!(
+                    "    {name}: {}",
+                    t["version"].as_str().unwrap_or("installed")
+                );
+            } else {
+                println!("    {name}: not found");
+            }
+        }
+    }
+}
+
+async fn cmd_providers(paths: &AppPaths, cmd: ProvidersCmd, json_out: bool) -> Result<()> {
+    match cmd {
+        ProvidersCmd::List => {
+            let mut v = fetch_coding_status(paths).await;
+            if let Some(obj) = v.as_object_mut() {
+                obj.insert("tools".into(), mypulse_core::coding::hooks::detect_tools());
+            }
+            if json_out {
+                print_json(&v);
+            } else {
+                print_coding_status(&v);
+            }
+        }
+        ProvidersCmd::Enable { provider } => {
+            set_provider(paths, &provider, true, json_out).await?;
+        }
+        ProvidersCmd::Disable { provider } => {
+            set_provider(paths, &provider, false, json_out).await?;
+        }
+    }
+    Ok(())
+}
+
+async fn set_provider(
+    paths: &AppPaths,
+    provider: &str,
+    enable: bool,
+    json_out: bool,
+) -> Result<()> {
+    if !mypulse_core::coding::provider_name_valid(provider) {
+        bail!(
+            "unknown provider '{provider}' (expected one of {:?})",
+            mypulse_core::coding::PROVIDER_NAMES
+        );
+    }
+    if call(
+        paths,
+        "coding.provider.set",
+        json!({"provider": provider, "enabled": enable}),
+        5,
+    )
+    .await
+    .is_err()
+    {
+        let store = Store::open(&paths.db_file())?;
+        store.meta_set(
+            &format!("coding.provider.{provider}.enabled"),
+            if enable { "true" } else { "false" },
+        )?;
+    }
+    if json_out {
+        let mut v = fetch_coding_status(paths).await;
+        if let Some(obj) = v.as_object_mut() {
+            obj.insert("updated".into(), json!(provider));
+            obj.insert("updated_enabled".into(), json!(enable));
+        }
+        print_json(&v);
+    } else {
+        println!(
+            "Provider '{provider}' {}.",
+            if enable {
+                "enabled (restored)"
+            } else {
+                "disabled — its collection stops immediately"
+            }
+        );
+        println!("Hooks already installed stay in place and become no-ops while disabled; use `mypulse hooks uninstall {provider}` to remove them.");
+    }
+    Ok(())
+}
+
+async fn cmd_coding(paths: &AppPaths, cmd: CodingCmd, json_out: bool) -> Result<()> {
+    match cmd {
+        CodingCmd::Status => {
+            let mut v = fetch_coding_status(paths).await;
+            if let Some(obj) = v.as_object_mut() {
+                obj.insert("tools".into(), mypulse_core::coding::hooks::detect_tools());
+            }
+            if json_out {
+                print_json(&v);
+            } else {
+                print_coding_status(&v);
+            }
+        }
+        CodingCmd::Projects => {
+            let v = fetch_coding_status(paths).await;
+            if json_out {
+                print_json(&v["projects"]);
+            } else {
+                println!("Per-project coding-activity collection:");
+                for p in v["projects"].as_array().cloned().unwrap_or_default() {
+                    println!(
+                        "  {} {}  [{}]  {}",
+                        if p["coding_enabled"] == true {
+                            "ON "
+                        } else {
+                            "OFF"
+                        },
+                        p["name"].as_str().unwrap_or("-"),
+                        p["repository_id"].as_str().unwrap_or("-"),
+                        p["local_path"].as_str().unwrap_or("")
+                    );
+                }
+            }
+        }
+        CodingCmd::Project {
+            repo,
+            enable,
+            disable,
+        } => {
+            if enable == disable {
+                bail!("specify exactly one of --enable or --disable");
+            }
+            let v = match call(
+                paths,
+                "coding.project.set",
+                json!({"repo": repo, "enabled": enable}),
+                5,
+            )
+            .await
+            {
+                Ok(v) => v,
+                Err(_) => {
+                    let store = Store::open(&paths.db_file())?;
+                    let r = store.find_repository(&repo)?;
+                    store.set_coding_project_enabled(&r.local_repository_id, enable)?;
+                    offline_coding_status(paths)
+                }
+            };
+            if json_out {
+                print_json(&v);
+            } else {
+                println!(
+                    "Coding-activity collection for '{repo}' {}.",
+                    if enable { "enabled" } else { "disabled" }
+                );
+            }
+        }
+        CodingCmd::Ignore { add, remove, clear } => {
+            let mut cfg = AppConfig::load(&paths.config_file())?;
+            if clear {
+                cfg.coding.ignore.clear();
+            }
+            if let Some(rule) = add {
+                let rule = rule.trim().to_string();
+                if rule.is_empty() {
+                    bail!("ignore rule must not be empty");
+                }
+                if !cfg.coding.ignore.contains(&rule) {
+                    cfg.coding.ignore.push(rule);
+                }
+            }
+            if let Some(rule) = remove {
+                cfg.coding.ignore.retain(|r| r != rule.trim());
+            }
+            cfg.save(&paths.config_file())?;
+            if json_out {
+                print_json(&json!({"ignore": cfg.coding.ignore}));
+            } else {
+                println!("Ignore rules: {:?}", cfg.coding.ignore);
+                println!("Restart the daemon (`mypulse restart`) for ignore-rule changes to take effect.");
+            }
+        }
+    }
+    Ok(())
+}
+
+async fn cmd_hooks(paths: &AppPaths, cmd: HooksCmd, json_out: bool) -> Result<()> {
+    use mypulse_core::coding::hooks;
+    match cmd {
+        HooksCmd::Status => {
+            let v = json!({
+                "hooks": hooks::status_all(),
+                "tools": hooks::detect_tools(),
+            });
+            if json_out {
+                print_json(&v);
+            } else {
+                for (name, key) in [("Claude Code", "claude"), ("Codex", "codex")] {
+                    let h = &v["hooks"][key];
+                    println!(
+                        "{name}: {} — {}",
+                        if h["installed"] == true {
+                            "installed"
+                        } else {
+                            "not installed"
+                        },
+                        h["path"].as_str().unwrap_or("-")
+                    );
+                    if h["installed"] == true {
+                        println!(
+                            "  managed hooks: {}  foreign hooks preserved: {}  complete: {}",
+                            h["managed_hooks"], h["foreign_hooks"], h["complete"]
+                        );
+                        if let Some(note) = h["note"].as_str().filter(|n| !n.is_empty()) {
+                            println!("  note: {note}");
+                        }
+                    }
+                }
+                let tools = &v["tools"];
+                println!(
+                    "Detected: claude {} · codex {}",
+                    tools["claude"]["version"].as_str().unwrap_or("not found"),
+                    tools["codex"]["version"].as_str().unwrap_or("not found")
+                );
+            }
+        }
+        HooksCmd::Install { adapter } => {
+            let exe = std::env::current_exe().context("resolve current mypulse executable")?;
+            let res = match adapter.as_str() {
+                "claude-code" => {
+                    let cmd = hooks::managed_command(&exe, &paths.home, "claude-code");
+                    hooks::install_claude_at(&hooks::claude_settings_path(), &cmd)?
+                }
+                "codex" => {
+                    let cmd = hooks::managed_command(&exe, &paths.home, "codex");
+                    hooks::install_codex_at(&hooks::codex_hooks_path(), &cmd)?
+                }
+                other => bail!("unknown adapter '{other}' (expected claude-code or codex)"),
+            };
+            if json_out {
+                print_json(&res);
+            } else {
+                println!(
+                    "Installed MyPulse hooks for {} in {} ({} events; {} replaced).",
+                    adapter,
+                    res["path"].as_str().unwrap_or("-"),
+                    res["managed_entries"],
+                    res["replaced_managed_entries"]
+                );
+                if let Some(b) = res["backup"].as_str() {
+                    println!("Backup of your previous file: {b}");
+                }
+                println!("Existing settings and non-MyPulse hooks were preserved. Make sure the daemon is running (`mypulse status`).");
+                if adapter == "codex" {
+                    println!("Codex requires trust for non-managed hooks: start `codex`, open /hooks and trust the MyPulse hook (or run codex with --dangerously-bypass-hook-trust in automation).");
+                }
+            }
+        }
+        HooksCmd::Uninstall { adapter } => {
+            let res = match adapter.as_str() {
+                "claude-code" => hooks::uninstall_claude_at(&hooks::claude_settings_path())?,
+                "codex" => hooks::uninstall_codex_at(&hooks::codex_hooks_path())?,
+                other => bail!("unknown adapter '{other}' (expected claude-code or codex)"),
+            };
+            if json_out {
+                print_json(&res);
+            } else if res["changed"] == true {
+                println!(
+                    "Removed {} MyPulse-managed hook(s) for {adapter} from {}. Other settings and hooks were preserved.",
+                    res["removed"], res["path"].as_str().unwrap_or("-")
+                );
+            } else {
+                println!(
+                    "No MyPulse-managed hooks found for {adapter} in {}.",
+                    res["path"].as_str().unwrap_or("-")
+                );
+            }
+        }
+    }
+    Ok(())
+}
+
 #[tokio::main]
 async fn main() {
     let cli = Cli::parse();
@@ -1987,6 +2549,13 @@ async fn main() {
         Command::Session { cmd } => cmd_session(&paths, cmd, json_out).await,
         Command::Test { cmd } => cmd_test(&paths, cmd, json_out).await,
         Command::Hook(args) => cmd_hook(&paths, args, json_out).await,
+        Command::Providers { cmd } => {
+            cmd_providers(&paths, cmd.unwrap_or(ProvidersCmd::List), json_out).await
+        }
+        Command::Coding { cmd } => {
+            cmd_coding(&paths, cmd.unwrap_or(CodingCmd::Status), json_out).await
+        }
+        Command::Hooks { cmd } => cmd_hooks(&paths, cmd, json_out).await,
         }
     }
     .await;

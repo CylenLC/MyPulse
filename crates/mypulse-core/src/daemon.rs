@@ -14,6 +14,7 @@ use tokio::sync::{watch, Mutex};
 use tracing::{info, warn};
 
 use crate::auth::{self, endpoint};
+use crate::coding;
 use crate::config::{AppConfig, AppPaths, AGENT_VERSION};
 use crate::discovery::{discover_full, validate_scan_root};
 use crate::git::GitRunner;
@@ -157,6 +158,17 @@ pub async fn run_daemon(paths: AppPaths) -> Result<()> {
                     changed = rx.changed() => { if changed.is_err() || *rx.borrow() { break; } }
                 }
             }
+        });
+    }
+
+    // AI coding activity observer (official hooks are ingested separately via
+    // IPC; this task passively observes local tool metadata and reconciles
+    // idle/ended states with the existing git/file activity).
+    {
+        let rt = rt.clone();
+        let rx = shutdown_rx.clone();
+        tokio::spawn(async move {
+            coding::run_observer(rt, rx).await;
         });
     }
 
@@ -321,6 +333,38 @@ async fn handle_ipc(ctx: Arc<DaemonCtx>, req: IpcRequest) -> IpcResponse {
             &ctx,
             params.get("all").and_then(|v| v.as_bool()).unwrap_or(false),
         ),
+        "coding.status" => Ok(coding::coding_status(&ctx.rt, &ctx.paths)),
+        "coding.provider.set" => {
+            async {
+                let name = opt_str(&params, "provider").unwrap_or_default();
+                let enabled = params
+                    .get("enabled")
+                    .and_then(|v| v.as_bool())
+                    .unwrap_or(true);
+                ctx.rt.coding_provider_set(&name, enabled)?;
+                Ok(coding::coding_status(&ctx.rt, &ctx.paths))
+            }
+            .await
+        }
+        "coding.project.set" => {
+            async {
+                let selector = opt_str(&params, "repo").unwrap_or_default();
+                let enabled = params
+                    .get("enabled")
+                    .and_then(|v| v.as_bool())
+                    .unwrap_or(true);
+                let repo = ctx.rt.store.find_repository(&selector)?;
+                ctx.rt
+                    .store
+                    .set_coding_project_enabled(&repo.local_repository_id, enabled)?;
+                if enabled {
+                    ctx.rt.request_snapshot();
+                    ctx.rt.wake_sync();
+                }
+                Ok(coding::coding_status(&ctx.rt, &ctx.paths))
+            }
+            .await
+        }
         "sync.status" => Ok(sync_json(&ctx)),
         "sync.flush" => {
             async {
@@ -574,6 +618,13 @@ fn status_json(ctx: &DaemonCtx) -> Value {
         "open_sessions": open_sessions,
         "pending_events": stats.pending,
         "oldest_pending_at": stats.oldest_pending_at,
+        "coding": {
+            "enabled": rt.config.coding.enabled,
+            "claude_code": rt.coding_provider_enabled(coding::PROVIDER_CLAUDE_CODE),
+            "codex": rt.coding_provider_enabled(coding::PROVIDER_CODEX),
+            "git_files": rt.coding_provider_enabled(coding::PROVIDER_GIT_FILES),
+            "last_scan_at": rt.coding_diag().get("last_tick_at").cloned().unwrap_or(Value::Null),
+        },
         "sync": sync,
     })
 }

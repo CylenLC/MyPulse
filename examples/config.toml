@@ -86,3 +86,33 @@ max_watched_workspaces = 200
 [session]
 # Open sessions with no report for this long are marked stale.
 stale_seconds = 1800
+
+[coding]
+# Master switch for AI coding-activity perception (metadata only).
+enabled = true
+# Passive observer cadence (seconds, 2..300). Observers only list small local
+# metadata directories and stat active files.
+poll_seconds = 10
+# Rollout metadata mtime window treated as recent activity (inferred).
+active_window_seconds = 120
+# Inactivity before an open coding session becomes idle / unknown (inferred).
+idle_after_seconds = 300
+abandoned_after_seconds = 1800
+# Ignore rules: "project:<glob>" skips coding collection for matching project
+# names/ids; "branch:<glob>" hides matching branch names from coding summaries;
+# a bare glob matches either. Supports * and ? (case-insensitive).
+ignore = []
+
+[coding.providers.claude_code]
+# Official hooks (installed explicitly with `mypulse hooks install claude-code`)
+# plus local session-registry metadata fallback.
+enabled = true
+
+[coding.providers.codex]
+# Official hooks (`mypulse hooks install codex`, then trust via /hooks) plus
+# rollout metadata fallback.
+enabled = true
+
+[coding.providers.git_files]
+# Reuses the existing Git watcher/workspace state to enrich coding sessions.
+enabled = true

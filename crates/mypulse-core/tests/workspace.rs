@@ -1026,27 +1026,39 @@ async fn session_lifecycle_parallel_sessions_and_adapters() {
     assert_eq!(open.len(), 1);
     assert_eq!(open[0].source, "codex");
 
-    // Stale session expiry for an agent that died without SessionEnd.
+    // A coding session is never expired by the generic stale-session sweeper;
+    // its idle/ended state is driven by tool hooks and the coding observer.
     env.store
         .save_session(&{
             let mut s = open[0].clone();
-            s.last_reported_at = Utc::now() - chrono::Duration::seconds(10);
-            s
-        })
-        .unwrap();
-    let expired = session::expire_stale_sessions(&env.rt, Utc::now()).unwrap();
-    assert_eq!(expired, 0);
-    env.rt
-        .store
-        .save_session(&{
-            let mut s = env.store.list_sessions(false).unwrap()[0].clone();
             s.last_reported_at = Utc::now() - chrono::Duration::seconds(7200);
             s
         })
         .unwrap();
+    assert_eq!(
+        session::expire_stale_sessions(&env.rt, Utc::now()).unwrap(),
+        0
+    );
+    assert_eq!(env.store.list_sessions(false).unwrap().len(), 1);
+
+    // Legacy (non-coding) agent sessions keep the generic stale expiry path.
+    let legacy = session::start(
+        &env.rt,
+        StartRequest {
+            source: Some(EventSource::GenericIpc),
+            agent_key: Some("generic:stale-1".into()),
+            cwd: Some(repo.clone()),
+            ..Default::default()
+        },
+    )
+    .await
+    .unwrap();
+    let mut stale = legacy.session.unwrap();
+    stale.last_reported_at = Utc::now() - chrono::Duration::seconds(7200);
+    env.store.save_session(&stale).unwrap();
     let expired = session::expire_stale_sessions(&env.rt, Utc::now()).unwrap();
     assert_eq!(expired, 1);
-    assert!(env.store.list_sessions(false).unwrap().is_empty());
+    assert_eq!(env.store.list_sessions(false).unwrap().len(), 1);
     let ev = outbox_events(&env.store);
     assert!(ev.iter().any(|e| e.event_type() == EventType::SessionUpdated
         && matches!(&e.body, EventBody::SessionUpdated(p) if p.status == Some(SessionStatus::Stale))));

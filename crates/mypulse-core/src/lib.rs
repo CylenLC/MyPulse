@@ -3,6 +3,7 @@
 
 pub mod adapters;
 pub mod auth;
+pub mod coding;
 pub mod config;
 pub mod daemon;
 pub mod discovery;

@@ -106,6 +106,12 @@ pub async fn run_adapter(
     adapter_name: &str,
     input: AdapterInput,
 ) -> std::result::Result<Vec<Value>, String> {
+    // Claude Code and Codex hooks feed the coding-activity aggregator, which
+    // records observed state + metadata and correlates the native session with
+    // a Git worktree. Unknown/legacy events remain no-ops.
+    if matches!(adapter_name, "claude-code" | "claude" | "codex") {
+        return crate::coding::handle_hook(rt, adapter_name, &input).await;
+    }
     let adapter = adapter_for(adapter_name).ok_or_else(|| {
         format!(
             "unknown adapter '{adapter_name}' (expected one of {:?})",
