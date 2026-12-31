@@ -7,3 +7,4 @@
 /.quickstart/
 __pycache__/
 *.pyc
+/.demo-team/
