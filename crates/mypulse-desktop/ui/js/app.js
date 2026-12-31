@@ -37,6 +37,13 @@
   var suppressAgentNotify = false;
   var lastTrayKey = "";
 
+  /* Live activity flow graph (ported from web dashboard).
+   * The instance and its DOM root are kept across overview re-renders:
+   * renderOverview wipes the section via innerHTML, so mountFlow()
+   * re-attaches the preserved root instead of rebuilding it. */
+  var flow = null;
+  var flowRootEl = null;
+
   var ui = {
     memberId: null,
     projectId: null,
@@ -602,6 +609,11 @@
         kpi("今日事件", ov.todayEvents, "", "accent") +
       "</section>" +
 
+      '<section class="card flow-card">' +
+        '<div class="card-head"><div class="card-title">' + icon("pulse") + 'Live Activity · 实时流向<span class="card-sub">成员 → 设备 → 项目 → 会话 · 点击节点跳转详情 · 滚轮缩放 · 拖拽平移</span></div></div>' +
+        '<div id="flowMount"></div>' +
+      "</section>" +
+
       '<section class="grid-main">' +
         '<div class="card skyline-card">' +
           '<div class="card-head"><div class="card-title">' + icon("pulse") + '活动天际线<span class="card-sub" style="font-weight:400;margin-left:2px">' + esc(skySub) + '</span></div>' +
@@ -627,7 +639,60 @@
       "</section>";
 
     mountOverviewCharts(state, now);
+    mountFlow(state);
     animateHeroNumber(ov.todayEvents);
+  }
+
+  /* Live flow graph: preserve the instance across innerHTML rebuilds.
+   * Revision dedup mirrors the web client (applyGraph) — frequent state
+   * frames must not re-run layout/beams when nothing changed. */
+  function mountFlow(state) {
+    var mount = document.getElementById("flowMount");
+    if (!mount) return;
+    var graph = state.graph;
+    if (!window.MyPulseFlowGraph || !graph) return;
+    if (flow && flowRootEl) {
+      // Re-attach the preserved DOM root (beams canvas keeps its rAF loop).
+      mount.appendChild(flowRootEl);
+      if (graph.revision !== undefined && graph.revision === mountFlow._rev) return;
+      mountFlow._rev = graph.revision;
+      flow.update(graph);
+      return;
+    }
+    mountFlow._rev = graph.revision !== undefined ? graph.revision : -1;
+    flowRootEl = document.createElement("div");
+    mount.appendChild(flowRootEl);
+    flow = window.MyPulseFlowGraph.create(flowRootEl, {
+      onSelect: onFlowNodeSelect,
+      reduceMotion: function () {
+        return !!(window.matchMedia && window.matchMedia("(prefers-reduced-motion: reduce)").matches);
+      },
+    });
+    flow.update(graph);
+  }
+
+  /* Desktop-idiomatic node interaction: jump to the matching view and
+   * select the item, mirroring open-member / project selection. */
+  function onFlowNodeSelect(node) {
+    if (!node) return;
+    var id = node.id || "";
+    var d = node.detail || {};
+    if (node.kind === "member" && id.indexOf("member:") === 0) {
+      ui.memberId = id.slice("member:".length);
+      navigate("members");
+    } else if (node.kind === "repository" && id.indexOf("repo:") === 0) {
+      ui.projectId = id.slice("repo:".length);
+      navigate("projects");
+    } else if ((node.kind === "device" || node.kind === "session") && d.member_id) {
+      ui.memberId = d.member_id;
+      navigate("members");
+    }
+  }
+
+  function destroyFlow() {
+    if (flow) { flow.destroy(); flow = null; }
+    flowRootEl = null;
+    mountFlow._rev = -1;
   }
 
   function compositionHtml(state) {
@@ -1397,6 +1462,9 @@
     });
     if (view === "settings") ensureDraft(false);
     if (view === "activity") { ui.pendingNew = 0; }
+    // Stop beams rAF + release DOM when the flow graph is off-screen;
+    // mountFlow() re-creates it cheaply on return to overview.
+    if (view !== "overview" && flow) destroyFlow();
     updateChrome();
     render();
     content.scrollTop = (opts && opts.keepScroll) ? content.scrollTop : (scrollPositions[view] || 0);

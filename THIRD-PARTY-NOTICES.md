@@ -1,5 +1,17 @@
 # Third-party notices
 
+## Token Monitor — topology-beams.js (vendored source)
+
+The live activity flow graph's canvas pulse renderer is vendored verbatim from
+the open-source **Token Monitor** project (MIT):
+
+- Source: <https://github.com/Javis603/token-monitor>
+  `src/electron/renderer/dashboard/topologyBeams.js` @ commit `35caa4f1`
+- Local copy: `crates/mypulse-desktop/ui/vendor/topology-beams.js`
+- Used by: `crates/mypulse-desktop/ui/js/flow-graph.js` (live flow graph card)
+- Modifications: none — attribution header prepended only
+- License: MIT (full text below)
+
 ## Token Monitor — design reference
 
 This project's desktop visual language is derived from the open-source
@@ -9,7 +21,8 @@ This project's desktop visual language is derived from the open-source
 - Reference commit: `35caa4f1ea4230c263fc13045da1cb2287f0adb0` (v0.117.0)
 - License: MIT
 
-No Token Monitor source code, HTML markup, icons or brand assets are copied into
+Except for the vendored `topology-beams.js` above, no other Token Monitor
+source code, HTML markup, icons or brand assets are copied into
 the MyPulse runtime. The following design parameters were studied and adapted:
 colour palette and alpha values, card radius/padding/grid values, type scale and
 weights, the macOS `vibrancy: 'hud'` + always-active material configuration,
