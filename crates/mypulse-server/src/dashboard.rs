@@ -6,6 +6,8 @@ use axum::response::{Html, IntoResponse, Response};
 const INDEX_HTML: &str = include_str!("../static/index.html");
 const APP_JS: &str = include_str!("../static/app.js");
 const APP_CSS: &str = include_str!("../static/app.css");
+/// Shared web/desktop client module (canonical copy lives in `web/shared/`).
+const SHARED_JS: &str = include_str!("../../../web/shared/mypulse-shared.js");
 
 fn security_headers() -> HeaderMap {
     let mut headers = HeaderMap::new();
@@ -39,6 +41,17 @@ pub async fn style() -> Response {
         security_headers(),
         [("Content-Type", "text/css; charset=utf-8")],
         APP_CSS,
+    )
+        .into_response()
+}
+
+/// `GET /dashboard/shared.js` — business logic, selectors and store shared with
+/// the Tauri desktop client.
+pub async fn shared_script() -> Response {
+    (
+        security_headers(),
+        [("Content-Type", "text/javascript; charset=utf-8")],
+        SHARED_JS,
     )
         .into_response()
 }

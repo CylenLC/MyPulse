@@ -1,0 +1,22 @@
+[package]
+name = "mypulse-desktop"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+description = "MyPulse native desktop client (Tauri 2)"
+publish = false
+
+[build-dependencies]
+tauri-build = { version = "2", features = [] }
+
+[dependencies]
+mypulse-core = { path = "../mypulse-core" }
+anyhow.workspace = true
+dirs.workspace = true
+futures-util = "0.3"
+reqwest = { workspace = true, features = ["stream"] }
+serde.workspace = true
+serde_json.workspace = true
+tauri = { version = "2", features = ["macos-private-api", "tray-icon", "image-png"] }
+tauri-plugin-notification = "2"
+tokio.workspace = true

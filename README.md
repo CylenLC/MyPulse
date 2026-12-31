@@ -139,6 +139,33 @@ Server deployment and TLS/ACL/GitHub setup: [docs/deployment.md](docs/deployment
 
 在真实机器上使用时，请不带 `--home` 运行 `mypulse init`（使用平台数据目录），并配合 `mypulse login` / `mypulse install`；详见 [docs/client-onboarding.md](docs/client-onboarding.md)。服务端部署以及 TLS/ACL/GitHub 配置见 [docs/deployment.md](docs/deployment.md)。
 
+## Desktop client (macOS, Tauri 2) / 桌面客户端
+
+A native macOS client with a Token Monitor–derived glass design language lives in
+`crates/mypulse-desktop` (Tauri 2 + WKWebView, `NSVisualEffectView` HUD material,
+native traffic lights, menu-bar tray, first-run onboarding, notifications and
+launchd helpers). The agent stays an independent background process; the desktop
+never embeds collection and proxies all server traffic (including SSE) through
+Rust so the dashboard token never reaches the webview.
+
+- Research & design system: [docs/design/token-monitor-reference.md](docs/design/token-monitor-reference.md) · [docs/design/mypulse-desktop-design-system.md](docs/design/mypulse-desktop-design-system.md)
+- Architecture, build & limits: [docs/desktop-client.md](docs/desktop-client.md)
+- Verification, screenshots, performance: [docs/desktop-verification.md](docs/desktop-verification.md) · [docs/design/screenshots](docs/design/screenshots) · [comparison](docs/design/comparison/token-monitor-vs-mypulse-dark.png)
+- PR #9 (identity migration / device presence) compatibility: [docs/desktop-presence-compatibility.md](docs/desktop-presence-compatibility.md)
+- Notices: [THIRD-PARTY-NOTICES.md](THIRD-PARTY-NOTICES.md)
+
+```bash
+# Requirements: macOS 13+, Rust 1.97+ (Tauri 2.13 dependency MSRV), Xcode CLT
+cargo +1.97.0 build -p mypulse-desktop
+cargo +1.97.0 test -p mypulse-desktop
+# Run against the demo team (after scripts/demo-team.sh):
+MYPULSE_HOME=$PWD/.demo-team/alice MYPULSE_DESKTOP_DIR=/tmp/mypulse-desktop   MYPULSE_DAEMON_BIN=$PWD/target/release/mypulse-daemon ./target/debug/mypulse-desktop
+# Bundle .app / .dmg:
+(cd crates/mypulse-desktop && RUSTUP_TOOLCHAIN=1.97.0 npx --yes @tauri-apps/cli@2 build --bundles app,dmg)
+```
+
+![Token Monitor × MyPulse](docs/design/comparison/token-monitor-vs-mypulse-dark.png)
+
 ## CLI overview / CLI 概览
 
 ```text
