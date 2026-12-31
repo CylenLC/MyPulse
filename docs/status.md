@@ -77,7 +77,7 @@ verification harness is `scripts/verify_e2e.py`.
 | Line | Scope | Status | Notes |
 |---|---|---|---|
 | A | Project identity migration, repository lifecycle, device presence (ISSUE-1/2/4) | **COMPLETE** | PR #9, merge commit `2b1fd57` (2026-12-31). Design, protocol/DB compatibility and rollback: `docs/identity-presence.md`. Non-blocking risks tracked as issues #11–#15. |
-| B | Tauri / Simulator | pending | Must rebase on `main` ≥ `2b1fd57`. |
+| B | Team activity simulator (lightweight dev tool; delivered without a Tauri GUI per the revised line-B scope) | **COMPLETE** | PR #17, squash merge commit (2026-12-31). Guide & evidence: `docs/team-simulator.md`. 17 simulator tests, `verify_e2e.py` 34/34, `cargo test --workspace` 107/107, two soak rounds (32 min instrumented + 30.4 min merged-binary). Token-usage simulation deferred to line F. |
 | C | AI tool adapters | pending | Must rebase on `main` ≥ `2b1fd57`. |
 | D | Dashboard redesign | pending | Must rebase on `main` ≥ `2b1fd57`. |
 
