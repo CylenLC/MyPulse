@@ -181,6 +181,30 @@ pub struct DeviceDescriptor {
     pub agent_version: String,
 }
 
+/// Fine-grained device presence. `online` is true only for `working`/`idle`;
+/// online does not imply that the member is actively working.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "snake_case")]
+pub enum DevicePresence {
+    /// Online and has at least one open work session.
+    Working,
+    /// Online but no open work session.
+    Idle,
+    /// Gracefully shut down (explicit offline notification).
+    Stopped,
+    /// Heartbeat overdue after a connection interruption; not yet timed out.
+    Unknown,
+    /// Offline after heartbeat timeout, never seen or revoked.
+    #[default]
+    Offline,
+}
+
+impl DevicePresence {
+    pub fn is_online(self) -> bool {
+        matches!(self, DevicePresence::Working | DevicePresence::Idle)
+    }
+}
+
 /// Device as exposed by the server API.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, JsonSchema)]
 pub struct DeviceView {
@@ -193,6 +217,9 @@ pub struct DeviceView {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub hostname_hash: Option<String>,
     pub online: bool,
+    /// Distinguishes working / idle / stopped / unknown / offline.
+    #[serde(default)]
+    pub presence: DevicePresence,
     pub paused: bool,
     pub first_seen_at: DateTime<Utc>,
     pub last_seen_at: Option<DateTime<Utc>>,

@@ -1,8 +1,8 @@
 # Implementation status, verification boundaries and known issues / 实现状态、验证边界与已知问题
 
-Version: v0.1.0 (protocol v1). Last updated: 2026-12-30.
+Version: v0.1.0 (protocol v1). Last updated: 2026-12-31.
 
-版本：v0.1.0（协议 v1）。最后更新：2026-12-30。
+版本：v0.1.0（协议 v1）。最后更新：2026-12-31。
 
 This document distinguishes **implemented and verified** (automated tests or
 real local measurements), **implemented but not verified in this environment**,
@@ -18,7 +18,7 @@ scripted endpoint because the local ChatGPT quota was exhausted).
 
 | Area | Evidence |
 |---|---|
-| Work Event Protocol v1 (17 event types, typed envelope, models, API types, remote normalization) | `mypulse-protocol` tests: wire format, round-trip, validation, remote canonicalization; generated JSON Schemas + 17 fixtures; Python cross-language validator (`tests/cross_language/validate_samples.py`) |
+| Work Event Protocol v1 (20 event types, typed envelope, models, API types, remote normalization) | `mypulse-protocol` tests: wire format, round-trip, validation, remote canonicalization; generated JSON Schemas + 20 fixtures; Python cross-language validator (`tests/cross_language/validate_samples.py`) |
 | Workspace discovery (authorized roots, `.git` dir/file, clones, linked worktrees, detached HEAD, unborn repo, submodule exclusion, excludes, symlink loop, unreadable dir, outside-root worktrees, missing root retention, removal events) | real-git integration tests in `crates/mypulse-core/tests/workspace.rs` |
 | Git state (branch/head/detached/ahead-behind/status v2/numstat/commit stats/reflog-based local commit detection) | unit + integration tests on real repos |
 | Watcher pipeline (notify, filtering, debounce, burst aggregation, single-flight, branch/commit/file events, linked worktree common-dir watch, new repo auto-discovery, overflow rescan path) | real filesystem integration tests |
@@ -43,7 +43,7 @@ scripted endpoint because the local ChatGPT quota was exhausted).
 
 | 领域 | 验证依据 |
 |---|---|
-| 工作事件协议 v1（17 种事件类型、强类型信封、数据模型、API 类型、远端地址规范化） | `mypulse-protocol` 测试：线格式、往返编解码、校验、远端地址规范化；生成的 JSON Schema + 17 个样例；Python 跨语言校验器（`tests/cross_language/validate_samples.py`） |
+| 工作事件协议 v1（20 种事件类型、强类型信封、数据模型、API 类型、远端地址规范化） | `mypulse-protocol` 测试：线格式、往返编解码、校验、远端地址规范化；生成的 JSON Schema + 20 个样例；Python 跨语言校验器（`tests/cross_language/validate_samples.py`） |
 | 工作区发现（授权根目录、`.git` 目录/文件、克隆、链接工作树、分离 HEAD、尚无提交的仓库、子模块排除、排除目录、符号链接环路、不可读目录、根目录外工作树、缺失根目录保留、移除事件） | `crates/mypulse-core/tests/workspace.rs` 中基于真实 Git 的集成测试 |
 | Git 状态（分支/HEAD/分离状态/ahead-behind/status v2/numstat/提交统计/基于 reflog 的本地提交识别） | 基于真实仓库的单元测试 + 集成测试 |
 | 监听流水线（notify、过滤、防抖、突发聚合、单飞、分支/提交/文件事件、链接工作树公共目录监听、新仓库自动发现、溢出重扫路径） | 真实文件系统集成测试 |
@@ -72,9 +72,64 @@ server unit 4, server API 17, CLI end-to-end / init / OAuth / fault-injection 5)
 — all green; `cargo clippy --workspace --all-targets -- -D warnings` and
 `cargo fmt --check` clean. Raw performance artifacts are stored in
 `docs/perf-results/`; coding-activity live evidence is stored in
-`docs/verification/coding-activity/`.
+`docs/verification/coding-activity/`. Identity migration, repository lifecycle
+and device presence changes are documented in `docs/identity-presence.md`; the
+end-to-end verification harness is `scripts/verify_e2e.py`.
 
-测试数量（本机，macOS arm64）：通过 `cargo test --workspace` 运行共 **113 个自动化测试**（协议 16、core 单元 45、core 集成 26、server 单元 4、server API 17、CLI 端到端 / init / OAuth / 故障注入 5），全部通过；`cargo clippy --workspace --all-targets -- -D warnings` 与 `cargo fmt --check` 均无告警。原始性能测试产物保存在 `docs/perf-results/`；编码活动活体证据保存在 `docs/verification/coding-activity/`。
+测试数量（本机，macOS arm64）：通过 `cargo test --workspace` 运行共 **113 个自动化测试**（协议 16、core 单元 45、core 集成 26、server 单元 4、server API 17、CLI 端到端 / init / OAuth / 故障注入 5），全部通过；`cargo clippy --workspace --all-targets -- -D warnings` 与 `cargo fmt --check` 均无告警。原始性能测试产物保存在 `docs/perf-results/`；编码活动活体证据保存在 `docs/verification/coding-activity/`。项目身份迁移、仓库生命周期和设备在线状态变更见 `docs/identity-presence.md`；端到端验证脚本为 `scripts/verify_e2e.py`。
+
+## Development lines / 开发线状态
+
+| Line | Scope | Status | Notes |
+|---|---|---|---|
+| A | Project identity migration, repository lifecycle, device presence (ISSUE-1/2/4) | **COMPLETE** | PR #9, merge commit `2b1fd57` (2026-12-31). Design, protocol/DB compatibility and rollback: `docs/identity-presence.md`. Non-blocking risks tracked as issues #11–#15. |
+| B | Tauri / Simulator | pending | Must rebase on `main` ≥ `2b1fd57`. |
+| C | AI tool adapters | pending | Must rebase on `main` ≥ `2b1fd57`. |
+| D | AI coding activity perception (Claude Code & Codex) | **COMPLETE (this PR)** | PR #16 on `feat/coding-activity`, integrated with main ≥ `2b1fd57` (server DB migration v6, presence semantics respected). Design & report: `docs/coding-activity.md`; live evidence: `docs/verification/coding-activity/`. |
+
+**Interface changes for lines B/C/D (from line A, PR #9)** / **开发线 A 对 B/C/D 的接口变更**：
+
+1. Protocol (`schema_version=1`, additive only): new lifecycle events
+   `repository.migrated` and `device.offline`; optional fields
+   `DeviceHeartbeatPayload.{generation, heartbeat_interval_seconds}`,
+   `DeviceStateSnapshotPayload.generation`; 20 event types with regenerated
+   JSON schemas/fixtures.
+2. Semantic tightening: `DeviceView.online` is `true` only for
+   `presence == working|idle`. To detect "actively working", check
+   `presence == working` — do **not** use `online`.
+3. Server DB: migration **v5** (additive columns: `repositories.lifecycle` /
+   `merged_into`, `repo_local.updated_us/updated_sequence`,
+   `devices.presence_*`). Existing rows default to `active` / legacy presence
+   fallback; rollback instructions in `docs/identity-presence.md` and
+   `docs/deployment.md`. (This PR adds migration **v6** for the nullable
+   `sessions.coding_json` column; see `docs/coding-activity.md`.)
+4. `GET /repositories` now returns only current active projects with real
+   metadata; historical/orphan rows stay in the DB for history/ACL resolution.
+5. Repository lifecycle events (`repository.migrated`, `device.offline`) are
+   never coalesced in the outbox; a graceful `mypulse stop` may take up to
+   ~1.2 s longer when the server is reachable.
+
+**Interface additions for lines B/C/D (from this PR, line D)** / **开发线 D 对 B/C/E 的接口变更**：
+
+1. Protocol (`schema_version=1`, additive only): optional `coding` object on
+   session payloads / `WorkSession` (`CodingSessionMeta`): tool,
+   native_session_id, activity_state (`active|idle|completed|unknown`),
+   state_evidence (`observed|inferred`), confidence, activity_source,
+   tool_version, worktree flag, recent_files_changed, activity_summary,
+   last_activity_at. No new event types; regenerated JSON schemas/fixtures
+   include the optional field.
+2. Semantic contract: device presence (`DeviceView.presence`) and AI session
+   state (`coding.activity_state`) are independent dimensions — an idle AI
+   session does not make a device `working`. Dashboard and desktop clients
+   should render both dimensions separately.
+3. Server DB: migration **v6** (nullable `sessions.coding_json`); additive
+   only, no backfill required. Rollback: drop the column or restore the
+   previous binary (v5 databases open unchanged).
+4. Dashboard: minimal AI session rendering (tool badge, session count,
+   observed/inferred evidence badge, last activity, stale marking) keyed off
+   `coding` fields — stable contract for line C's Tauri windows.
+
+所有开发线 B/C/D/E 在开始前请同步最新 main（含本 PR）并阅读 `docs/identity-presence.md` 与 `docs/coding-activity.md`。
 
 ## Implemented but not verified in this environment / 已实现但未在当前环境验证
 

@@ -1,0 +1,23 @@
+{
+  "device_id": "01900000-0000-7000-8000-0000000000aa",
+  "event_id": "01900000-0000-7000-8000-000000000014",
+  "event_type": "repository.migrated",
+  "local_repository_id": "lr_4f1c2a9b",
+  "occurred_at": "2026-12-30T12:00:20Z",
+  "payload": {
+    "canonical_remote": "github.com/acme/renamed-example",
+    "has_remote": true,
+    "host": "github.com",
+    "local_repository_id": "lr_4f1c2a9b",
+    "name": "renamed-example",
+    "owner": "acme",
+    "previous_repository_id": "repo_6f553e6b1c2a9b4d",
+    "worktree_count": 2
+  },
+  "repository_id": "repo_7c9d4f2a1b8e6c30",
+  "schema_version": 1,
+  "sequence": 1020,
+  "session_id": null,
+  "source": "repository-discovery",
+  "workspace_id": null
+}

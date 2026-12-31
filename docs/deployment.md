@@ -183,7 +183,10 @@ your deployment.
   or leave as-is for typical team volumes; see `docs/status.md`.
 - **Health**: `curl https://pulse.example.com/healthz`.
 - **Upgrades**: replace the binary and restart; migrations run automatically
-  (`schema_migrations`).
+  (`schema_migrations`). Before upgrading take a backup
+  (`sqlite3 server.db ".backup server-pre-v5.db"`); migrations are additive-only.
+  To roll back, stop the server and restore the pre-upgrade database backup
+  (see `docs/identity-presence.md` for v5 details).
 - **Security checklist**: HTTPS only, `MYPULSE_DASHBOARD_TOKEN` set, admin
   token long/random, database file readable only by the service account
   (`chmod 600`), reverse proxy access logs do not contain `?token=` (the
@@ -194,7 +197,7 @@ your deployment.
 - **备份**：SQLite 使用 WAL 模式；可使用 `sqlite3 mypulse.db ".backup backup.db"`，或停止服务后复制 `mypulse.db*`。
 - **数据保留**：`events`、`activity` 和 `stream_log` 会随活动增长。v0.1 需要手动清理（例如 `DELETE FROM events WHERE occurred_at < date('now','-90 day')`），或按典型团队规模保留现状；详见 `docs/status.md`。
 - **健康检查**：`curl https://pulse.example.com/healthz`。
-- **升级**：替换二进制并重启；数据库迁移会自动执行（`schema_migrations`）。
+- **升级**：替换二进制并重启；数据库迁移会自动执行（`schema_migrations`）。升级前请备份（`sqlite3 server.db ".backup server-pre-v5.db"`）；迁移仅新增列。回滚时停止服务端并恢复升级前数据库备份（v5 细节见 `docs/identity-presence.md`）。
 - **安全检查清单**：仅启用 HTTPS；设置 `MYPULSE_DASHBOARD_TOKEN`；管理员令牌足够长且随机；数据库文件仅服务账号可读（`chmod 600`）；反向代理访问日志中不包含 `?token=`（看板仅在 EventSource 无法设置请求头时才通过 `?token=` 传参——优先选择支持请求头注入的代理，或限制日志记录）；仅当启用轮询时才在出站防火墙放行服务端访问 `api.github.com`。
 
 ## 9. Integrating into the existing lab dashboard / 集成到现有实验室看板

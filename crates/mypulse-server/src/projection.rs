@@ -438,6 +438,228 @@ impl Order {
     }
 }
 
+/// Decide whether an incoming presence transition (heartbeat/snapshot/offline)
+/// supersedes the device's stored presence. A strictly newer daemon generation
+/// always wins; the same generation is ordered by `(occurred_at, sequence)`;
+/// a stale generation or an old event from the same generation is ignored.
+fn presence_accepts(
+    conn: &Connection,
+    device_id: &str,
+    generation: Option<u64>,
+    ord: Order,
+) -> Result<bool, rusqlite::Error> {
+    let row: Option<(i64, Option<String>, i64, i64)> = conn
+        .query_row(
+            "SELECT presence_generation, presence_state, presence_event_us, presence_sequence
+             FROM devices WHERE device_id=?1",
+            params![device_id],
+            |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?)),
+        )
+        .optional()?;
+    let Some((stored_gen, stored_state, stored_us, stored_seq)) = row else {
+        return Ok(false);
+    };
+    let stored_gen = stored_gen.max(0) as u64;
+    match generation {
+        Some(g) if g > stored_gen => Ok(true),
+        Some(g) if g == stored_gen => {
+            if stored_gen == 0 && stored_state.is_none() {
+                Ok(true)
+            } else {
+                Ok(ord.newer_than(stored_us, stored_seq))
+            }
+        }
+        Some(_) => Ok(false),
+        // Legacy clients without a generation use the event ordering tuple.
+        None => Ok(ord.newer_than(stored_us, stored_seq)),
+    }
+}
+
+/// Does this repository row have any durable reference (history or current)?
+fn repository_has_references(
+    conn: &Connection,
+    repository_id: &str,
+) -> Result<bool, rusqlite::Error> {
+    let exists: i64 = conn.query_row(
+        "SELECT CASE WHEN
+            EXISTS(SELECT 1 FROM events WHERE repository_id=?1)
+            OR EXISTS(SELECT 1 FROM activity WHERE repository_id=?1)
+            OR EXISTS(SELECT 1 FROM sessions WHERE repository_id=?1)
+            OR EXISTS(SELECT 1 FROM summaries WHERE repository_id=?1)
+            OR EXISTS(SELECT 1 FROM repo_local WHERE repository_id=?1)
+            OR EXISTS(SELECT 1 FROM workspaces WHERE repository_id=?1)
+            OR EXISTS(SELECT 1 FROM github_issues WHERE repository_id=?1)
+            OR EXISTS(SELECT 1 FROM github_pulls WHERE repository_id=?1)
+            OR EXISTS(SELECT 1 FROM github_ci WHERE repository_id=?1)
+         THEN 1 ELSE 0 END",
+        params![repository_id],
+        |r| r.get(0),
+    )?;
+    Ok(exists != 0)
+}
+
+/// Classify a repository row as `active` (has at least one active workspace),
+/// `historical` (no active workspace but still referenced by history) or
+/// `orphan` (no references at all). Historical/orphan rows are never deleted
+/// here so historical events and ACLs keep resolving.
+fn refresh_repository_lifecycle(
+    conn: &Connection,
+    repository_id: &str,
+) -> Result<(), rusqlite::Error> {
+    let active: i64 = conn.query_row(
+        "SELECT COUNT(*) FROM workspaces WHERE repository_id=?1 AND active=1",
+        params![repository_id],
+        |r| r.get(0),
+    )?;
+    let lifecycle = if active > 0 {
+        "active"
+    } else if repository_has_references(conn, repository_id)? {
+        "historical"
+    } else {
+        "orphan"
+    };
+    conn.execute(
+        "UPDATE repositories SET lifecycle=?1 WHERE repository_id=?2 AND lifecycle <> ?1",
+        params![lifecycle, repository_id],
+    )?;
+    Ok(())
+}
+
+/// Resolve the repository id currently valid for an event. Once a clone has a
+/// newer identity mapping (discovery/migration), late events from the same
+/// clone that still carry the old id are applied to the mapped identity so a
+/// delayed event can never revert the workspace to the old project.
+fn effective_repository_id(
+    conn: &Connection,
+    event: &ActivityEvent,
+    fallback: &str,
+) -> Result<String, rusqlite::Error> {
+    let Some(local_id) = event.local_repository_id.as_deref() else {
+        return Ok(fallback.to_string());
+    };
+    let mapping: Option<(String, i64, i64)> = conn
+        .query_row(
+            "SELECT repository_id, updated_us, updated_sequence
+             FROM repo_local WHERE device_id=?1 AND local_repository_id=?2",
+            params![event.device_id.to_string(), local_id],
+            |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)),
+        )
+        .optional()?;
+    let Some((mapped, _updated_us, _updated_seq)) = mapping else {
+        return Ok(fallback.to_string());
+    };
+    // The clone-level identity mapping (updated by discovery/migration) is
+    // authoritative for workspace/session state; a stale event carrying the
+    // old repository id can never revert the clone to the old project.
+    let _ = fallback;
+    Ok(mapped)
+}
+
+#[derive(Debug, Clone)]
+struct RepoAclInfo {
+    owner_member_id: Option<String>,
+    visibility: Option<String>,
+    shared_at: Option<String>,
+    canonical_remote: Option<String>,
+}
+
+fn fetch_repo_acl(
+    conn: &Connection,
+    repository_id: &str,
+) -> Result<Option<RepoAclInfo>, rusqlite::Error> {
+    conn.query_row(
+        "SELECT owner_member_id, visibility, shared_at, canonical_remote
+         FROM repositories WHERE repository_id=?1",
+        params![repository_id],
+        |r| {
+            Ok(RepoAclInfo {
+                owner_member_id: r.get(0)?,
+                visibility: r.get(1)?,
+                shared_at: r.get(2)?,
+                canonical_remote: r.get(3)?,
+            })
+        },
+    )
+    .optional()
+}
+
+/// A migration/re-point must never widen visibility of a private repository.
+/// Moving a private source is allowed only when the target is absent, is
+/// private for the same owner, or has no active workspaces and belongs to the
+/// same owner (or is an unowned metadata placeholder) so that its ACL can be
+/// replaced with the source's private ACL.
+fn migration_acl_allowed(
+    conn: &Connection,
+    old_repository_id: &str,
+    new_repository_id: &str,
+    member_id: &str,
+) -> Result<bool, rusqlite::Error> {
+    let Some(old) = fetch_repo_acl(conn, old_repository_id)? else {
+        return Ok(true);
+    };
+    if old.visibility.as_deref() != Some("private") {
+        return Ok(true);
+    }
+    let old_owner = old.owner_member_id.as_deref().unwrap_or(member_id);
+    if old_owner != member_id {
+        return Ok(false);
+    }
+    let Some(new) = fetch_repo_acl(conn, new_repository_id)? else {
+        return Ok(true);
+    };
+    if new.visibility.as_deref() == Some("private")
+        && new.owner_member_id.as_deref() == Some(old_owner)
+    {
+        return Ok(true);
+    }
+    let active_workspaces: i64 = conn.query_row(
+        "SELECT COUNT(*) FROM workspaces WHERE repository_id=?1 AND active=1",
+        params![new_repository_id],
+        |r| r.get(0),
+    )?;
+    if active_workspaces == 0 {
+        if new.owner_member_id.as_deref() == Some(old_owner) {
+            return Ok(true);
+        }
+        if new.owner_member_id.is_none() && new.canonical_remote.is_none() {
+            return Ok(true);
+        }
+    }
+    Ok(false)
+}
+
+/// Re-point all workspaces/sessions of one local clone from the old logical
+/// repository id to the new one and archive the old project row when it has no
+/// remaining active workspaces. Historical event/activity rows keep their
+/// original repository_id; the old repository row is retained as `historical`.
+fn repoint_clone_identity(
+    tx: &Connection,
+    device_id: &str,
+    local_repository_id: &str,
+    old_repository_id: &str,
+    new_repository_id: &str,
+) -> Result<(), rusqlite::Error> {
+    tx.execute(
+        "UPDATE workspaces SET repository_id=?1 WHERE device_id=?2 AND local_repository_id=?3",
+        params![new_repository_id, device_id, local_repository_id],
+    )?;
+    tx.execute(
+        "UPDATE sessions SET repository_id=?1 WHERE workspace_id IN (
+            SELECT workspace_id FROM workspaces WHERE device_id=?2 AND local_repository_id=?3
+         )",
+        params![new_repository_id, device_id, local_repository_id],
+    )?;
+    if !old_repository_id.is_empty() && old_repository_id != new_repository_id {
+        tx.execute(
+            "UPDATE repositories SET merged_into=?1 WHERE repository_id=?2",
+            params![new_repository_id, old_repository_id],
+        )?;
+        refresh_repository_lifecycle(tx, old_repository_id)?;
+    }
+    refresh_repository_lifecycle(tx, new_repository_id)?;
+    Ok(())
+}
+
 // ---------------------------------------------------------------------------
 // Activity / stream helpers
 // ---------------------------------------------------------------------------
@@ -530,8 +752,12 @@ pub fn latest_stream_cursor(conn: &Connection) -> Result<i64, rusqlite::Error> {
 
 fn event_kind(event_type: EventType) -> &'static str {
     match event_type {
-        EventType::DeviceHeartbeat | EventType::DeviceStateSnapshot => "device",
-        EventType::RepositoryDiscovered | EventType::RepositoryRemoved => "repository",
+        EventType::DeviceHeartbeat | EventType::DeviceStateSnapshot | EventType::DeviceOffline => {
+            "device"
+        }
+        EventType::RepositoryDiscovered
+        | EventType::RepositoryMigrated
+        | EventType::RepositoryRemoved => "repository",
         EventType::WorktreeDiscovered
         | EventType::WorktreeRemoved
         | EventType::WorktreeStateChanged => "worktree",
@@ -888,6 +1114,17 @@ pub fn ingest_event(
             ));
         }
     }
+    if let EventBody::RepositoryMigrated(p) = &event.body {
+        if repository_private_to_other(&tx, &p.previous_repository_id, member_id)? {
+            return Ok((
+                IngestOutcome {
+                    status: IngestStatus::Rejected,
+                    reason: Some("repository_private".into()),
+                },
+                None,
+            ));
+        }
+    }
     let event_type = event.event_type();
     let payload_json = serde_json::to_string(&event.body).unwrap_or_else(|_| "{}".into());
     tx.execute(
@@ -910,10 +1147,25 @@ pub fn ingest_event(
             payload_json,
         ],
     )?;
-    tx.execute(
-        "UPDATE devices SET last_seen_at=?1, last_sequence=MAX(last_sequence, ?2) WHERE device_id=?3",
-        params![fmt_ts(now), event.sequence as i64, device_id],
-    )?;
+    let is_presence_event = matches!(
+        event.body,
+        EventBody::DeviceHeartbeat(_)
+            | EventBody::DeviceOffline(_)
+            | EventBody::DeviceStateSnapshot(_)
+    );
+    if is_presence_event {
+        // Presence handlers update last_seen_at only when the event is
+        // accepted for the current generation/ordering.
+        tx.execute(
+            "UPDATE devices SET last_sequence=MAX(last_sequence, ?1) WHERE device_id=?2",
+            params![event.sequence as i64, device_id],
+        )?;
+    } else {
+        tx.execute(
+            "UPDATE devices SET last_seen_at=?1, last_sequence=MAX(last_sequence, ?2) WHERE device_id=?3",
+            params![fmt_ts(now), event.sequence as i64, device_id],
+        )?;
+    }
 
     let draft = apply_event_tx(&tx, member_id, device_id, event, now)?;
 
@@ -1023,10 +1275,40 @@ fn apply_event_tx(
     let draft = describe_activity(event, prev_coding_state);
     let result = match &event.body {
         EventBody::DeviceHeartbeat(p) => {
-            tx.execute(
-                "UPDATE devices SET paused=?1, pending_events=?2, online_since=?3, last_seen_at=?4 WHERE device_id=?5",
-                params![p.paused as i64, p.pending_events as i64, fmt_ts(p.online_since), now_s, device_id],
-            )?;
+            if presence_accepts(tx, device_id, p.generation, ord)? {
+                let generation = p.generation.unwrap_or(0) as i64;
+                tx.execute(
+                    "UPDATE devices SET paused=?1, pending_events=?2, online_since=?3, last_seen_at=?4,
+                        presence_state='online',
+                        presence_generation=CASE WHEN ?5 > 0 THEN ?5 ELSE presence_generation END,
+                        presence_heartbeat_at=?4,
+                        heartbeat_interval_seconds=COALESCE(?6, heartbeat_interval_seconds),
+                        presence_event_us=?7, presence_sequence=?8
+                     WHERE device_id=?9",
+                    params![
+                        p.paused as i64,
+                        p.pending_events as i64,
+                        fmt_ts(p.online_since),
+                        now_s,
+                        generation,
+                        p.heartbeat_interval_seconds.map(|v| v as i64),
+                        ord.us,
+                        ord.seq,
+                        device_id
+                    ],
+                )?;
+            }
+            Ok(None)
+        }
+        EventBody::DeviceOffline(p) => {
+            if presence_accepts(tx, device_id, Some(p.generation), ord)? {
+                tx.execute(
+                    "UPDATE devices SET presence_state='stopped', presence_generation=?1,
+                        presence_event_us=?2, presence_sequence=?3, last_seen_at=?4
+                     WHERE device_id=?5",
+                    params![p.generation as i64, ord.us, ord.seq, now_s, device_id],
+                )?;
+            }
             Ok(None)
         }
         EventBody::DeviceStateSnapshot(p) => {
@@ -1039,17 +1321,34 @@ fn apply_event_tx(
                     .clone()
                     .unwrap_or_else(|| format!("local_{}", p.local_repository_id))
             });
-            let existing: Option<(String, String)> = tx
+            let mapping: Option<(String, i64, i64)> = tx
                 .query_row(
-                    "SELECT name, first_seen_at FROM repositories WHERE repository_id=?1",
+                    "SELECT repository_id, updated_us, updated_sequence FROM repo_local
+                     WHERE device_id=?1 AND local_repository_id=?2",
+                    params![device_id, p.local_repository_id],
+                    |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)),
+                )
+                .optional()?;
+            let stale_mapping = mapping
+                .as_ref()
+                .is_some_and(|(_, us, seq)| !ord.newer_than(*us, *seq));
+            if stale_mapping {
+                // A newer discovery/migration already established this
+                // clone's identity; this is a delayed older discovery event.
+                return Ok(None);
+            }
+            let existing: Option<(i64, Option<String>)> = tx
+                .query_row(
+                    "SELECT 1, canonical_remote FROM repositories WHERE repository_id=?1",
                     params![repo_id],
                     |r| Ok((r.get(0)?, r.get(1)?)),
                 )
                 .optional()?;
+            let permissive_owner = (existing.is_none()).then_some(member_id);
             if existing.is_none() {
                 tx.execute(
-                    "INSERT INTO repositories(repository_id, name, canonical_remote, host, owner, has_remote, first_seen_at, updated_at)
-                     VALUES(?1,?2,?3,?4,?5,?6,?7,?8)",
+                    "INSERT INTO repositories(repository_id, name, canonical_remote, host, owner, has_remote, first_seen_at, updated_at, owner_member_id, lifecycle)
+                     VALUES(?1,?2,?3,?4,?5,?6,?7,?8,?9,'active')",
                     params![
                         repo_id,
                         p.name,
@@ -1059,39 +1358,210 @@ fn apply_event_tx(
                         p.has_remote as i64,
                         fmt_ts(event.occurred_at),
                         now_s,
+                        permissive_owner,
                     ],
                 )?;
             } else {
                 tx.execute(
                     "UPDATE repositories SET name=?1, canonical_remote=COALESCE(?2, canonical_remote), host=COALESCE(?3, host),
-                        owner=COALESCE(?4, owner), has_remote=?5, updated_at=?6 WHERE repository_id=?7",
+                        owner=COALESCE(?4, owner), has_remote=?5, updated_at=?6, lifecycle='active', merged_into=NULL WHERE repository_id=?7",
                     params![p.name, p.canonical_remote, p.host, p.owner, p.has_remote as i64, now_s, repo_id],
                 )?;
             }
-            // Re-point workspaces if the canonical repository id changed.
+            let previous = mapping.as_ref().map(|(id, _, _)| id.clone());
             tx.execute(
-                "UPDATE repo_local SET repository_id=?1, member_id=?2, updated_at=?3 WHERE device_id=?4 AND local_repository_id=?5",
-                params![repo_id, member_id, now_s, device_id, p.local_repository_id],
+                "INSERT INTO repo_local(device_id, local_repository_id, repository_id, member_id, updated_at, updated_us, updated_sequence)
+                 VALUES(?1,?2,?3,?4,?5,?6,?7)
+                 ON CONFLICT(device_id, local_repository_id) DO UPDATE SET
+                    repository_id=excluded.repository_id, member_id=excluded.member_id,
+                    updated_at=excluded.updated_at, updated_us=excluded.updated_us,
+                    updated_sequence=excluded.updated_sequence",
+                params![
+                    device_id,
+                    p.local_repository_id,
+                    repo_id,
+                    member_id,
+                    now_s,
+                    ord.us,
+                    ord.seq
+                ],
             )?;
-            let changed = tx.execute(
-                "INSERT INTO repo_local(device_id, local_repository_id, repository_id, member_id, updated_at) VALUES(?1,?2,?3,?4,?5)
-                 ON CONFLICT(device_id, local_repository_id) DO UPDATE SET repository_id=excluded.repository_id, member_id=excluded.member_id, updated_at=excluded.updated_at",
-                params![device_id, p.local_repository_id, repo_id, member_id, now_s],
-            )?;
-            let _ = changed;
+            let _ = previous;
             Ok(draft)
         }
-        EventBody::RepositoryRemoved(p) => {
-            let repo_id: Option<String> = tx
+        EventBody::RepositoryMigrated(p) => {
+            let new_id = event.repository_id.clone().unwrap_or_else(|| {
+                p.canonical_remote
+                    .clone()
+                    .unwrap_or_else(|| format!("local_{}", p.local_repository_id))
+            });
+            let mapping: Option<(String, i64, i64)> = tx
                 .query_row(
-                    "SELECT repository_id FROM repo_local WHERE device_id=?1 AND local_repository_id=?2",
+                    "SELECT repository_id, updated_us, updated_sequence FROM repo_local
+                     WHERE device_id=?1 AND local_repository_id=?2",
                     params![device_id, p.local_repository_id],
-                    |r| r.get(0),
+                    |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)),
                 )
                 .optional()?;
+            if mapping
+                .as_ref()
+                .is_some_and(|(_, us, seq)| !ord.newer_than(*us, *seq))
+            {
+                // Delayed older migration cannot override newer identity.
+                return Ok(None);
+            }
+            let previous_actual = mapping
+                .as_ref()
+                .map(|(id, _, _)| id.clone())
+                .filter(|id| id != &new_id)
+                .unwrap_or_else(|| p.previous_repository_id.clone());
+            if !migration_acl_allowed(tx, &previous_actual, &new_id, member_id)? {
+                // Refuse to widen a private repository into an existing project
+                // with broader visibility / another owner. Leave the clone on
+                // its old identity mapping so subsequent events stay protected.
+                return Ok(None);
+            }
+            let old_acl = fetch_repo_acl(tx, &previous_actual)?;
+            let old_is_private = old_acl
+                .as_ref()
+                .is_some_and(|m| m.visibility.as_deref() == Some("private"));
+            let existing_new: Option<(Option<String>, Option<String>, Option<String>)> = tx
+                .query_row(
+                    "SELECT canonical_remote, owner_member_id, visibility FROM repositories WHERE repository_id=?1",
+                    params![new_id],
+                    |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)),
+                )
+                .optional()?;
+            if existing_new.is_none() {
+                let owner_member = old_acl
+                    .as_ref()
+                    .and_then(|m| m.owner_member_id.clone())
+                    .unwrap_or_else(|| member_id.to_string());
+                let visibility = old_acl
+                    .as_ref()
+                    .and_then(|m| m.visibility.clone())
+                    .unwrap_or_else(|| "team".to_string());
+                let shared_at = old_acl.as_ref().and_then(|m| m.shared_at.clone());
+                tx.execute(
+                    "INSERT INTO repositories(repository_id, name, canonical_remote, host, owner, has_remote, first_seen_at, updated_at,
+                        owner_member_id, visibility, shared_at, lifecycle, merged_into)
+                     VALUES(?1,?2,?3,?4,?5,?6,?7,?8,?9,?10,?11,'active',NULL)",
+                    params![
+                        new_id,
+                        p.name,
+                        p.canonical_remote,
+                        p.host,
+                        p.owner,
+                        p.has_remote as i64,
+                        fmt_ts(event.occurred_at),
+                        now_s,
+                        owner_member,
+                        visibility,
+                        shared_at,
+                    ],
+                )?;
+            } else {
+                let (was_placeholder, had_owner) = existing_new
+                    .as_ref()
+                    .map(|(canon, owner, _)| (canon.is_none(), owner.is_none()))
+                    .unwrap_or((true, true));
+                tx.execute(
+                    "UPDATE repositories SET name=?1, canonical_remote=COALESCE(?2, canonical_remote),
+                        host=COALESCE(?3, host), owner=COALESCE(?4, owner), has_remote=?5,
+                        updated_at=?6, lifecycle='active', merged_into=NULL WHERE repository_id=?7",
+                    params![
+                        p.name,
+                        p.canonical_remote,
+                        p.host,
+                        p.owner,
+                        p.has_remote as i64,
+                        now_s,
+                        new_id
+                    ],
+                )?;
+                if let Some(old_acl) = &old_acl {
+                    if was_placeholder || old_is_private {
+                        tx.execute(
+                            "UPDATE repositories SET owner_member_id=?1, visibility=?2, shared_at=?3 WHERE repository_id=?4",
+                            params![
+                                old_acl
+                                    .owner_member_id
+                                    .as_deref()
+                                    .unwrap_or(member_id),
+                                old_acl.visibility.as_deref().unwrap_or("team"),
+                                old_acl.shared_at,
+                                new_id
+                            ],
+                        )?;
+                    } else if had_owner {
+                        tx.execute(
+                            "UPDATE repositories SET owner_member_id=?1 WHERE repository_id=?2 AND owner_member_id IS NULL",
+                            params![
+                                old_acl
+                                    .owner_member_id
+                                    .as_deref()
+                                    .unwrap_or(member_id),
+                                new_id
+                            ],
+                        )?;
+                    }
+                } else if had_owner {
+                    tx.execute(
+                        "UPDATE repositories SET owner_member_id=?1 WHERE repository_id=?2 AND owner_member_id IS NULL",
+                        params![member_id, new_id],
+                    )?;
+                }
+            }
             tx.execute(
-                "DELETE FROM repo_local WHERE device_id=?1 AND local_repository_id=?2",
-                params![device_id, p.local_repository_id],
+                "INSERT INTO repo_local(device_id, local_repository_id, repository_id, member_id, updated_at, updated_us, updated_sequence)
+                 VALUES(?1,?2,?3,?4,?5,?6,?7)
+                 ON CONFLICT(device_id, local_repository_id) DO UPDATE SET
+                    repository_id=excluded.repository_id, member_id=excluded.member_id,
+                    updated_at=excluded.updated_at, updated_us=excluded.updated_us,
+                    updated_sequence=excluded.updated_sequence",
+                params![
+                    device_id,
+                    p.local_repository_id,
+                    new_id,
+                    member_id,
+                    now_s,
+                    ord.us,
+                    ord.seq
+                ],
+            )?;
+            repoint_clone_identity(
+                tx,
+                device_id,
+                &p.local_repository_id,
+                &previous_actual,
+                &new_id,
+            )?;
+            Ok(None)
+        }
+        EventBody::RepositoryRemoved(p) => {
+            let mapping: Option<(String, i64, i64)> = tx
+                .query_row(
+                    "SELECT repository_id, updated_us, updated_sequence FROM repo_local
+                     WHERE device_id=?1 AND local_repository_id=?2",
+                    params![device_id, p.local_repository_id],
+                    |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)),
+                )
+                .optional()?;
+            if mapping
+                .as_ref()
+                .is_some_and(|(_, us, seq)| !ord.newer_than(*us, *seq))
+            {
+                // A delayed removal older than the clone's latest identity
+                // transition must not deactivate the migrated workspaces.
+                return Ok(None);
+            }
+            let repo_id = mapping.as_ref().map(|(id, _, _)| id.clone());
+            // Keep the repo_local row as an ordering tombstone so late older
+            // migration/discovery events cannot revive/revert this clone.
+            tx.execute(
+                "UPDATE repo_local SET updated_at=?1, updated_us=?2, updated_sequence=?3
+                 WHERE device_id=?4 AND local_repository_id=?5",
+                params![now_s, ord.us, ord.seq, device_id, p.local_repository_id],
             )?;
             for mut w in list_workspaces(tx)? {
                 if w.device_id == device_id
@@ -1105,17 +1575,20 @@ fn apply_event_tx(
                     save_workspace(tx, &w)?;
                 }
             }
-            let _ = repo_id;
+            if let Some(repo_id) = repo_id {
+                refresh_repository_lifecycle(tx, &repo_id)?;
+            }
             Ok(draft)
         }
         EventBody::WorktreeDiscovered(p) => {
             let Some(ws_id) = event.workspace_id.clone() else {
                 return Ok(None);
             };
-            let repo_id = event
+            let fallback_repo = event
                 .repository_id
                 .clone()
                 .unwrap_or_else(|| "local_unknown".into());
+            let repo_id = effective_repository_id(tx, event, &fallback_repo)?;
             ensure_repository(tx, &repo_id, None, now)?;
             let existed = get_workspace(tx, &ws_id)?;
             let was_active = existed.as_ref().map(|w| w.active).unwrap_or(false);
@@ -1137,6 +1610,7 @@ fn apply_event_tx(
                 row.last_occurred_us = ord.us;
                 row.last_sequence = ord.seq;
                 save_workspace(tx, &row)?;
+                refresh_repository_lifecycle(tx, &row.repository_id)?;
             }
             if was_active {
                 Ok(None)
@@ -1163,16 +1637,18 @@ fn apply_event_tx(
             row.last_occurred_us = ord.us;
             row.last_sequence = ord.seq;
             save_workspace(tx, &row)?;
+            refresh_repository_lifecycle(tx, &row.repository_id)?;
             Ok(draft)
         }
         EventBody::WorktreeStateChanged(p) => {
             let Some(ws_id) = event.workspace_id.clone() else {
                 return Ok(None);
             };
-            let repo_id = event
+            let fallback_repo = event
                 .repository_id
                 .clone()
                 .unwrap_or_else(|| "local_unknown".into());
+            let repo_id = effective_repository_id(tx, event, &fallback_repo)?;
             ensure_repository(tx, &repo_id, None, now)?;
             let mut row = load_or_placeholder_workspace(
                 tx, &ws_id, &repo_id, event, member_id, device_id, now,
@@ -1202,16 +1678,18 @@ fn apply_event_tx(
             row.last_occurred_us = ord.us;
             row.last_sequence = ord.seq;
             save_workspace(tx, &row)?;
+            refresh_repository_lifecycle(tx, &row.repository_id)?;
             Ok(None)
         }
         EventBody::GitWorkspaceChanged(p) => {
             let Some(ws_id) = event.workspace_id.clone() else {
                 return Ok(None);
             };
-            let repo_id = event
+            let fallback_repo = event
                 .repository_id
                 .clone()
                 .unwrap_or_else(|| "local_unknown".into());
+            let repo_id = effective_repository_id(tx, event, &fallback_repo)?;
             ensure_repository(tx, &repo_id, None, now)?;
             let mut row = load_or_placeholder_workspace(
                 tx, &ws_id, &repo_id, event, member_id, device_id, now,
@@ -1238,16 +1716,18 @@ fn apply_event_tx(
             row.last_occurred_us = ord.us;
             row.last_sequence = ord.seq;
             save_workspace(tx, &row)?;
+            refresh_repository_lifecycle(tx, &row.repository_id)?;
             Ok(None)
         }
         EventBody::GitBranchChanged(p) => {
             let Some(ws_id) = event.workspace_id.clone() else {
                 return Ok(None);
             };
-            let repo_id = event
+            let fallback_repo = event
                 .repository_id
                 .clone()
                 .unwrap_or_else(|| "local_unknown".into());
+            let repo_id = effective_repository_id(tx, event, &fallback_repo)?;
             ensure_repository(tx, &repo_id, None, now)?;
             let mut row = load_or_placeholder_workspace(
                 tx, &ws_id, &repo_id, event, member_id, device_id, now,
@@ -1266,16 +1746,18 @@ fn apply_event_tx(
             row.last_occurred_us = ord.us;
             row.last_sequence = ord.seq;
             save_workspace(tx, &row)?;
+            refresh_repository_lifecycle(tx, &row.repository_id)?;
             Ok(draft)
         }
         EventBody::GitHeadChanged(p) => {
             let Some(ws_id) = event.workspace_id.clone() else {
                 return Ok(None);
             };
-            let repo_id = event
+            let fallback_repo = event
                 .repository_id
                 .clone()
                 .unwrap_or_else(|| "local_unknown".into());
+            let repo_id = effective_repository_id(tx, event, &fallback_repo)?;
             ensure_repository(tx, &repo_id, None, now)?;
             let mut row = load_or_placeholder_workspace(
                 tx, &ws_id, &repo_id, event, member_id, device_id, now,
@@ -1292,16 +1774,18 @@ fn apply_event_tx(
             row.last_occurred_us = ord.us;
             row.last_sequence = ord.seq;
             save_workspace(tx, &row)?;
+            refresh_repository_lifecycle(tx, &row.repository_id)?;
             Ok(None)
         }
         EventBody::GitCommitCreated(p) => {
             let Some(ws_id) = event.workspace_id.clone() else {
                 return Ok(None);
             };
-            let repo_id = event
+            let fallback_repo = event
                 .repository_id
                 .clone()
                 .unwrap_or_else(|| "local_unknown".into());
+            let repo_id = effective_repository_id(tx, event, &fallback_repo)?;
             ensure_repository(tx, &repo_id, None, now)?;
             let mut row = load_or_placeholder_workspace(
                 tx, &ws_id, &repo_id, event, member_id, device_id, now,
@@ -1320,6 +1804,7 @@ fn apply_event_tx(
             row.last_occurred_us = ord.us;
             row.last_sequence = ord.seq;
             save_workspace(tx, &row)?;
+            refresh_repository_lifecycle(tx, &row.repository_id)?;
             Ok(draft)
         }
         EventBody::SessionStarted(p)
@@ -1329,13 +1814,17 @@ fn apply_event_tx(
             let Some(sid) = event.session_id.clone() else {
                 return Ok(None);
             };
+            let effective_repo = match event.repository_id.as_deref() {
+                Some(r) => Some(effective_repository_id(tx, event, r)?),
+                None => None,
+            };
             let existing = get_session(tx, &sid)?;
             let mut row = match existing {
                 Some(r) => r,
                 None => SessionDbRow {
                     session_id: sid.clone(),
                     workspace_id: event.workspace_id.clone(),
-                    repository_id: event.repository_id.clone(),
+                    repository_id: effective_repo.clone(),
                     member_id: member_id.to_string(),
                     device_id: device_id.to_string(),
                     source: p.source,
@@ -1358,12 +1847,8 @@ fn apply_event_tx(
             if !ord.newer_than(row.last_occurred_us, row.last_sequence) {
                 return Ok(None);
             }
-            if event.workspace_id.is_some() {
-                row.workspace_id = event.workspace_id.clone();
-            }
-            if event.repository_id.is_some() {
-                row.repository_id = event.repository_id.clone();
-            }
+            row.workspace_id = row.workspace_id.or_else(|| event.workspace_id.clone());
+            row.repository_id = effective_repo.clone().or(row.repository_id);
             row.source = p.source;
             if p.coding.is_some() {
                 row.coding = p.coding.clone();
@@ -1549,8 +2034,18 @@ fn apply_snapshot_tx(
     now: DateTime<Utc>,
 ) -> Result<(), rusqlite::Error> {
     let now_s = fmt_ts(now);
+    // Stale snapshots from an older daemon generation / older ordering must
+    // never revive a stopped device or revert newer projected state.
+    if !presence_accepts(tx, device_id, snap.generation, ord)? {
+        return Ok(());
+    }
+    let generation = snap.generation.unwrap_or(0) as i64;
     tx.execute(
-        "UPDATE devices SET name=?1, os=?2, arch=?3, agent_version=?4, paused=?5, last_seen_at=?6, online_since=COALESCE(?7, online_since) WHERE device_id=?8",
+        "UPDATE devices SET name=?1, os=?2, arch=?3, agent_version=?4, paused=?5, last_seen_at=?6,
+            online_since=COALESCE(?7, online_since), presence_state='online',
+            presence_generation=CASE WHEN ?8 > 0 THEN ?8 ELSE presence_generation END,
+            presence_heartbeat_at=?6, presence_event_us=?9, presence_sequence=?10
+         WHERE device_id=?11",
         params![
             snap.device.name,
             snap.device.os,
@@ -1559,6 +2054,9 @@ fn apply_snapshot_tx(
             snap.paused as i64,
             now_s,
             fmt_ts(snap.generated_at),
+            generation,
+            ord.us,
+            ord.seq,
             device_id,
         ],
     )?;
@@ -1569,6 +2067,37 @@ fn apply_snapshot_tx(
         if repository_private_to_other(tx, &repo.repository_id, member_id)? {
             continue;
         }
+        let mapping: Option<(String, i64, i64)> = tx
+            .query_row(
+                "SELECT repository_id, updated_us, updated_sequence FROM repo_local
+                 WHERE device_id=?1 AND local_repository_id=?2",
+                params![device_id, repo.local_repository_id],
+                |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)),
+            )
+            .optional()?;
+        let mapping_fresh = mapping
+            .as_ref()
+            .map(|(_, us, seq)| ord.newer_than(*us, *seq))
+            .unwrap_or(true);
+        if !mapping_fresh {
+            continue;
+        }
+        let previous_id = mapping.as_ref().map(|(id, _, _)| id.clone());
+        let mut old_acl_for_copy: Option<RepoAclInfo> = None;
+        if let Some(old_id) = previous_id.as_ref() {
+            if old_id != &repo.repository_id {
+                if !migration_acl_allowed(tx, old_id, &repo.repository_id, member_id)? {
+                    // Keep the clone on its old protected identity; the
+                    // workspace loop falls back to repo_local and stays private.
+                    continue;
+                }
+                if let Some(acl) = fetch_repo_acl(tx, old_id)? {
+                    if acl.visibility.as_deref() == Some("private") {
+                        old_acl_for_copy = Some(acl);
+                    }
+                }
+            }
+        }
         local_to_repo.insert(repo.local_repository_id.clone(), repo.repository_id.clone());
         let existing: Option<String> = tx
             .query_row(
@@ -1578,9 +2107,18 @@ fn apply_snapshot_tx(
             )
             .optional()?;
         if existing.is_none() {
+            let owner_member = old_acl_for_copy
+                .as_ref()
+                .and_then(|m| m.owner_member_id.clone())
+                .unwrap_or_else(|| member_id.to_string());
+            let visibility = old_acl_for_copy
+                .as_ref()
+                .and_then(|m| m.visibility.clone())
+                .unwrap_or_else(|| "team".to_string());
+            let shared_at = old_acl_for_copy.as_ref().and_then(|m| m.shared_at.clone());
             tx.execute(
-                "INSERT INTO repositories(repository_id, name, canonical_remote, host, owner, has_remote, first_seen_at, updated_at, owner_member_id)
-                 VALUES(?1,?2,?3,?4,?5,?6,?7,?8,?9)",
+                "INSERT INTO repositories(repository_id, name, canonical_remote, host, owner, has_remote, first_seen_at, updated_at, owner_member_id, visibility, shared_at, lifecycle)
+                 VALUES(?1,?2,?3,?4,?5,?6,?7,?8,?9,?10,?11,'active')",
                 params![
                     repo.repository_id,
                     repo.name,
@@ -1590,22 +2128,59 @@ fn apply_snapshot_tx(
                     repo.has_remote as i64,
                     fmt_ts(snap.generated_at),
                     now_s,
-                    member_id,
+                    owner_member,
+                    visibility,
+                    shared_at,
                 ],
             )?;
         } else {
             tx.execute(
                 "UPDATE repositories SET name=?1, canonical_remote=COALESCE(?2, canonical_remote), host=COALESCE(?3, host),
-                    owner=COALESCE(?4, owner), has_remote=?5, updated_at=?6 WHERE repository_id=?7",
+                    owner=COALESCE(?4, owner), has_remote=?5, updated_at=?6, lifecycle='active', merged_into=NULL WHERE repository_id=?7",
                 params![repo.name, repo.canonical_remote, repo.host, repo.owner, repo.has_remote as i64, now_s, repo.repository_id],
             )?;
-            claim_repository_owner(tx, &repo.repository_id, member_id)?;
+            if let Some(acl) = &old_acl_for_copy {
+                tx.execute(
+                    "UPDATE repositories SET owner_member_id=?1, visibility=?2, shared_at=?3 WHERE repository_id=?4",
+                    params![
+                        acl.owner_member_id.as_deref().unwrap_or(member_id),
+                        acl.visibility.as_deref().unwrap_or("private"),
+                        acl.shared_at,
+                        repo.repository_id
+                    ],
+                )?;
+            } else {
+                claim_repository_owner(tx, &repo.repository_id, member_id)?;
+            }
         }
         tx.execute(
-            "INSERT INTO repo_local(device_id, local_repository_id, repository_id, member_id, updated_at) VALUES(?1,?2,?3,?4,?5)
-             ON CONFLICT(device_id, local_repository_id) DO UPDATE SET repository_id=excluded.repository_id, member_id=excluded.member_id, updated_at=excluded.updated_at",
-            params![device_id, repo.local_repository_id, repo.repository_id, member_id, now_s],
+            "INSERT INTO repo_local(device_id, local_repository_id, repository_id, member_id, updated_at, updated_us, updated_sequence)
+             VALUES(?1,?2,?3,?4,?5,?6,?7)
+             ON CONFLICT(device_id, local_repository_id) DO UPDATE SET
+                repository_id=excluded.repository_id, member_id=excluded.member_id,
+                updated_at=excluded.updated_at, updated_us=excluded.updated_us,
+                updated_sequence=excluded.updated_sequence",
+            params![
+                device_id,
+                repo.local_repository_id,
+                repo.repository_id,
+                member_id,
+                now_s,
+                ord.us,
+                ord.seq
+            ],
         )?;
+        if let Some(old_id) = previous_id {
+            if old_id != repo.repository_id {
+                repoint_clone_identity(
+                    tx,
+                    device_id,
+                    &repo.local_repository_id,
+                    &old_id,
+                    &repo.repository_id,
+                )?;
+            }
+        }
     }
 
     let mut seen_ws: std::collections::HashSet<String> = std::collections::HashSet::new();
@@ -1667,12 +2242,14 @@ fn apply_snapshot_tx(
     }
     // The snapshot is authoritative for this device: workspaces not listed are
     // inactive, unless a newer event has already been applied.
+    let mut deactivated_repos: std::collections::HashSet<String> = std::collections::HashSet::new();
     for mut w in list_workspaces(tx)? {
         if w.device_id == device_id
             && w.active
             && !seen_ws.contains(&w.workspace_id)
             && ord.newer_than(w.last_occurred_us, w.last_sequence)
         {
+            deactivated_repos.insert(w.repository_id.clone());
             w.active = false;
             w.updated_at = now;
             w.last_occurred_us = ord.us;
@@ -1683,7 +2260,17 @@ fn apply_snapshot_tx(
 
     let mut seen_sessions: std::collections::HashSet<String> = std::collections::HashSet::new();
     for s in &snap.sessions {
-        if let Some(repo_id) = &s.repository_id {
+        // Resolve the session's repository through its projected workspace so
+        // a snapshot cannot attach a session to a broader-visible project when
+        // the workspace itself stayed on a protected old identity.
+        let effective_repo = match &s.workspace_id {
+            Some(ws_id) => match get_workspace(tx, ws_id)? {
+                Some(w) => Some(w.repository_id),
+                None => continue,
+            },
+            None => s.repository_id.clone(),
+        };
+        if let Some(repo_id) = &effective_repo {
             if repository_private_to_other(tx, repo_id, member_id)? {
                 continue;
             }
@@ -1694,7 +2281,7 @@ fn apply_snapshot_tx(
             None => SessionDbRow {
                 session_id: s.session_id.clone(),
                 workspace_id: s.workspace_id.clone(),
-                repository_id: s.repository_id.clone(),
+                repository_id: effective_repo.clone(),
                 member_id: member_id.to_string(),
                 device_id: device_id.to_string(),
                 source: s.source,
@@ -1718,7 +2305,7 @@ fn apply_snapshot_tx(
             continue;
         }
         row.workspace_id = s.workspace_id.clone();
-        row.repository_id = s.repository_id.clone();
+        row.repository_id = effective_repo.clone();
         row.member_id = member_id.to_string();
         row.device_id = device_id.to_string();
         row.source = s.source;
@@ -1758,6 +2345,21 @@ fn apply_snapshot_tx(
             save_session(tx, &s)?;
         }
     }
+    // Reclassify repositories that lost their last workspace via the snapshot.
+    // Private repositories may be intentionally absent from snapshots (they are
+    // not uploaded), so keep their project row active for the owner.
+    for repo_id in deactivated_repos {
+        let visibility: Option<String> = tx
+            .query_row(
+                "SELECT visibility FROM repositories WHERE repository_id=?1",
+                params![repo_id],
+                |r| r.get(0),
+            )
+            .optional()?;
+        if visibility.as_deref() != Some("private") {
+            refresh_repository_lifecycle(tx, &repo_id)?;
+        }
+    }
     Ok(())
 }
 
@@ -1776,10 +2378,6 @@ pub fn ingest_snapshot(
         us: ts_us(snap.generated_at),
         seq: i64::MAX,
     };
-    tx.execute(
-        "UPDATE devices SET last_seen_at=?1 WHERE device_id=?2",
-        params![fmt_ts(now), device_id],
-    )?;
     apply_snapshot_tx(&tx, member_id, device_id, snap, ord, now)?;
     let update = record_stream(
         &tx,

@@ -45,10 +45,10 @@ for drift in CI. Cross-language fixtures are validated by
 |---|---|
 | `schema_version` | `1` for this document. Other values are rejected. |
 | `event_id` | Globally unique UUID (UUID v7 recommended). The server's idempotency key. |
-| `event_type` | One of the 17 event types below. Must agree with `payload`. |
+| `event_type` | One of the 20 event types below. Must agree with `payload`. |
 | `device_id` | Stable UUID generated and persisted locally **before** registration. Must equal the authenticated device. |
 | `repository_id` | Logical repository id shared by all clones of the same remote: `repo_<first 16 hex of SHA-256("mypulse-repository-v1:" + canonical_remote)>`, or `local_<uuid>` for repos without a remote. Never derived from directory or branch names. |
-| `local_repository_id` | Opaque per-clone id on the device (`lr_<uuid>`). |
+| `local_repository_id` | Opaque per-clone id on the device (`lr_<uuid>`). Stable across remote URL changes and worktrees; used with `device_id` to order identity migrations. |
 | `workspace_id` | Worktree id (`ws_<uuid>`), stable for the worktree path. |
 | `session_id` | Work session id (`sess_<uuid>`), required for `session.*`. |
 | `sequence` | Device-level strictly monotonic positive integer (allocated in the outbox transaction; gaps after crashes/coalescing are allowed and expected). |
@@ -60,10 +60,10 @@ for drift in CI. Cross-language fixtures are validated by
 |---|---|
 | `schema_version` | 本文档对应 `1`。其他取值会被拒绝。 |
 | `event_id` | 全局唯一 UUID（推荐 UUID v7），是服务端的幂等键。 |
-| `event_type` | 下文 17 种事件类型之一，必须与 `payload` 匹配。 |
+| `event_type` | 下文 20 种事件类型之一，必须与 `payload` 匹配。 |
 | `device_id` | 在注册**之前**于本地生成并持久化的稳定 UUID，必须与认证设备一致。 |
 | `repository_id` | 同一远端所有克隆共享的逻辑仓库 ID：`repo_<SHA-256("mypulse-repository-v1:" + canonical_remote) 的前 16 位十六进制>`；无远端的仓库为 `local_<uuid>`。绝不由目录名或分支名派生。 |
-| `local_repository_id` | 设备内每个克隆的不透明 ID（`lr_<uuid>`）。 |
+| `local_repository_id` | 设备内每个克隆的不透明 ID（`lr_<uuid>`）；在 remote URL 变更和 worktree 间保持稳定，并与 `device_id` 一起用于身份迁移排序。 |
 | `workspace_id` | 工作树 ID（`ws_<uuid>`），对工作树路径保持稳定。 |
 | `session_id` | 工作会话 ID（`sess_<uuid>`），`session.*` 事件必填。 |
 | `sequence` | 设备级严格单调递增的正整数（在发件箱事务中分配；崩溃或合并后允许且预期出现空洞）。 |
@@ -81,9 +81,11 @@ per batch).
 
 | `event_type` | Payload fields | Notes |
 |---|---|---|
-| `device.heartbeat` | `agent_version`, `paused`, `pending_events`, `online_since` | Coalescable; default every 60 s. Not shown on the timeline. |
-| `device.state_snapshot` | `device{name,os,arch,agent_version}`, `paused`, `repositories[]`, `workspaces[]`, `sessions[]`, `generated_at` | Full device view; normally sent to `POST /snapshots`. |
+| `device.heartbeat` | `agent_version`, `paused`, `pending_events`, `online_since`, `generation?`, `heartbeat_interval_seconds?` | Coalescable; default every 60 s. `generation` is a monotonic daemon-run number. Not shown on the timeline. |
+| `device.offline` | `generation`, `pending_events?` | Lifecycle event emitted on graceful stop / SIGTERM / SIGINT. Not coalesced; not on the timeline. |
+| `device.state_snapshot` | `device{name,os,arch,agent_version}`, `paused`, `repositories[]`, `workspaces[]`, `sessions[]`, `generated_at`, `generation?` | Full device view; normally sent to `POST /snapshots`. |
 | `repository.discovered` | `local_repository_id`, `name`, `canonical_remote?`, `host?`, `owner?`, `has_remote`, `worktree_count` | `repository_id` in envelope required. Remote is normalized; credentials stripped. |
+| `repository.migrated` | `local_repository_id`, `previous_repository_id`, `name`, `canonical_remote?`, `host?`, `owner?`, `has_remote`, `worktree_count` | Lifecycle event when a clone's logical identity changes (remote added/changed/renamed/re-added). Envelope `repository_id` is the new id; server re-points workspaces atomically and archives the old project row as historical. |
 | `repository.removed` | `local_repository_id`, `reason` (`deleted`, `moved`, `excluded`, `missing_from_scan`) | |
 | `worktree.discovered` | `local_repository_id`, `branch?`, `head_commit?`, `detached`, `is_main`, `outside_authorized_roots` | `workspace_id` required. Timeline: "Created worktree …". |
 | `worktree.removed` | `local_repository_id`, `reason` | |
@@ -101,9 +103,11 @@ per batch).
 
 | `event_type` | 负载字段 | 说明 |
 |---|---|---|
-| `device.heartbeat` | `agent_version`、`paused`、`pending_events`、`online_since` | 可合并；默认每 60 秒一次。不出现在时间线上。 |
-| `device.state_snapshot` | `device{name,os,arch,agent_version}`、`paused`、`repositories[]`、`workspaces[]`、`sessions[]`、`generated_at` | 设备完整视图；通常发送到 `POST /snapshots`。 |
+| `device.heartbeat` | `agent_version`、`paused`、`pending_events`、`online_since`、`generation?`、`heartbeat_interval_seconds?` | 可合并；默认每 60 秒一次。`generation` 为单调递增的守护进程运行代号。不出现在时间线上。 |
+| `device.offline` | `generation`、`pending_events?` | 正常退出 / SIGTERM / SIGINT 时发出的生命周期事件，不参与合并，不出现在时间线上。 |
+| `device.state_snapshot` | `device{name,os,arch,agent_version}`、`paused`、`repositories[]`、`workspaces[]`、`sessions[]`、`generated_at`、`generation?` | 设备完整视图；通常发送到 `POST /snapshots`。 |
 | `repository.discovered` | `local_repository_id`、`name`、`canonical_remote?`、`host?`、`owner?`、`has_remote`、`worktree_count` | 信封中必须包含 `repository_id`。远端地址会被规范化并去除凭据。 |
+| `repository.migrated` | `local_repository_id`、`previous_repository_id`、`name`、`canonical_remote?`、`host?`、`owner?`、`has_remote`、`worktree_count` | 同一克隆的逻辑身份变化（首次添加/修改/重命名/重新添加 remote）时发出的生命周期事件；信封 `repository_id` 为新 ID，服务端原子迁移工作区并将旧项目标记为历史仓库。 |
 | `repository.removed` | `local_repository_id`、`reason`（`deleted`、`moved`、`excluded`、`missing_from_scan`） | |
 | `worktree.discovered` | `local_repository_id`、`branch?`、`head_commit?`、`detached`、`is_main`、`outside_authorized_roots` | 必须包含 `workspace_id`。时间线文案为“创建了工作树 …”。 |
 | `worktree.removed` | `local_repository_id`、`reason` | |
@@ -151,6 +155,18 @@ reported").
   from it become `stale` (unless a newer event already applied).
 - **Time**: `occurred_at` is preserved; the server adds `received_at`. Devices
   with large clock skew rely on the ordering tuple only within their own events.
+- **Identity migration**: `repository.migrated` is ordered per
+  `(device_id, local_repository_id)` using `(occurred_at, sequence)`. Workspace
+  and session events from this clone resolve their `repository_id` through that
+  mapping (so delayed old-id events cannot revert a migration). Historical
+  `events`/`activity` rows keep their original `repository_id`; the old
+  repository row is retained with `lifecycle='historical'` (never deleted while
+  referenced) and excluded from the current project list.
+- **Presence ordering**: heartbeats, snapshots and `device.offline` carry a
+  daemon `generation` that increases on every daemon start. A higher generation
+  always supersedes older ones; within the same generation
+  `(occurred_at, sequence)` decides. Client outbox events are idempotent and
+  migration/offline events are lifecycle events (never coalesced).
 - **Transport**: JSON over HTTPS (HTTP is acceptable only for loopback/dev),
   `Authorization: Bearer <device access token>`.
 
@@ -160,21 +176,24 @@ reported").
 - **批量**：`POST /api/v1/mypulse/events/batch` 每批最多接收 100 条事件，返回逐条结果（`accepted` / `duplicate` / `rejected` 及 `reason`）、`ack_sequence`（该设备已持久化的最大序列号）和 `server_time`。某个格式错误的事件只会拒绝该条本身。
 - **快照**对发送设备在 `generated_at` 时刻的状态具有权威性：快照中缺失的工作区会被停用，缺失的开放会话会变为 `stale`（除非已有更新的事件生效）。
 - **时间**：保留 `occurred_at`，服务端额外记录 `received_at`。时钟偏差较大的设备只在其自身事件范围内依赖排序元组。
+- **身份迁移**：`repository.migrated` 针对 `(device_id, local_repository_id)` 按 `(occurred_at, sequence)` 排序。该克隆的工作区/会话事件通过该映射解析 `repository_id`，因此延迟到达的旧 ID 事件不会回退迁移。历史 `events`/`activity` 行保留原 `repository_id`；旧仓库行以 `lifecycle='historical'` 保留（仍有引用时绝不删除）并从当前项目列表排除。
+- **在线状态顺序**：心跳、快照和 `device.offline` 携带每次守护进程启动递增的 `generation`。更大 generation 总是覆盖旧 generation；同一 generation 内按 `(occurred_at, sequence)` 排序。客户端发件箱事件幂等，迁移/离线事件为生命周期事件（永不合并）。
 - **传输**：通过 HTTPS 传输 JSON（HTTP 仅允许回环/开发环境），认证头为 `Authorization: Bearer <设备访问令牌>`。
 
 ## Validation rules enforced by the server / 服务端强制执行的校验规则
 
 1. `schema_version == 1`, `event_id`/`device_id` non-nil, `sequence >= 1`.
 2. `event.device_id` equals the authenticated device.
-3. Event type-specific context (`repository_id` for `repository.discovered`,
-   `workspace_id` for `worktree.discovered`, `session_id` for `session.*`).
+3. Event type-specific context (`repository_id` for `repository.discovered`
+   and `repository.migrated`, `workspace_id` for `worktree.discovered`,
+   `session_id` for `session.*`; `device.offline` requires `generation >= 1`).
 4. Member identity comes exclusively from the credential; any member field in a
    payload is ignored.
 5. Request body must be JSON ≤ 8 MiB, at most 100 events per batch.
 
 1. `schema_version == 1`，`event_id`/`device_id` 非空，`sequence >= 1`。
 2. `event.device_id` 必须等于已认证设备。
-3. 特定事件类型要求的上下文（`repository.discovered` 的 `repository_id`，`worktree.discovered` 的 `workspace_id`，`session.*` 的 `session_id`）。
+3. 特定事件类型要求的上下文（`repository.discovered` 与 `repository.migrated` 的 `repository_id`，`worktree.discovered` 的 `workspace_id`，`session.*` 的 `session_id`；`device.offline` 要求 `generation >= 1`）。
 4. 成员身份完全来自凭据；负载中任何成员字段都会被忽略。
 5. 请求体必须是 JSON 且不超过 8 MiB，单批最多 100 条事件。
 

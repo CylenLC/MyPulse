@@ -403,6 +403,49 @@ impl Store {
         self.meta_set("online_since", &fmt_ts(at))
     }
 
+    /// Allocate the next daemon run generation. The value is persisted and
+    /// strictly increasing across restarts; it is also floored by the current
+    /// wall-clock millisecond so a corrupt/missing meta value or a restored
+    /// older local database cannot regress below a server's stored generation.
+    pub fn next_presence_generation(&self) -> Result<u64> {
+        let mut conn = self.lock();
+        let tx = conn.transaction()?;
+        let raw: Option<String> = tx
+            .query_row(
+                "SELECT value FROM meta WHERE key='presence_generation'",
+                [],
+                |r| r.get(0),
+            )
+            .optional()?;
+        let stored = raw
+            .as_deref()
+            .and_then(|v| v.trim().parse::<i64>().ok())
+            .filter(|v| *v > 0)
+            .map(|v| v as u64)
+            .unwrap_or(0);
+        let now_ms = Utc::now().timestamp_millis().max(1) as u64;
+        let max_i64 = i64::MAX as u64;
+        let next = stored.saturating_add(1).max(now_ms).clamp(1, max_i64);
+        tx.execute(
+            "INSERT INTO meta(key, value) VALUES('presence_generation', ?1) ON CONFLICT(key) DO UPDATE SET value=excluded.value",
+            params![next.to_string()],
+        )?;
+        tx.commit()?;
+        Ok(next)
+    }
+
+    /// Drop pending graceful-offline notices left over from a previous daemon
+    /// run. A new run has a newer generation and its online heartbeat
+    /// supersedes any stale offline notice that was never delivered.
+    pub fn purge_pending_offline_notices(&self) -> Result<usize> {
+        let conn = self.lock();
+        let n = conn.execute(
+            "DELETE FROM outbox WHERE acked_at IS NULL AND event_type = 'device.offline'",
+            [],
+        )?;
+        Ok(n)
+    }
+
     // ---- repository sharing ---------------------------------------------
 
     /// Local sharing visibility for a logical repository (`private` / `team`).
@@ -436,6 +479,35 @@ impl Store {
              ON CONFLICT(repository_id) DO UPDATE SET visibility=excluded.visibility, updated_at=excluded.updated_at",
             params![repository_id, visibility, fmt_ts(Utc::now())],
         )?;
+        Ok(())
+    }
+
+    /// Carry an explicit sharing visibility across a repository identity
+    /// migration without overwriting a choice already made for the new id.
+    pub fn migrate_repo_visibility(
+        &self,
+        old_repository_id: &str,
+        new_repository_id: &str,
+    ) -> Result<()> {
+        if old_repository_id == new_repository_id {
+            return Ok(());
+        }
+        let mut conn = self.lock();
+        let tx = conn.transaction()?;
+        let old: Option<String> = tx
+            .query_row(
+                "SELECT visibility FROM repo_sharing WHERE repository_id=?1",
+                params![old_repository_id],
+                |r| r.get(0),
+            )
+            .optional()?;
+        if let Some(visibility) = old {
+            tx.execute(
+                "INSERT OR IGNORE INTO repo_sharing(repository_id, visibility, updated_at) VALUES(?1,?2,?3)",
+                params![new_repository_id, visibility, fmt_ts(Utc::now())],
+            )?;
+        }
+        tx.commit()?;
         Ok(())
     }
 
@@ -1381,6 +1453,8 @@ mod tests {
                 paused,
                 pending_events: 0,
                 online_since: Utc::now(),
+                generation: Some(1),
+                heartbeat_interval_seconds: Some(60),
             }),
         );
         e.event_id = Uuid::now_v7();
@@ -1587,7 +1661,7 @@ mod tests {
     #[test]
     fn repository_and_workspace_registry_roundtrip() {
         let (_dir, store) = test_store();
-        let now = Utc::now();
+        let now = now_micros();
         let repo = RepositoryRow {
             local_repository_id: "lr1".into(),
             repository_id: "repo_x".into(),
@@ -1641,10 +1715,17 @@ mod tests {
         assert_eq!(store.list_workspaces(true).unwrap().len(), 1);
     }
 
+    /// Storage serializes timestamps at microsecond precision (`fmt_ts`), so
+    /// normalize the clock reading before a roundtrip equality check —
+    /// `Utc::now()` has nanosecond resolution on Linux and would never match.
+    fn now_micros() -> DateTime<Utc> {
+        parse_ts(&fmt_ts(Utc::now()))
+    }
+
     #[test]
     fn session_roundtrip() {
         let (_dir, store) = test_store();
-        let now = Utc::now();
+        let now = now_micros();
         let s = SessionRow {
             session_id: "s1".into(),
             workspace_id: Some("ws1".into()),
@@ -1697,5 +1778,28 @@ mod tests {
         let ws = got.to_work_session();
         assert_eq!(ws.session_id, "s1");
         assert_eq!(ws.test_status.unwrap().passed, Some(3));
+    }
+    #[test]
+    fn presence_generation_is_monotonic_and_recovers_from_corruption() {
+        let (_dir, store) = test_store();
+        let first = store.next_presence_generation().unwrap();
+        let second = store.next_presence_generation().unwrap();
+        assert!(second > first);
+        // A regressed/old value (e.g. restored backup) still advances above
+        // the current wall-clock floor instead of going backwards.
+        store.meta_set("presence_generation", "5").unwrap();
+        let restored = store.next_presence_generation().unwrap();
+        assert!(restored > 1_600_000_000_000, "generation={restored}");
+        // Corrupt/overflow values must recover to a valid increasing value.
+        store
+            .meta_set("presence_generation", "not-a-number")
+            .unwrap();
+        let corrupt = store.next_presence_generation().unwrap();
+        assert!(corrupt > 1_600_000_000_000, "generation={corrupt}");
+        store
+            .meta_set("presence_generation", "999999999999999999999999")
+            .unwrap();
+        let huge = store.next_presence_generation().unwrap();
+        assert!(huge > 1_600_000_000_000 && huge <= i64::MAX as u64);
     }
 }

@@ -25,6 +25,8 @@ pub struct WorkspaceRuntime {
     pub runner: GitRunner,
     pub device_id: Uuid,
     pub online_since: DateTime<Utc>,
+    /// Monotonic per-daemon-run generation sent with presence events.
+    pub presence_generation: u64,
     paused: AtomicBool,
     creds_dirty: AtomicBool,
     flush_requested: AtomicBool,
@@ -41,6 +43,7 @@ impl WorkspaceRuntime {
         store: Arc<Store>,
         runner: GitRunner,
         online_since: DateTime<Utc>,
+        presence_generation: u64,
     ) -> Arc<WorkspaceRuntime> {
         let device_id = store.device_id().unwrap_or_else(|_| Uuid::now_v7());
         let paused = store.paused();
@@ -50,6 +53,7 @@ impl WorkspaceRuntime {
             runner,
             device_id,
             online_since,
+            presence_generation: presence_generation.max(1),
             paused: AtomicBool::new(paused),
             creds_dirty: AtomicBool::new(false),
             flush_requested: AtomicBool::new(false),
@@ -215,6 +219,28 @@ impl WorkspaceRuntime {
         Ok(Some(event))
     }
 
+    /// Enqueue a graceful-offline notice (daemon shutdown). This bypasses
+    /// pause suppression because presence must still transition to stopped
+    /// when the agent exits normally.
+    pub fn emit_offline_notice(&self) -> Result<Option<ActivityEvent>> {
+        let pending = self.store.pending_count().unwrap_or(0);
+        let mut event = ActivityEvent::new(
+            self.device_id,
+            0,
+            EventSource::Daemon,
+            Utc::now(),
+            EventContext::default(),
+            EventBody::DeviceOffline(DeviceOfflinePayload {
+                generation: self.presence_generation,
+                pending_events: Some(pending),
+            }),
+        );
+        event.event_id = Uuid::now_v7();
+        self.store.enqueue_event(&mut event)?;
+        self.sync_wake.notify_one();
+        Ok(Some(event))
+    }
+
     /// Enqueue a pre-built event (used for tests and replay tooling).
     pub fn enqueue_raw(&self, mut event: ActivityEvent) -> Result<Option<ActivityEvent>> {
         if !self.repository_shareable(event.repository_id.as_deref()) {
@@ -292,6 +318,7 @@ impl WorkspaceRuntime {
             workspaces: worktree_snapshots,
             sessions: session_list,
             generated_at: Utc::now(),
+            generation: Some(self.presence_generation),
         })
     }
 }

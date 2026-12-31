@@ -72,8 +72,12 @@ pub enum EventType {
     DeviceHeartbeat,
     #[serde(rename = "device.state_snapshot")]
     DeviceStateSnapshot,
+    #[serde(rename = "device.offline")]
+    DeviceOffline,
     #[serde(rename = "repository.discovered")]
     RepositoryDiscovered,
+    #[serde(rename = "repository.migrated")]
+    RepositoryMigrated,
     #[serde(rename = "repository.removed")]
     RepositoryRemoved,
     #[serde(rename = "worktree.discovered")]
@@ -107,10 +111,12 @@ pub enum EventType {
 }
 
 impl EventType {
-    pub const ALL: [EventType; 18] = [
+    pub const ALL: [EventType; 20] = [
         EventType::DeviceHeartbeat,
         EventType::DeviceStateSnapshot,
+        EventType::DeviceOffline,
         EventType::RepositoryDiscovered,
+        EventType::RepositoryMigrated,
         EventType::RepositoryRemoved,
         EventType::WorktreeDiscovered,
         EventType::WorktreeRemoved,
@@ -132,7 +138,9 @@ impl EventType {
         match self {
             EventType::DeviceHeartbeat => "device.heartbeat",
             EventType::DeviceStateSnapshot => "device.state_snapshot",
+            EventType::DeviceOffline => "device.offline",
             EventType::RepositoryDiscovered => "repository.discovered",
+            EventType::RepositoryMigrated => "repository.migrated",
             EventType::RepositoryRemoved => "repository.removed",
             EventType::WorktreeDiscovered => "worktree.discovered",
             EventType::WorktreeRemoved => "worktree.removed",
@@ -160,7 +168,9 @@ impl EventType {
     pub fn is_lifecycle(&self) -> bool {
         matches!(
             self,
-            EventType::RepositoryDiscovered
+            EventType::DeviceOffline
+                | EventType::RepositoryDiscovered
+                | EventType::RepositoryMigrated
                 | EventType::RepositoryRemoved
                 | EventType::WorktreeDiscovered
                 | EventType::WorktreeRemoved
@@ -257,6 +267,25 @@ pub struct DeviceHeartbeatPayload {
     pub paused: bool,
     pub pending_events: u64,
     pub online_since: DateTime<Utc>,
+    /// Monotonic client process generation. A newer generation always
+    /// supersedes presence/identity state from older runs of the same device.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub generation: Option<u64>,
+    /// Expected heartbeat interval in seconds (used by the server to classify
+    /// a missing heartbeat as `unknown` before the offline timeout).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub heartbeat_interval_seconds: Option<u64>,
+}
+
+/// Graceful offline notification emitted by a daemon on normal shutdown
+/// (`stop`, SIGTERM, SIGINT). It is a lifecycle event, never coalesced.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, JsonSchema)]
+pub struct DeviceOfflinePayload {
+    /// Daemon run generation that is going offline.
+    pub generation: u64,
+    /// Events still waiting in the local outbox at shutdown time.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub pending_events: Option<u64>,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, JsonSchema)]
@@ -267,6 +296,9 @@ pub struct DeviceStateSnapshotPayload {
     pub workspaces: Vec<crate::models::WorktreeSnapshot>,
     pub sessions: Vec<crate::models::WorkSession>,
     pub generated_at: DateTime<Utc>,
+    /// Daemon run generation that produced this snapshot.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub generation: Option<u64>,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, JsonSchema)]
@@ -275,6 +307,25 @@ pub struct RepositoryDiscoveredPayload {
     pub name: String,
     pub canonical_remote: Option<String>,
     pub host: Option<String>,
+    pub owner: Option<String>,
+    pub has_remote: bool,
+    pub worktree_count: u32,
+}
+
+/// Logical repository identity changed on a local clone (remote added,
+/// changed, renamed or removed/re-added). The envelope `repository_id` is the
+/// new logical id; `previous_repository_id` is the id previously announced by
+/// this device for the same `local_repository_id`.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, JsonSchema)]
+pub struct RepositoryMigratedPayload {
+    pub local_repository_id: String,
+    pub previous_repository_id: String,
+    pub name: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub canonical_remote: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub host: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub owner: Option<String>,
     pub has_remote: bool,
     pub worktree_count: u32,
@@ -469,8 +520,12 @@ pub enum EventBody {
     DeviceHeartbeat(DeviceHeartbeatPayload),
     #[serde(rename = "device.state_snapshot")]
     DeviceStateSnapshot(DeviceStateSnapshotPayload),
+    #[serde(rename = "device.offline")]
+    DeviceOffline(DeviceOfflinePayload),
     #[serde(rename = "repository.discovered")]
     RepositoryDiscovered(RepositoryDiscoveredPayload),
+    #[serde(rename = "repository.migrated")]
+    RepositoryMigrated(RepositoryMigratedPayload),
     #[serde(rename = "repository.removed")]
     RepositoryRemoved(RepositoryRemovedPayload),
     #[serde(rename = "worktree.discovered")]
@@ -508,7 +563,9 @@ impl EventBody {
         match self {
             EventBody::DeviceHeartbeat(_) => EventType::DeviceHeartbeat,
             EventBody::DeviceStateSnapshot(_) => EventType::DeviceStateSnapshot,
+            EventBody::DeviceOffline(_) => EventType::DeviceOffline,
             EventBody::RepositoryDiscovered(_) => EventType::RepositoryDiscovered,
+            EventBody::RepositoryMigrated(_) => EventType::RepositoryMigrated,
             EventBody::RepositoryRemoved(_) => EventType::RepositoryRemoved,
             EventBody::WorktreeDiscovered(_) => EventType::WorktreeDiscovered,
             EventBody::WorktreeRemoved(_) => EventType::WorktreeRemoved,
@@ -612,10 +669,40 @@ impl ActivityEvent {
                 if p.agent_version.is_empty() {
                     return Err(ProtocolError::InvalidField("payload.agent_version"));
                 }
+                if let Some(generation) = p.generation {
+                    if generation == 0 || generation > i64::MAX as u64 {
+                        return Err(ProtocolError::InvalidField("payload.generation"));
+                    }
+                }
+            }
+            EventBody::DeviceStateSnapshot(p) => {
+                if let Some(generation) = p.generation {
+                    if generation == 0 || generation > i64::MAX as u64 {
+                        return Err(ProtocolError::InvalidField("payload.generation"));
+                    }
+                }
+            }
+            EventBody::DeviceOffline(p) => {
+                if p.generation == 0 || p.generation > i64::MAX as u64 {
+                    return Err(ProtocolError::InvalidField("payload.generation"));
+                }
             }
             EventBody::RepositoryDiscovered(p) => {
                 if p.local_repository_id.is_empty() {
                     return Err(ProtocolError::InvalidField("payload.local_repository_id"));
+                }
+                if self.repository_id.is_none() {
+                    return Err(ProtocolError::InvalidField("repository_id"));
+                }
+            }
+            EventBody::RepositoryMigrated(p) => {
+                if p.local_repository_id.is_empty() {
+                    return Err(ProtocolError::InvalidField("payload.local_repository_id"));
+                }
+                if p.previous_repository_id.is_empty() {
+                    return Err(ProtocolError::InvalidField(
+                        "payload.previous_repository_id",
+                    ));
                 }
                 if self.repository_id.is_none() {
                     return Err(ProtocolError::InvalidField("repository_id"));
@@ -738,6 +825,8 @@ mod tests {
             paused: false,
             pending_events: 3,
             online_since: Utc::now(),
+            generation: Some(1),
+            heartbeat_interval_seconds: Some(60),
         });
         let event = ActivityEvent::new(
             Uuid::now_v7(),
@@ -757,7 +846,7 @@ mod tests {
     #[test]
     fn event_type_strings_are_stable() {
         let names: Vec<&str> = EventType::ALL.iter().map(|t| t.as_str()).collect();
-        assert_eq!(names.len(), 18);
+        assert_eq!(names.len(), EventType::ALL.len());
         for name in &names {
             assert_eq!(
                 EventType::parse(name),
