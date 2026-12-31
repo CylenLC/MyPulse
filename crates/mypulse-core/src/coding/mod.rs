@@ -695,6 +695,32 @@ pub async fn refresh_open_sessions(rt: &WorkspaceRuntime, now: DateTime<Utc>) {
             continue; // not a coding session
         };
         if !rt.coding_provider_enabled(provider_name_for_tool(prev.tool)) {
+            // No further evidence can ever arrive for this provider. Closed
+            // sessions keep their last honest state, but an open session must
+            // not stay "active" forever: mark it unknown/stale exactly once,
+            // with an explicit reason.
+            let state = prev.activity_state.unwrap_or(CodingActivityState::Unknown);
+            let still_open = session.status.is_open() && session.ended_at.is_none();
+            if still_open && state != CodingActivityState::Unknown {
+                let meta = CodingSessionMeta {
+                    activity_state: Some(CodingActivityState::Unknown),
+                    state_evidence: Some(StateEvidence::Inferred),
+                    state_reason: Some("provider_disabled".to_string()),
+                    confidence: Some(Confidence::Low),
+                    // Drop the previous summary: it still describes an
+                    // actively-developing session, which is no longer known.
+                    activity_summary: None,
+                    ..prev.clone()
+                };
+                session.status = SessionStatus::Stale;
+                session.ended_at = Some(now);
+                session.updated_at = now;
+                session.coding = Some(meta.clone());
+                if rt.store.save_session(&session).is_ok() {
+                    let body = EventBody::SessionUpdated(payload_for(&session, &meta));
+                    let _ = rt.emit(raw_event_source(meta.tool), ctx_for(&session), body);
+                }
+            }
             continue;
         }
         let mut meta = prev.clone();

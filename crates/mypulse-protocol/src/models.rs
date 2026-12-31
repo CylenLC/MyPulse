@@ -130,7 +130,7 @@ pub struct CodingSessionMeta {
     pub state_evidence: Option<StateEvidence>,
     /// Short machine-readable reason for the current state, e.g.
     /// `hook_prompt_submitted`, `hook_turn_stopped`, `hook_session_end`,
-    /// `process_exited`, `inactivity_timeout`.
+    /// `process_exited`, `inactivity_timeout`, `provider_disabled`.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub state_reason: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]

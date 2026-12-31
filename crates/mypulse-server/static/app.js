@@ -262,6 +262,7 @@
     rollout_inactivity_timeout: "长时间无活动",
     rollout_removed: "会话记录文件已移除",
     inactivity_timeout: "超过无活动时间窗口",
+    provider_disabled: "AI 工具采集已被关闭",
     manual_finish: "手动结束",
   };
   var CODING_SOURCE_LABELS = {

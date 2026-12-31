@@ -498,6 +498,89 @@ async fn provider_toggle_project_switch_and_ignore_rules() {
 }
 
 #[tokio::test]
+async fn provider_disable_marks_open_coding_sessions_unknown() {
+    let env = make_env(|_| {});
+    let repo = setup_repo(&env, "delta").await;
+    discover_full(&env.rt).await;
+
+    // An observed, active Claude Code session.
+    let started = adapters::run_adapter(
+        &env.rt,
+        "claude-code",
+        AdapterInput {
+            payload: serde_json::json!({
+                "hook_event_name": "SessionStart",
+                "session_id": "cc-disable-1",
+                "cwd": repo.to_string_lossy()
+            }),
+            ..Default::default()
+        },
+    )
+    .await
+    .unwrap();
+    assert_eq!(started[0]["created"], true);
+
+    // Disable the provider: no further evidence can arrive, so the open
+    // session must not keep reporting a stale "active" state.
+    env.rt
+        .coding_provider_set(PROVIDER_CLAUDE_CODE, false)
+        .unwrap();
+    refresh_open_sessions(&env.rt, Utc::now()).await;
+    let sessions = env.store.list_sessions(true).unwrap();
+    let session = sessions
+        .iter()
+        .find(|s| s.coding.is_some())
+        .expect("coding session present");
+    let meta = session.coding.as_ref().unwrap();
+    assert_eq!(meta.activity_state, Some(CodingActivityState::Unknown));
+    assert_eq!(meta.state_reason.as_deref(), Some("provider_disabled"));
+    assert_eq!(meta.state_evidence, Some(StateEvidence::Inferred));
+    assert!(!session.status.is_open(), "session closed as stale");
+    assert_eq!(meta.activity_summary, None);
+
+    // Idempotent: a second refresh pass must not re-emit or change anything.
+    let before = env.store.list_sessions(true).unwrap();
+    refresh_open_sessions(&env.rt, Utc::now()).await;
+    let after = env.store.list_sessions(true).unwrap();
+    let before_meta = before
+        .iter()
+        .find(|s| s.coding.is_some())
+        .unwrap()
+        .coding
+        .clone()
+        .unwrap();
+    let after_meta = after
+        .iter()
+        .find(|s| s.coding.is_some())
+        .unwrap()
+        .coding
+        .clone()
+        .unwrap();
+    assert_eq!(before_meta.activity_state, after_meta.activity_state);
+
+    // Re-enabling the provider does not resurrect the stale session; the next
+    // real hook observation may reopen it (handled by apply_observation).
+    env.rt
+        .coding_provider_set(PROVIDER_CLAUDE_CODE, true)
+        .unwrap();
+    let resumed = adapters::run_adapter(
+        &env.rt,
+        "claude-code",
+        AdapterInput {
+            payload: serde_json::json!({
+                "hook_event_name": "UserPromptSubmit",
+                "session_id": "cc-disable-1",
+                "cwd": repo.to_string_lossy()
+            }),
+            ..Default::default()
+        },
+    )
+    .await
+    .unwrap();
+    assert_eq!(resumed[0]["created"], false, "resumed, not recreated");
+}
+
+#[tokio::test]
 async fn claude_registry_observer_is_inferred_and_handles_bad_versions() {
     let env = make_env(|_| {});
     let repo = setup_repo(&env, "gamma").await;

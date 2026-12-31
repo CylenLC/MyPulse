@@ -2749,6 +2749,157 @@ async fn coding_activity_metadata_is_projected_and_timeline_explains_state() {
 }
 
 // ---------------------------------------------------------------------------
+// Device presence × AI coding session state
+// ---------------------------------------------------------------------------
+
+fn coding_meta(
+    state: CodingActivityState,
+    evidence: StateEvidence,
+    reason: &str,
+    last_activity: DateTime<Utc>,
+) -> CodingSessionMeta {
+    CodingSessionMeta {
+        tool: CodingTool::ClaudeCode,
+        native_session_id: None,
+        activity_state: Some(state),
+        state_evidence: Some(evidence),
+        state_reason: Some(reason.into()),
+        confidence: Some(Confidence::High),
+        activity_source: Some("claude-code.hooks".into()),
+        tool_version: None,
+        is_worktree: None,
+        recent_files_changed: None,
+        activity_summary: None,
+        last_activity_at: Some(last_activity),
+    }
+}
+
+fn coding_session_event(
+    dev: Uuid,
+    seq: u64,
+    occurred: DateTime<Utc>,
+    session_id: &str,
+    body_kind: &str,
+    state: CodingActivityState,
+    evidence: StateEvidence,
+    reason: &str,
+) -> ActivityEvent {
+    let mut payload = session_payload(None, None, Some(SessionStatus::Active));
+    payload.source = EventSource::ClaudeCode;
+    payload.coding = Some(coding_meta(state, evidence, reason, occurred));
+    payload.updated_at = Some(occurred);
+    let body = if body_kind == "started" {
+        EventBody::SessionStarted(payload)
+    } else {
+        EventBody::SessionUpdated(payload)
+    };
+    make_event(
+        dev,
+        seq,
+        occurred,
+        EventSource::ClaudeCode,
+        ctx(Some("repo_p"), Some("ws_p"), Some(session_id)),
+        body,
+    )
+}
+
+async fn presence_of(s: &TestServer, token: &str, dev: Uuid) -> String {
+    let d = device_by_id(s, token, dev).await;
+    d["presence"].as_str().unwrap_or("?").to_string()
+}
+
+#[tokio::test]
+async fn device_presence_distinguishes_ai_coding_states_from_user_work() {
+    let s = start_server().await;
+    let m = new_member_device(&s, "Alice", "alice", None, "dev").await;
+    let dev = m.device_id;
+
+    // Device online via daemon heartbeat; no work yet.
+    let hb = heartbeat_event(dev, 1, at(10), 1, 30);
+    let (_, body) = post_batch(&s, &m.token, &[hb]).await;
+    assert_eq!(body["results"][0]["status"], "accepted");
+    assert_eq!(presence_of(&s, &m.token, dev).await, "idle");
+
+    // 1. Only an active AI session -> working.
+    let active = coding_session_event(
+        dev, 2, at(20), "sess_ai_1", "started",
+        CodingActivityState::Active, StateEvidence::Observed, "hook_prompt_submitted",
+    );
+    let (_, body) = post_batch(&s, &m.token, &[active]).await;
+    assert_eq!(body["results"][0]["status"], "accepted", "{body}");
+    assert_eq!(presence_of(&s, &m.token, dev).await, "working");
+
+    // 2. Only an idle AI session -> idle (AI idle does NOT mean the user works).
+    let idle = coding_session_event(
+        dev, 3, at(30), "sess_ai_1", "updated",
+        CodingActivityState::Idle, StateEvidence::Inferred, "registry_status_idle",
+    );
+    let (_, body) = post_batch(&s, &m.token, &[idle]).await;
+    assert_eq!(body["results"][0]["status"], "accepted", "{body}");
+    assert_eq!(presence_of(&s, &m.token, dev).await, "idle");
+
+    // 3. AI idle but the user is working (plain, non-coding session) -> working.
+    let user_work = session_started(dev, 4, at(40), "repo_p", "ws_p", "sess_user", Some("manual fixes"));
+    let (_, body) = post_batch(&s, &m.token, &[user_work]).await;
+    assert_eq!(body["results"][0]["status"], "accepted", "{body}");
+    assert_eq!(presence_of(&s, &m.token, dev).await, "working");
+    // ... and back to idle once the user's session completes.
+    let mut done = session_payload(None, None, Some(SessionStatus::Completed));
+    done.source = EventSource::ClaudeCode;
+    done.updated_at = Some(at(45));
+    done.ended_at = Some(at(45));
+    let user_done = make_event(
+        dev, 5, at(45), EventSource::ClaudeCode,
+        ctx(Some("repo_p"), Some("ws_p"), Some("sess_user")),
+        EventBody::SessionCompleted(done),
+    );
+    let (_, body) = post_batch(&s, &m.token, &[user_done]).await;
+    assert_eq!(body["results"][0]["status"], "accepted", "{body}");
+    assert_eq!(presence_of(&s, &m.token, dev).await, "idle");
+
+    // 4. Multiple AI sessions: at least one active -> working.
+    let second_active = coding_session_event(
+        dev, 6, at(50), "sess_ai_2", "started",
+        CodingActivityState::Active, StateEvidence::Observed, "hook_prompt_submitted",
+    );
+    let (_, body) = post_batch(&s, &m.token, &[second_active]).await;
+    assert_eq!(body["results"][0]["status"], "accepted", "{body}");
+    assert_eq!(presence_of(&s, &m.token, dev).await, "working");
+    // Both sessions idle again -> idle.
+    let second_idle = coding_session_event(
+        dev, 7, at(55), "sess_ai_2", "updated",
+        CodingActivityState::Idle, StateEvidence::Observed, "hook_turn_stopped",
+    );
+    let (_, body) = post_batch(&s, &m.token, &[second_idle]).await;
+    assert_eq!(body["results"][0]["status"], "accepted", "{body}");
+    assert_eq!(presence_of(&s, &m.token, dev).await, "idle");
+
+    // 5. All AI sessions completed, no other work -> idle. Completed is only
+    //    produced from explicit end evidence (hook_session_end).
+    let completed = coding_session_event(
+        dev, 8, at(60), "sess_ai_2", "updated",
+        CodingActivityState::Completed, StateEvidence::Observed, "hook_session_end",
+    );
+    let (_, body) = post_batch(&s, &m.token, &[completed]).await;
+    assert_eq!(body["results"][0]["status"], "accepted", "{body}");
+    assert_eq!(presence_of(&s, &m.token, dev).await, "idle");
+
+    // 6. stopped / offline devices are never overridden by session activity.
+    let bye = offline_event(dev, 9, at(70), 1);
+    let (_, body) = post_batch(&s, &m.token, &[bye]).await;
+    assert_eq!(body["results"][0]["status"], "accepted", "{body}");
+    assert_eq!(presence_of(&s, &m.token, dev).await, "stopped");
+    // Even a fresh active AI session must not resurrect a stopped device.
+    let after_stop = coding_session_event(
+        dev, 10, at(80), "sess_ai_3", "started",
+        CodingActivityState::Active, StateEvidence::Observed, "hook_prompt_submitted",
+    );
+    let (_, body) = post_batch(&s, &m.token, &[after_stop]).await;
+    assert_eq!(body["results"][0]["status"], "accepted", "{body}");
+    assert_eq!(presence_of(&s, &m.token, dev).await, "stopped");
+}
+
+// ---------------------------------------------------------------------------
 // Repository identity migration & lifecycle
 // ---------------------------------------------------------------------------
 
