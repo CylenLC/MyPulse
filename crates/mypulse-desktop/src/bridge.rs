@@ -237,7 +237,7 @@ pub fn apply_material(app: AppHandle, native: bool) -> Result<(), String> {
             window
                 .set_effects(tauri::utils::config::WindowEffectsConfig {
                     effects: vec![tauri::utils::WindowEffect::HudWindow],
-                    state: Some(tauri::utils::WindowEffectState::FollowsWindowActiveState),
+                    state: Some(tauri::utils::WindowEffectState::Active),
                     radius: Some(14.0),
                     color: None,
                     interactive: false,

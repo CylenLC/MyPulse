@@ -604,11 +604,12 @@
           '<div class="hero-eyebrow"><span class="eyebrow">团队今日活跃度</span><span class="live-inline"><span class="status-dot ' + (conn.status === "live" ? "is-online" : "is-offline") + '"></span>' + (conn.status === "live" ? "实时" : "未连接") + " · 同步于 " + esc(Fmt.clockTime(state.server_time)) + "</span></div>" +
           '<div class="hero-reading">' +
             '<div><div class="hero-figure-row"><span class="hero-number" id="heroNumber">' + Fmt.fullNumber(ov.todayEvents) + '</span><span class="hero-unit">今日事件</span></div>' +
-            '<div class="hero-sub"><b>' + ov.activeMembers + "</b> 位成员正在工作 · 最近一小时 <b>" + lastHour + "</b> 件 · 今日提交 <b>" + commitsToday + "</b> 次</div></div>" +
+            '<div class="hero-sub"><b>' + ov.activeMembers + "</b> 位成员正在工作 · 最近一小时 <b>" + lastHour + "</b> 件 · 今日提交 <b>" + commitsToday + "</b> 次" +
+              (ov.overlaps > 0 ? ' · <b class="warn">' + ov.overlaps + "</b> 处潜在重叠" : "") + "</div></div>" +
             '<div class="hero-side-stats">' +
-              '<div class="hero-stat"><dd>' + ov.onlineMembers + "<span style=\"color:var(--faint);font-weight:500;font-size:12px\"> / " + ov.totalMembers + "</span></dd><dt>成员在线</dt></div>" +
               '<div class="hero-stat"><dd>' + ov.openSessions + "</dd><dt>开放会话</dt></div>" +
               '<div class="hero-stat"><dd>' + ov.activeProjects + "</dd><dt>活跃项目</dt></div>" +
+              '<div class="hero-stat"><dd>' + ov.activeWorkspaces + "</dd><dt>活跃空间</dt></div>" +
             "</div>" +
           "</div>" +
           '<div class="hero-track">' + segs + "</div>" +
@@ -620,15 +621,6 @@
           '<div class="spark-wrap" id="sparkWrap"></div>' +
           '<div class="velocity-foot"><span>本地 Agent <b>' + esc(agentLine) + "</b></span><span>待上传 <b>" + (agent && agent.status && agent.status.pending_events !== undefined ? agent.status.pending_events : "—") + "</b></span><span>过去 24 小时 <b>" + hourModel.total + "</b></span></div>" +
         "</div>" +
-      "</section>" +
-
-      '<section class="card kpi-strip">' +
-        kpi("在线成员", ov.onlineMembers, "/ " + ov.totalMembers) +
-        kpi("活跃项目", ov.activeProjects, "/ " + ov.totalProjects) +
-        kpi("活跃工作空间", ov.activeWorkspaces, "") +
-        kpi("开放会话", ov.openSessions, ov.blockedSessions ? ov.blockedSessions + " 受阻" : "") +
-        kpi("待处理重叠", ov.overlaps, "", ov.overlaps > 0 ? "warn" : "") +
-        kpi("今日事件", ov.todayEvents, "", "accent") +
       "</section>";
 
     ovBottom.innerHTML =
@@ -670,7 +662,7 @@
     root.innerHTML =
       '<div id="ovTop"></div>' +
       '<section class="card flow-card">' +
-        '<div class="card-head"><div class="card-title">' + icon("pulse") + 'Live Activity · 实时流向<span class="card-sub">成员 → 设备 → 项目 → 会话 · 上下滚动查看更多 · 点击卡片跳转详情</span></div></div>' +
+        '<div class="card-head"><div class="card-title">' + icon("pulse") + 'Live Activity · 实时流向</div></div>' +
         '<div id="flowMount"></div>' +
       "</section>" +
       '<div id="ovBottom"></div>';
@@ -744,9 +736,6 @@
     );
   }
 
-  function kpi(label, value, unit, cls) {
-    return '<dl class="kpi ' + (cls || "") + '"><dd>' + Fmt.fullNumber(value) + (unit ? "<small>" + esc(unit) + "</small>" : "") + "</dd><dt>" + label + "</dt></dl>";
-  }
 
   function memberRow(m) {
     var sub = m.current

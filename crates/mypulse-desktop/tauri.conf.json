@@ -26,7 +26,7 @@
         "trafficLightPosition": { "x": 18, "y": 26 },
         "windowEffects": {
           "effects": ["hudWindow"],
-          "state": "followsWindowActiveState",
+          "state": "active",
           "radius": 14
         },
         "backgroundColor": "#00000000",
