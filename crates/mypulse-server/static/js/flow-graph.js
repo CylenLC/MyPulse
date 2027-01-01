@@ -127,7 +127,6 @@
       "  </div>" +
       '  <div class="fg-empty" hidden>当前筛选或数据下没有可展示的节点。</div>' +
       '  <div class="fg-foot">' +
-      '    <span class="fg-foot-label">成员 → 设备 → 项目 → 会话 · 悬停查看路径 · 上下滚动</span>' +
       '    <span class="fg-foot-right"><span class="fg-foot-count"></span><button type="button" class="fg-linkbtn fg-collapse-btn" data-act="collapse-all" hidden>收起</button><button type="button" class="fg-linkbtn fg-expand-btn" data-act="expand-all" hidden>展开全部</button></span>' +
       "  </div>" +
       "</div>";
@@ -398,12 +397,18 @@
       focusState = nextFocus;
       if (!focusState) {
         stageEl.removeAttribute("data-focus");
+        stageEl.style.removeProperty("--fg-focus-rgb");
         Object.keys(nodeEls).forEach(function (id) { nodeEls[id].removeAttribute("data-related"); });
         Object.keys(linkEls).forEach(function (id) { linkEls[id].removeAttribute("data-related"); });
         if (beams) refreshBeams();
         return;
       }
       stageEl.setAttribute("data-focus", "true");
+      // Shared repository ports take the focused member's identity color while
+      // a member path is focused (neutral otherwise).
+      var focusMember = focusState.focusMember || (focusState.hoverNodeId ? nodeMemberId(focusState.hoverNodeId) : null);
+      if (focusMember) stageEl.style.setProperty("--fg-focus-rgb", hexToRgbTuple(memberColor(focusMember)));
+      else stageEl.style.removeProperty("--fg-focus-rgb");
       var nSet = new Set(focusState.nodes), eSet = new Set(focusState.edges);
       // Fold cards light up when they contain hidden items belonging to the focus path.
       Object.keys(groupMeta).forEach(function (gid) {
@@ -608,7 +613,7 @@
 
       // Fit-to-height column cap computed from the scroll viewport height.
       var availH = (scrollEl && scrollEl.clientHeight) || 470;
-      var cap = Math.max(3, Math.min(16, Math.floor((availH - 76) / 58)));
+      var cap = Math.max(3, Math.min(18, Math.floor((availH - 64) / 52)));
       lastCap = cap;
 
       function columnCap(baseList, kind, labelRest, extraItems) {
@@ -620,34 +625,40 @@
         // must still stay visible (foldCount is 0 in that case).
         someExpanded = someExpanded || (effCap > cap);
         if (baseList.length <= effCap) return baseList;
+        // The column overflows its visible height: merge every per-parent fold
+        // card into ONE column-level fold card so a column never shows two "+N".
         var keepN = Math.max(1, effCap - 1);
-        var keep = baseList.slice(0, keepN);
-        // Collect concrete hidden items (skipping items already represented by kept fold cards).
+        var keep = [];
+        var kept = 0;
+        baseList.forEach(function (it) {
+          if (kept >= keepN) return;
+          if (it.group) return; // drop per-parent fold; its children go to the column fold
+          keep.push(it);
+          kept++;
+        });
         var keepIds = {};
         keep.forEach(function (it) { keepIds[it.id] = true; });
+        // Drop all per-parent fold metadata for this kind (they are replaced).
         Object.keys(groupMeta).forEach(function (gid) {
-          if (gid.indexOf("group:" + kind + ":") === 0 && !keepIds[gid]) {
+          if (gid.indexOf("group:" + kind + ":") === 0) {
             if (groupNodes[gid]) foldCount -= groupNodes[gid].collapsedCount;
             delete groupNodes[gid];
             delete groupMeta[gid];
           }
         });
         var hidden = [];
-        (extraItems || baseList.map(function (it) { return it.id; })).forEach(function (id) {
-          if (keepIds[id]) return;
-          var represented = false;
-          Object.keys(groupMeta).forEach(function (gid) {
-            var gm = groupMeta[gid];
-            if (gm && gm.children.indexOf(id) >= 0) represented = true;
-          });
-          if (!represented && hidden.indexOf(id) < 0) hidden.push(id);
+        var seen = {};
+        (extraItems || []).forEach(function (id) {
+          if (keepIds[id] || seen[id]) return;
+          seen[id] = true;
+          hidden.push(id);
         });
         if (hidden.length) {
           foldCount += hidden.length;
-          var gid = "group:col:" + kind;
-          groupNodes[gid] = { id: gid, kind: kind, label: "+" + hidden.length, sublabel: labelRest + "已折叠 · 点击展开更多", collapsedCount: hidden.length, status: null, confidence: null };
-          groupMeta[gid] = { id: gid, kind: kind, parentId: null, children: hidden, colFold: true };
-          keep.push({ id: gid, group: true });
+          var gid2 = "group:col:" + kind;
+          groupNodes[gid2] = { id: gid2, kind: kind, label: "+" + hidden.length, sublabel: labelRest + "已折叠 · 点击展开更多", collapsedCount: hidden.length, status: null, confidence: null };
+          groupMeta[gid2] = { id: gid2, kind: kind, parentId: null, children: hidden, colFold: true };
+          keep.push({ id: gid2, group: true });
         }
         return keep;
       }
@@ -707,51 +718,97 @@
     var aggEdges = [];
 
     // ---- DOM -----------------------------------------------------------
-    function nodeHtml(n) {
+    // Node-level shared ports (Token Monitor `.topo-port` model): member has a
+    // single right (out) port; device and repository have one port on each
+    // side; a session has a single left (in) port. All in-edges share the left
+    // anchor and all out-edges share the right anchor, both at the vertical
+    // center of the card edge — no per-edge port fan-out.
+    function portsHtml(kind) {
+      if (kind === "member") return '<span class="fg-port fg-port-out" aria-hidden="true"></span>';
+      if (kind === "device" || kind === "repository") return '<span class="fg-port fg-port-in" aria-hidden="true"></span><span class="fg-port fg-port-out" aria-hidden="true"></span>';
+      if (kind === "session") return '<span class="fg-port fg-port-in" aria-hidden="true"></span>';
+      return "";
+    }
+
+    function kindIconHtml(kind) {
+      if (kind === "member") return '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="8" r="3.3"/><path d="M5.2 19.4c.7-3.3 3.4-5.3 6.8-5.3s6.1 2 6.8 5.3"/></svg>';
+      if (kind === "device") return '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><rect x="4" y="5" width="16" height="10.5" rx="1.8"/><path d="M2.5 18.5h19"/></svg>';
+      if (kind === "repository") return '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M3.5 7.2A1.7 1.7 0 0 1 5.2 5.5h4l2 2.2h7.6a1.7 1.7 0 0 1 1.7 1.7v7.4a1.7 1.7 0 0 1-1.7 1.7H5.2a1.7 1.7 0 0 1-1.7-1.7z"/></svg>';
+      return "";
+    }
+
+    // Only meaningful / abnormal state text stays on the card; normal states
+    // (idle, completed, unknown) stay clean. Details live in the tooltip.
+    function statusHint(kind, status) {
+      if (kind === "session") {
+        if (status === "active") return { text: "活跃", cls: "is-live" };
+        if (status === "blocked") return { text: "受阻", cls: "is-blocked" };
+        if (status === "stale") return { text: "静默", cls: "is-muted" };
+        return null;
+      }
+      if (kind === "member" || kind === "device") {
+        if (status === "working") return { text: "工作中", cls: "is-live" };
+        if (status === "stopped") return { text: "已暂停", cls: "is-muted" };
+        if (status === "offline") return { text: "离线", cls: "is-muted" };
+        if (status === "blocked") return { text: "受阻", cls: "is-blocked" };
+      }
+      return null;
+    }
+
+    function cardInnerHtml(n) {
       var kind = n.kind;
+      var isFold = !!n.collapsedCount;
+      var iconHtml = "";
+      if (!isFold) {
+        if (kind === "session") {
+          iconHtml = '<span class="fg-tool">' + toolIconHtml(n.source || (n.detail && n.detail.source)) + "</span>";
+        } else {
+          iconHtml = '<span class="fg-tool fg-kind-icon" aria-hidden="true">' + kindIconHtml(kind) + "</span>";
+        }
+      }
+      var rightHtml = "";
+      if (!isFold) {
+        var hint = statusHint(kind, n.status);
+        if (hint) rightHtml = '<span class="fg-state ' + hint.cls + '">' + esc(hint.text) + "</span>";
+        else if (kind === "repository" && n.detail && n.detail.open_sessions) rightHtml = '<span class="fg-num">' + n.detail.open_sessions + "</span>";
+      }
+      var titleText;
+      if (isFold) {
+        titleText = (n.label || "") + " " + (kind === "session" ? "会话已折叠" : kind === "device" ? "设备已折叠" : "项已折叠");
+      } else {
+        titleText = n.label || "";
+      }
+      return portsHtml(isFold ? "" : kind) +
+        '<div class="fg-line1">' + iconHtml +
+        '<span class="fg-title">' + esc(titleText) + "</span>" + rightHtml +
+        "</div>";
+    }
+
+    function nodeClass(data, id) {
+      var cls = "fg-node fg-" + data.kind;
+      var active = data.status === "working" || data.status === "active";
+      if (active) cls += " is-active";
+      if (data.status) cls += " fg-status-" + data.status;
+      if (data.collapsedCount) cls += " fg-fold";
+      if (selectedId === id) cls += " fg-selected";
+      if (data.confidence === "stale") cls += " fg-stale";
+      return cls;
+    }
+
+    function nodeHtml(n) {
       var om = n.group ? null : (nodeMemberId(n.id));
       var color = om ? memberColor(om) : NEUTRAL;
       var rgb = hexToRgbTuple(color);
-      var cls = "fg-node fg-" + kind;
-      var active = n.status === "working" || n.status === "active";
-      if (active) cls += " is-active";
-      if (n.status) cls += " fg-status-" + n.status;
-      if (n.collapsedCount) cls += " fg-fold";
-      if (selectedId === n.id) cls += " fg-selected";
-      if (n.confidence === "stale") cls += " fg-stale";
-
-      var iconHtml = "";
-      if (kind === "session" && !n.group) {
-        iconHtml = '<span class="fg-tool">' + toolIconHtml(n.source || (n.detail && n.detail.source)) + "</span>";
-      } else {
-        iconHtml = '<span class="fg-dot" aria-hidden="true"></span>';
-      }
-      var rightHtml = "";
-      if (n.collapsedCount) rightHtml = '<span class="fg-num">+' + n.collapsedCount + "</span>";
-      else if (kind === "member" && n.detail && n.detail.open_sessions) rightHtml = '<span class="fg-num">' + n.detail.open_sessions + "</span>";
-      else if (kind === "repository" && n.detail && n.detail.open_sessions) rightHtml = '<span class="fg-num">' + n.detail.open_sessions + "</span>";
-      else if (kind === "session" && n.status) rightHtml = '<span class="fg-state fg-state-' + n.status + '">' + esc(statusLabel(n.status)) + "</span>";
-
-      var sub = n.sublabel || "";
-      if (kind === "session" && !n.group) {
-        var br = n.detail && n.detail.branch;
-        if (br) sub = br;
-        else sub = toolLabel(n.source || (n.detail && n.detail.source));
-      }
-
-      var html =
-        '<div class="fg-line1">' + iconHtml + '<span class="fg-title">' + esc(n.label || "") + "</span>" + rightHtml + "</div>" +
-        '<div class="fg-sub">' + esc(sub) + "</div>";
       var el = document.createElement("div");
-      el.className = cls;
+      el.className = nodeClass(n, n.id);
       el.style.setProperty("--node-rgb", rgb);
       el.style.setProperty("--node-color", color);
       el.setAttribute("data-node-id", n.id);
-      el.setAttribute("data-kind", kind);
+      el.setAttribute("data-kind", n.kind);
       el.setAttribute("role", "listitem");
       el.tabIndex = 0;
       el.setAttribute("aria-label", (n.label || n.id) + "，" + statusLabel(n.status || (n.collapsedCount ? "折叠" : "")));
-      el.innerHTML = html;
+      el.innerHTML = cardInnerHtml(n);
       return el;
     }
 
@@ -761,35 +818,23 @@
       var data = groupNodes[id] || nodeById[id];
       if (!data) return null;
       var cur = nodeEls[id];
-      var sig = (data.label || "") + "|" + (data.sublabel || "") + "|" + (data.status || "") + "|" + (data.collapsedCount || 0)
-        + "|" + (data.source || "") + "|" + (data.detail && data.detail.branch || "") + "|" + (data.detail && data.detail.open_sessions || 0);
+      var sig = (data.label || "") + "|" + (data.status || "") + "|" + (data.collapsedCount || 0)
+        + "|" + (data.source || "") + "|" + (data.kind || "")
+        + "|" + (data.detail && data.detail.open_sessions || 0)
+        + "|" + (nodeMemberId(id) || "");
       if (!cur) {
         cur = nodeHtml(data);
         cur._sig = sig;
         nodeEls[id] = cur;
       } else if (cur._sig !== sig) {
-        // Update content without destroying element identity (FLIP works).
-        var cls = "fg-node fg-" + data.kind;
-        var active = data.status === "working" || data.status === "active";
-        if (active) cls += " is-active";
-        if (data.status) cls += " fg-status-" + data.status;
-        if (data.collapsedCount) cls += " fg-fold";
-        if (selectedId === id) cls += " fg-selected";
-        if (data.confidence === "stale") cls += " fg-stale";
-        cur.className = cls;
-        var html =
-          '<div class="fg-line1">' +
-          (data.kind === "session" && !data.collapsedCount ? '<span class="fg-tool">' + toolIconHtml(data.source || (data.detail && data.detail.source)) + "</span>" : '<span class="fg-dot" aria-hidden="true"></span>') +
-          '<span class="fg-title">' + esc(data.label || "") + "</span>" +
-          (data.collapsedCount ? '<span class="fg-num">+' + data.collapsedCount + "</span>"
-            : (data.kind === "member" || data.kind === "repository") && data.detail && data.detail.open_sessions ? '<span class="fg-num">' + data.detail.open_sessions + "</span>"
-              : data.kind === "session" && data.status ? '<span class="fg-state fg-state-' + data.status + '">' + esc(statusLabel(data.status)) + "</span>" : "") +
-          "</div>";
-        var sub = data.sublabel || "";
-        if (data.kind === "session" && !data.collapsedCount) sub = (data.detail && data.detail.branch) || toolLabel(data.source || (data.detail && data.detail.source));
-        html += '<div class="fg-sub">' + esc(sub) + "</div>";
-        cur.innerHTML = html;
+        cur.className = nodeClass(data, id);
+        cur.innerHTML = cardInnerHtml(data);
+        var om2 = data.group ? null : nodeMemberId(id);
+        var c2 = om2 ? memberColor(om2) : NEUTRAL;
+        cur.style.setProperty("--node-rgb", hexToRgbTuple(c2));
+        cur.style.setProperty("--node-color", c2);
         cur._sig = sig;
+        cur.setAttribute("aria-label", (data.label || id) + "，" + statusLabel(data.status || (data.collapsedCount ? "折叠" : "")));
       }
       if (selectedId === id) cur.classList.add("fg-selected");
       else cur.classList.remove("fg-selected");
@@ -1023,54 +1068,19 @@
       });
     }
 
-    // Compute ports with per-node fan-out so multiple links never overlap,
-    // and build cubic bezier with Token Monitor's exact control offsets.
+    // Node-level shared anchors: every out-edge starts at the right edge
+    // center of its source card, every in-edge ends at the left edge center of
+    // its target card. SVG rails, beam pulses and DOM ports all derive from
+    // these exact two points.
     function computePorts(edges) {
-      var inByNode = {}, outByNode = {};
-      edges.forEach(function (e) {
-        (inByNode[e.to] = inByNode[e.to] || []).push(e);
-        (outByNode[e.from] = outByNode[e.from] || []).push(e);
-      });
-      var portOffset = {}; // edge.id -> {o1, o2}
-      function assign(list, otherKey) {
-        var byNode = list;
-        Object.keys(byNode).forEach(function (nid) {
-          var arr = byNode[nid];
-          if (arr.length <= 1) {
-            if (arr.length === 1) portOffset[arr[0].id][nid === arr[0].to ? "o2" : "o1"] = 0;
-            return;
-          }
-          arr.sort(function (a, b) {
-            var ya = positions[a[otherKey]] ? positions[a[otherKey]].y : 0;
-            var yb = positions[b[otherKey]] ? positions[b[otherKey]].y : 0;
-            return (ya - yb) || cmp(a.id, b.id);
-          });
-          var nodeH = positions[nid] ? positions[nid].h : 50;
-          var span = Math.max(0, Math.min(nodeH - 14, (arr.length - 1) * 8));
-          arr.forEach(function (e, i) {
-            var off = arr.length === 1 ? 0 : -span / 2 + (span * i) / (arr.length - 1);
-            if (nid === e.to) portOffset[e.id].o2 = off; else portOffset[e.id].o1 = off;
-          });
-        });
-      }
-      Object.keys(inByNode).forEach(function (nid) {
-        (inByNode[nid] || []).forEach(function (e) { portOffset[e.id] = portOffset[e.id] || {}; });
-      });
-      assign(inByNode, "from");
-      // Ensure o1 defaults exist:
-      Object.keys(outByNode).forEach(function (nid) {
-        (outByNode[nid] || []).forEach(function (e) { portOffset[e.id] = portOffset[e.id] || {}; });
-      });
-      assign(outByNode, "to");
-
       ports = {};
       edges.forEach(function (e) {
         var a = positions[e.from], b = positions[e.to];
         if (!a || !b) return;
-        var p = portOffset[e.id] || {};
-        var p1 = { x: a.x + a.w, y: a.y + a.h / 2 + (p.o1 || 0) };
-        var p2 = { x: b.x, y: b.y + b.h / 2 + (p.o2 || 0) };
-        ports[e.id] = { p1: p1, p2: p2 };
+        ports[e.id] = {
+          p1: { x: a.x + a.w, y: a.y + a.h / 2 },
+          p2: { x: b.x, y: b.y + b.h / 2 },
+        };
       });
     }
 
@@ -1090,16 +1100,8 @@
       var rail = document.createElementNS(NS, "path");
       rail.setAttribute("class", "fg-rail");
       rail.setAttribute("fill", "none");
-      var c1 = document.createElementNS(NS, "circle");
-      c1.setAttribute("class", "fg-port");
-      c1.setAttribute("r", "2.75");
-      var c2 = document.createElementNS(NS, "circle");
-      c2.setAttribute("class", "fg-port");
-      c2.setAttribute("r", "2.75");
       g.appendChild(hit);
       g.appendChild(rail);
-      g.appendChild(c1);
-      g.appendChild(c2);
       return g;
     }
 
@@ -1126,13 +1128,6 @@
         var hit = g.children[0];
         if (hit.getAttribute("d") !== d) hit.setAttribute("d", d);
         path.style.stroke = stroke;
-        var c1 = g.children[2], c2 = g.children[3];
-        c1.setAttribute("cx", pp.p1.x.toFixed(1));
-        c1.setAttribute("cy", pp.p1.y.toFixed(1));
-        c2.setAttribute("cx", pp.p2.x.toFixed(1));
-        c2.setAttribute("cy", pp.p2.y.toFixed(1));
-        c1.setAttribute("fill", stroke);
-        c2.setAttribute("fill", stroke);
         var cls = "fg-rail" + (e.aggregate ? " is-agg" : "") + (e.active ? " is-active" : "");
         if (path.getAttribute("class") !== cls) path.setAttribute("class", cls);
         void created;
@@ -1259,7 +1254,7 @@
     function onNodeEnter(id) {
       if (!nodeById[id] && !groupNodes[id]) return;
       var lf = lineageForNode(id);
-      applyFocus({ nodes: lf.nodes, edges: lf.edges });
+      applyFocus({ nodes: lf.nodes, edges: lf.edges, hoverNodeId: id });
       showTooltipFor(id);
     }
     function onNodeLeave() {
@@ -1275,7 +1270,7 @@
         if (e) {
           var lf = e.kind === "workspace" ? lineageForNode(e.from) : lineageForNode(e.to);
           lf.nodes.add(e.from); lf.nodes.add(e.to);
-          applyFocus({ nodes: lf.nodes, edges: lf.edges });
+          applyFocus({ nodes: lf.nodes, edges: lf.edges, focusMember: edgeMemberId(e) });
           if (focusState) focusState.edges.add(e.id);
           Object.keys(linkEls).forEach(function (id) {
             if (focusState.edges.has(id)) linkEls[id].setAttribute("data-related", "1");

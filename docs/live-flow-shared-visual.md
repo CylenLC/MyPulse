@@ -205,3 +205,75 @@
 ![悬停共享项目](assets/live-flow/web-final-hover-repo.png)
 ![悬停会话](assets/live-flow/web-final-hover-session.png)
 ![浅色模式](assets/live-flow/web-final-light.png)
+
+## 9. 视觉减法与背景适应性（Round 4）
+
+### 9.1 Token Monitor 原生材质 / 玻璃 / 主题合成复核（源码对照）
+Token Monitor（`src/electron/main.js`、`renderer/styles.css`、`renderer/themePresets.js`、`renderer/app.js`）：
+- **窗口**：`transparent: true`、`backgroundColor: '#00000000'`、macOS `vibrancy: 'hud'` + **`visualEffectState: 'active'`**。默认 `glassOpacity: 35`（即 `--glass-alpha: 0.35`），`glassBlur: 0`——窗口内部**不使用** `backdrop-filter` 做整窗模糊（原生 vibrancy 负责模糊，CSS 只叠 tint）。
+- **玻璃合成**：`.shell { background: var(--glass); isolation: isolate; border-radius: 14px; clip-path: inset(0 round 14px) }`，`--glass: rgba(var(--glass-rgb), var(--glass-alpha))`。线透明度由玻璃深度推导：`depth = 0.32`（native）时 `line-alpha = 0.1 + 0.32*0.09 = 0.129`、`line-strong = 0.18 + 0.32*0.14 = 0.225`、`control = 0.03 + 0.32*0.045 = 0.044`。
+- **主题调色板**：浅色 preset `bg #ffffff / text #1f1e1c / muted #54524e`，表面 `overlay/line = 31,30,28`、`panel 255,255,255`、`sunken 191,191,191`；深色 preset `bg #121212 / text #ecebe8 / muted #a3a19f`，表面 `overlay/line = 236,235,232`。另有 `--readable-muted: color-mix(muted 78%, text)` 提升次要文字可读性。前景文字始终不透明，`opacity` 只用于单个节点状态。
+
+### 9.2 MyPulse 落地的修复
+| 问题 | 修复 |
+|---|---|
+| 窗口失焦/非活跃状态下原生 HUD 材质退化发白 | `tauri.conf.json` `windowEffects.state: "active"`（原 `followsWindowActiveState`）+ `bridge.rs` `apply_material` 使用 `WindowEffectState::Active`，与 Token Monitor `visualEffectState: 'active'` 一致 |
+| 调色板与 Token Monitor 不一致、浅色 tint 硬加 `+0.42` 补偿 | `tokens.css`（桌面 + Web 同文件）：深色 `--glass-rgb: 18,18,18`、overlay/line `236,235,232`、`text #ecebe8`、`muted #b4b4b0`；浅色 `--glass-rgb: 255,255,255`、overlay/line `31,30,28`、`text #1f1e1c`、`muted #54524e`、`--glass-tint-alpha: var(--glass-alpha)`（去掉 +0.42） |
+| 深色主题叠在纯白桌面时整体泛白 | 独立背景遮罩层（scrim）与玻璃 tint 分层合成：`.app { background: scrim(--glass-scrim-alpha) over rgba(glass-rgb, glass-tint-alpha) }`；深色 scrim `10,10,12 @ 0.52`、浅色 `255,255,255 @ 0.42`。只改**背景**透明度，前景文字/图标/连线始终 100% 不透明，父容器无 opacity |
+| 浅色桌面背景连线偏淡 | 共享组件连线基础透明度按主题变量：深色 `0.50/0.68`（默认/活跃），浅色 `0.62/0.80`；聚焦仍 0.96 + 3px；fg 文本采用 Token Monitor readable-muted（`#bfbfbb` 深 / `#54524e` 浅），tooltip 同步双主题并取消次要文字 opacity 叠乘改为显式 muted 色 |
+
+最坏情况理论对比度（无原生材质、`glass-alpha=0.38`）：深色主题叠纯白桌面主文字 ≥ 6.4:1、次要 ≥ 3.6:1；浅色主题叠纯黑桌面主文字 ≥ 6.7:1、次要 ≥ 3.0:1；浅色叠白底 > 15:1。真实 App 有 HUD vibrancy 额外压暗/提亮时更高。
+
+### 9.3 端口圆点重构：节点级共享端口
+- 取消每边独立 `<circle>`（`.fg-link` 内 0 个圆点），改为卡片 DOM 内节点级端口：**成员仅右（out）1 个；设备 / 项目左右各 1 个（in+out）；会话仅左（in）1 个**；折叠卡不显示端口。端口 `5.5px`、`left/right: -3px`、`top: 50% translateY(-50%)`，位于卡片边缘垂直中心（Token Monitor `.topo-port` 参数）。
+- 所有出边共享 `x = node.right, y = node.centerY`，所有入边共享 `x = node.left, y = node.centerY`；`computePorts()` 不再做按边纵向 fan-out；SVG 曲线、beams 波导脉冲与 DOM 端口来自同一 `positions` 计算，坐标完全一致。
+- 颜色：成员/设备/会话端口使用所属成员身份色（`--node-rgb`/`--node-color`）；**共享项目端口默认中性色**，当聚焦某个成员路径时（`stage[data-focus="true"]` 且 `--fg-focus-rgb` 为聚焦成员色）切换为该成员颜色；悬停/聚焦端口放大 `1.18 / 1.35`。
+- 每条边独立身份色保留：`runs` 边仍取会话所属成员色而非共享项目色；lineage 归属逻辑未变。
+
+### 9.4 节点卡片与总览减法
+- 卡片：删除身份色圆点，改为简洁线性图标（成员 user / 设备 laptop / 项目 folder 内联 SVG；会话保留真实 Claude Code / Codex / 终端工具图标）；单行 44px 卡片、删除副标题小字；默认极淡中性边框（深色 `rgba(236,235,232,.09)` / 浅色 `rgba(31,30,28,.13)`），仅在活跃/选中/悬停聚焦时增强彩边；状态文字只保留必要提示（工作中/活跃/受阻/静默/已暂停/离线），空闲/完成/未知不显示；计数只保留在项目卡（开放会话数）；全部详细信息移入玻璃 tooltip（成员：状态/handle/设备数/项目数/开放会话；设备：平台/状态/所属成员/关联项目；项目：协作成员/工作树/开放会话/成员色点名单；会话：工具/状态/分支/设备/更新时间）。
+- 列溢出时把每父级折叠卡合并进**唯一一张列级折叠卡**（避免一列出现两张 `+N`）。
+- 总览（桌面端）：删除顶部 6 项 `kpi-strip`（在线成员/活跃项目/活跃空间/开放会话/待处理重叠/今日事件）；hero 卡片承载“开放会话/活跃项目/活跃空间”，velocity 卡承载在线成员（不重复）；潜在重叠 >0 时以告警色并入 hero 副标题。流向卡标题后的“成员→设备→项目→会话 · 操作说明”删除；组件底部操作说明文字删除（保留节点计数与折叠按钮）。`.fg-scroll` 去掉内层边框，减少嵌套边框。
+- 总览（Web 端）：5 张 KPI 卡改为顶部两张核心统计卡（**团队在线**：在线成员 + 在线设备；**开发活跃**：活跃会话 + 活跃项目 + 潜在重叠）。
+
+### 9.5 自动化验收（真实模拟器 8801 → Web 预览 8811，CDP 1440×900）
+| 断言 | 结果 | 实测 |
+|---|---|---|
+| 每节点每侧最多 1 个可见端口且符合种类规则 | ✅ | `bad=[]`, 32 ports（member 0in/1out, device 1in/1out, repo 1in/1out, session 1in/0out） |
+| 连线内无独立端点圆点 | ✅ | `.fg-link circle` = 0 |
+| DOM 端口中心贴合卡片边缘垂直中心 | ✅ | 最大偏差 0.75px |
+| SVG 曲线端点 = 节点边缘中心锚点 | ✅ | 31 条边全部命中，最大偏差 0.04px |
+| 内部滚动后端口/曲线/脉冲仍对齐 | ✅ | 滚动 96px 后偏差仍 0.04px |
+| 展开后新节点仍满足端口与锚点规则 | ✅ | 43 ports，45 边全部命中 0.04px |
+| 成员 lineage 不误亮他人会话 | ✅ | `litSessions=1, cross=0` |
+| 共享项目端口聚焦时取成员颜色 | ✅ | `--fg-focus-rgb: 145,167,124`（Bob 橄榄绿）→ port `rgba(145,167,124,.86)` |
+| 悬停时无布局跳动、锚点保持对齐 | ✅ | 偏差 0.04px |
+| tooltip 覆盖迁移后的全部细节 | ✅ | 成员/设备/项目/会话四类均断言通过 |
+| 卡片无旧圆点、无副标题小字、无页脚说明 | ✅ | `dots=0, subs=0, footLabel=false` |
+
+### 9.6 截图（本轮）
+> 说明：以下桌面 UI 截图为浏览器 harness 在**模拟桌面背景**（白底 / 渐变复杂背景）上的渲染；**真实桌面 App 截图**（纯白/浅色/深色/复杂桌面背景）与 Token Monitor 实际运行并排对比，需要 macOS「屏幕录制」权限。当前环境仅授予了辅助功能、屏幕录制仍缺失（`screencapture` 返回 `could not create image from display`），该项**尚未完成、不宣称视觉验收通过**。
+
+| 状态 | 文件 |
+|---|---|
+| Web 深色默认 | `assets/live-flow/r4/web-dark-default.png` |
+| Web 深色悬停成员（共享项目端口取成员色、精准 lineage） | `assets/live-flow/r4/web-dark-hover-member.png` |
+| Web 深色悬停共享项目 | `assets/live-flow/r4/web-dark-hover-repo.png` |
+| Web 深色悬停会话 | `assets/live-flow/r4/web-dark-hover-session.png` |
+| Web 浅色默认 | `assets/live-flow/r4/web-light-default.png` |
+| Web 浅色悬停共享项目 | `assets/live-flow/r4/web-light-hover-repo.png` |
+| 桌面 UI（白底，深色主题 0.38） | `assets/live-flow/r4/desktop-white-dark.png` |
+| 桌面 UI（白底，浅色主题 0.38） | `assets/live-flow/r4/desktop-white-light.png` |
+| 桌面 UI（深色渐变背景，浅色主题） | `assets/live-flow/r4/desktop-darkbg-light.png` |
+| 桌面 UI 总览（复杂背景，深色/浅色） | `assets/live-flow/r4/overview-complex-dark.png` / `overview-complex-light.png` |
+
+### 9.7 回归与一致性
+- `python3 scripts/sync_live_flow.py --check`：共享组件 Web/桌面完全一致；`node --check` 通过（Web `app.js`/`flow-graph.js`，桌面 `app.js`/`flow-graph.js`）。
+- 主仓库：`cargo build --release -p mypulse-server` 通过；`cargo test --workspace` 全绿（38/17/27/14/5/3/2/1 等用例 0 失败）。
+- 桌面仓库：`cargo +1.97.0 build --release -p mypulse-desktop` 通过；`cargo +1.97.0 test -p mypulse-desktop` 3+3 通过。
+- 未改动后端协议与 Rust Agent / 身份 / 权限体系；未触发开发线 F。
+
+### 9.8 剩余问题
+1. **真实桌面 App 四背景截图 + Token Monitor 实际运行并排对比未完成**（阻塞于 macOS 屏幕录制权限；需授权后执行：启动 Token Monitor.app 与 MyPulse.app，同窗口尺寸/主题分别在纯白、浅色、深色、复杂壁纸下截屏并排对比，完成后再做一轮视觉微调）。
+2. 深色遮罩当前为固定 `0.52`（不随系统壁纸亮度自适应）；真实 HUD 材质 + 白底实测后可能需要回调遮罩与玻璃 tint 的配比。
+3. Web 端主题切换仍为页面内 `data-theme` 属性；与桌面一致的双主题已覆盖组件层，但 Web 顶部统计卡仅验证了静态对比度，未做真实屏幕阅读器检查。
