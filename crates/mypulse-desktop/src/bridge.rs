@@ -220,29 +220,134 @@ pub async fn save_preferences(
     }
     let s = s.normalized();
     settings::save_settings(&s).map_err(|e| e.to_string())?;
-    apply_material(app.clone(), s.material == "native")?;
+    apply_material(
+        app.clone(),
+        s.material == "native",
+        Some(s.theme != "light"),
+    )?;
     Ok(s)
 }
 
 /// Switch between the native macOS material and the opaque fallback. Also used
 /// when Reduce Transparency is enabled in System Settings.
+#[cfg(target_os = "macos")]
+fn apply_native_glass_params(window: &tauri::WebviewWindow, dark: bool) {
+    // Mirrors Token Monitor macLiquidGlass.js update():
+    //   set_subduedState: 1 (drops focused-window brightening wash)
+    //   setTintColor: colorWithSRGBRed: palette.bg alpha 0.2 (dark #121212 / light #fff)
+    //   setAppearance: NSAppearanceNameDarkAqua / NSAppearanceNameAqua
+    use objc2::runtime::AnyObject;
+    use objc2::{msg_send, sel};
+
+    unsafe fn find_glass(view: *mut AnyObject, depth: usize) -> *mut AnyObject {
+        use objc2_foundation::NSArray;
+        if view.is_null() || depth > 8 {
+            return std::ptr::null_mut();
+        }
+        let view_ref: &AnyObject = &*view;
+        let is_glass = view_ref
+            .class()
+            .name()
+            .to_string_lossy()
+            .contains("NSGlassEffectView");
+        if is_glass {
+            return view;
+        }
+        let children: *mut NSArray<AnyObject> = msg_send![view, subviews];
+        if children.is_null() {
+            return std::ptr::null_mut();
+        }
+        let count: usize = (*children).count();
+        for i in 0..count {
+            let child: &AnyObject = &(*children).objectAtIndex(i);
+            let found = find_glass(child as *const AnyObject as *mut AnyObject, depth + 1);
+            if !found.is_null() {
+                return found;
+            }
+        }
+        std::ptr::null_mut()
+    }
+
+    unsafe {
+        let Ok(handle) = window.ns_window() else {
+            return;
+        };
+        let ns_window = handle as *mut AnyObject;
+        let content_view: *mut AnyObject = msg_send![ns_window, contentView];
+        let glass = find_glass(content_view, 0);
+        if glass.is_null() {
+            log_diag("NSGlassEffectView not found in view hierarchy");
+            return;
+        }
+        let selector = sel!(set_subduedState:);
+        let responds: bool = msg_send![glass, respondsToSelector: selector];
+        if responds {
+            let _: () = msg_send![glass, set_subduedState: 1isize];
+        } else {
+            log_diag("set_subduedState selector still unsupported");
+        }
+        // Appearance + tint from palette.bg (Token Monitor nativeMaterialOptions)
+        let cls_nsstring = objc2::class!(NSString);
+        let app_name = if dark {
+            "NSAppearanceNameDarkAqua"
+        } else {
+            "NSAppearanceNameAqua"
+        };
+        let cstr = std::ffi::CString::new(app_name).unwrap();
+        let ns_name: *mut AnyObject = msg_send![cls_nsstring, stringWithUTF8String: cstr.as_ptr()];
+        let cls_app = objc2::class!(NSAppearance);
+        let appearance: *mut AnyObject = msg_send![cls_app, appearanceNamed: ns_name];
+        if !appearance.is_null() {
+            let _: () = msg_send![glass, setAppearance: appearance];
+        }
+        let cls_color = objc2::class!(NSColor);
+        let (r, g, b) = if dark {
+            (18.0 / 255.0, 18.0 / 255.0, 18.0 / 255.0)
+        } else {
+            (1.0, 1.0, 1.0)
+        };
+        let color: *mut AnyObject =
+            msg_send![cls_color, colorWithSRGBRed: r, green: g, blue: b, alpha: 0.20f64];
+        let _: () = msg_send![glass, setTintColor: color];
+        log_diag(if dark {
+            "glass appearance=DarkAqua tint=#121212@0.20"
+        } else {
+            "glass appearance=Aqua tint=#ffffff@0.20"
+        });
+    }
+}
+
 #[tauri::command]
-pub fn apply_material(app: AppHandle, native: bool) -> Result<(), String> {
+pub fn apply_material(app: AppHandle, native: bool, dark: Option<bool>) -> Result<(), String> {
+    let dark = dark.unwrap_or(true);
     #[cfg(target_os = "macos")]
     {
         let window = app
             .get_webview_window("main")
             .ok_or_else(|| "主窗口不存在".to_string())?;
         if native {
+            let tint = if dark {
+                tauri::utils::config::Color(18, 18, 18, 0x33)
+            } else {
+                tauri::utils::config::Color(255, 255, 255, 0x33)
+            };
             window
                 .set_effects(tauri::utils::config::WindowEffectsConfig {
-                    effects: vec![tauri::utils::WindowEffect::HudWindow],
-                    state: Some(tauri::utils::WindowEffectState::FollowsWindowActiveState),
+                    effects: vec![
+                        tauri::utils::WindowEffect::LiquidGlassRegular,
+                        tauri::utils::WindowEffect::HudWindow,
+                    ],
+                    state: Some(tauri::utils::WindowEffectState::Active),
                     radius: Some(14.0),
-                    color: None,
+                    color: Some(tint),
                     interactive: false,
                 })
                 .map_err(|e| format!("无法应用原生窗口材质: {e}"))?;
+            let w = window.clone();
+            tauri::async_runtime::spawn(async move {
+                tokio::time::sleep(std::time::Duration::from_millis(250)).await;
+                apply_native_glass_params(&w, dark);
+            });
         } else {
             window
                 .set_effects(tauri::utils::config::WindowEffectsConfig {

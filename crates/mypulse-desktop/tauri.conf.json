@@ -25,9 +25,10 @@
         "titleBarStyle": "Overlay",
         "trafficLightPosition": { "x": 18, "y": 26 },
         "windowEffects": {
-          "effects": ["hudWindow"],
-          "state": "followsWindowActiveState",
-          "radius": 14
+          "effects": ["liquidGlassRegular", "hudWindow"],
+          "state": "active",
+          "radius": 14,
+          "color": "#00000033"
         },
         "backgroundColor": "#00000000",
         "visible": false

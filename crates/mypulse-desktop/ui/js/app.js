@@ -560,7 +560,7 @@
       : "";
     var legend = totalToday
       ? categories.filter(function (c) { return counts[c]; }).map(function (c) {
-          return '<span class="legend-item"><span class="legend-dot tone-' + c + '" style="background:var(--' + (c === "git" ? "blue" : c === "session" ? "accent" : c === "worktree" || c === "repo" ? "violet" : c === "github" ? "orange" : "muted") + ')"></span>' + CATEGORY_LABELS[c] + " <b>" + counts[c] + "</b></span>";
+          return '<span class="legend-item"><span class="legend-dot tone-' + c + '"></span>' + CATEGORY_LABELS[c] + " <b>" + counts[c] + "</b></span>";
         }).join("")
       : '<span class="legend-item">今日暂无新事件' + (ov.totalEvents ? " · 近期共 " + ov.totalEvents + " 件" : "") + "</span>";
 
@@ -604,11 +604,12 @@
           '<div class="hero-eyebrow"><span class="eyebrow">团队今日活跃度</span><span class="live-inline"><span class="status-dot ' + (conn.status === "live" ? "is-online" : "is-offline") + '"></span>' + (conn.status === "live" ? "实时" : "未连接") + " · 同步于 " + esc(Fmt.clockTime(state.server_time)) + "</span></div>" +
           '<div class="hero-reading">' +
             '<div><div class="hero-figure-row"><span class="hero-number" id="heroNumber">' + Fmt.fullNumber(ov.todayEvents) + '</span><span class="hero-unit">今日事件</span></div>' +
-            '<div class="hero-sub"><b>' + ov.activeMembers + "</b> 位成员正在工作 · 最近一小时 <b>" + lastHour + "</b> 件 · 今日提交 <b>" + commitsToday + "</b> 次</div></div>" +
+            '<div class="hero-sub"><b>' + ov.activeMembers + "</b> 位成员正在工作 · 最近一小时 <b>" + lastHour + "</b> 件 · 今日提交 <b>" + commitsToday + "</b> 次" +
+              (ov.overlaps > 0 ? ' · <b class="warn">' + ov.overlaps + "</b> 处潜在重叠" : "") + "</div></div>" +
             '<div class="hero-side-stats">' +
-              '<div class="hero-stat"><dd>' + ov.onlineMembers + "<span style=\"color:var(--faint);font-weight:500;font-size:12px\"> / " + ov.totalMembers + "</span></dd><dt>成员在线</dt></div>" +
               '<div class="hero-stat"><dd>' + ov.openSessions + "</dd><dt>开放会话</dt></div>" +
               '<div class="hero-stat"><dd>' + ov.activeProjects + "</dd><dt>活跃项目</dt></div>" +
+              '<div class="hero-stat"><dd>' + ov.activeWorkspaces + "</dd><dt>活跃空间</dt></div>" +
             "</div>" +
           "</div>" +
           '<div class="hero-track">' + segs + "</div>" +
@@ -620,15 +621,6 @@
           '<div class="spark-wrap" id="sparkWrap"></div>' +
           '<div class="velocity-foot"><span>本地 Agent <b>' + esc(agentLine) + "</b></span><span>待上传 <b>" + (agent && agent.status && agent.status.pending_events !== undefined ? agent.status.pending_events : "—") + "</b></span><span>过去 24 小时 <b>" + hourModel.total + "</b></span></div>" +
         "</div>" +
-      "</section>" +
-
-      '<section class="card kpi-strip">' +
-        kpi("在线成员", ov.onlineMembers, "/ " + ov.totalMembers) +
-        kpi("活跃项目", ov.activeProjects, "/ " + ov.totalProjects) +
-        kpi("活跃工作空间", ov.activeWorkspaces, "") +
-        kpi("开放会话", ov.openSessions, ov.blockedSessions ? ov.blockedSessions + " 受阻" : "") +
-        kpi("待处理重叠", ov.overlaps, "", ov.overlaps > 0 ? "warn" : "") +
-        kpi("今日事件", ov.todayEvents, "", "accent") +
       "</section>";
 
     ovBottom.innerHTML =
@@ -670,7 +662,7 @@
     root.innerHTML =
       '<div id="ovTop"></div>' +
       '<section class="card flow-card">' +
-        '<div class="card-head"><div class="card-title">' + icon("pulse") + 'Live Activity · 实时流向<span class="card-sub">成员 → 设备 → 项目 → 会话 · 上下滚动查看更多 · 点击卡片跳转详情</span></div></div>' +
+        '<div class="card-head"><div class="card-title">' + icon("pulse") + 'Live Activity · 实时流向</div></div>' +
         '<div id="flowMount"></div>' +
       "</section>" +
       '<div id="ovBottom"></div>';
@@ -693,7 +685,7 @@
     flow = window.MyPulseFlowGraph.create(flowRootEl, {
       onSelect: onFlowNodeSelect,
       reduceMotion: function () {
-        return !!(window.matchMedia && window.matchMedia("(prefers-reduced-motion: reduce)").matches);
+        return document.documentElement.getAttribute("data-reduce-motion") === "on";
       },
     });
     flow.update(graph);
@@ -730,23 +722,19 @@
     items.forEach(function (a) { var c = eventCategory(a); counts[c] = (counts[c] || 0) + 1; });
     var order = ["git", "session", "worktree", "repo", "device", "github", "other"].filter(function (c) { return counts[c]; });
     var total = items.length;
-    var toneVar = { git: "var(--blue)", session: "var(--accent)", worktree: "var(--violet)", repo: "var(--violet)", device: "var(--muted)", github: "var(--orange)", other: "var(--muted)" };
     return (
       '<div class="bk-compose">' +
         '<div class="bk-compose-head"><span class="eyebrow" style="font-size:10px">事件构成</span><span class="card-sub">最近 ' + total + ' 条</span></div>' +
         '<div class="bk-compose-track">' + order.map(function (c) {
-          return '<span style="width:' + ((counts[c] / total) * 100).toFixed(2) + '%;background:' + toneVar[c] + '"></span>';
+          return '<span class="tone-' + c + '" style="width:' + ((counts[c] / total) * 100).toFixed(2) + '%"></span>';
         }).join("") + "</div>" +
         '<div class="bk-compose-legend">' + order.map(function (c) {
-          return '<span class="legend-item"><span class="legend-dot" style="background:' + toneVar[c] + '"></span>' + CATEGORY_LABELS[c] + " <b>" + counts[c] + "</b></span>";
+          return '<span class="legend-item"><span class="legend-dot tone-' + c + '"></span>' + CATEGORY_LABELS[c] + " <b>" + counts[c] + "</b></span>";
         }).join("") + "</div>" +
       "</div>"
     );
   }
 
-  function kpi(label, value, unit, cls) {
-    return '<dl class="kpi ' + (cls || "") + '"><dd>' + Fmt.fullNumber(value) + (unit ? "<small>" + esc(unit) + "</small>" : "") + "</dd><dt>" + label + "</dt></dl>";
-  }
 
   function memberRow(m) {
     var sub = m.current
@@ -1544,14 +1532,18 @@
     var root = document.documentElement.style;
     root.setProperty("--glass-alpha", String(settings.glass_opacity));
     var native = settings.material !== "solid";
+    var dark = resolveTheme() === "dark";
     document.documentElement.setAttribute("data-material", native ? "native" : "solid");
+    document.documentElement.classList.toggle("native-liquid-glass", native);
+    document.documentElement.classList.toggle("native-material-opaque", !native);
+    if (native) root.setProperty("--glass-alpha", "0.35");
   }
 
   function applyMaterials() {
     applyTheme();
     applyMaterial();
     var native = settings.material !== "solid";
-    invoke("apply_material", { native: native }).catch(function () {});
+    invoke("apply_material", { native: native, dark: resolveTheme() === "dark" }).catch(function () {});
   }
 
   function savePreference(patch) {
