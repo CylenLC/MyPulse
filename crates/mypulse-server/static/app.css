@@ -552,9 +552,15 @@ button:focus-visible, a:focus-visible, input:focus-visible, select:focus-visible
 .fg-node.fg-fold .fg-line1 { justify-content: center; }
 .fg-node.fg-fold .fg-title { color: var(--fg-muted); font-weight: 500; }
 
-/* Offline stays readable (identity color untouched) while clearly quieter. */
-.fg-node.fg-status-offline, .fg-node.fg-status-stopped { opacity: 0.74; }
-.fg-node.fg-stale { opacity: 0.56; } /* .topo-node.is-stale */
+/* Offline / stopped / stale never dim the whole card: core name stays at full
+ * opacity. Distinguish via hairline border, port and status text only. */
+.fg-node.fg-status-offline, .fg-node.fg-status-stopped { border-color: rgba(var(--line-rgb), 0.045); }
+.fg-node.fg-status-offline .fg-port, .fg-node.fg-status-stopped .fg-port {
+  background: rgba(var(--fg-line-rgb), 0.12);
+  border-color: rgba(var(--fg-line-rgb), 0.22);
+  animation: none;
+}
+
 
 .fg-line1 { display: flex; align-items: center; gap: 6px; min-width: 0; width: 100%; }
 .fg-tool {
@@ -600,8 +606,7 @@ button:focus-visible, a:focus-visible, input:focus-visible, select:focus-visible
 .fg-stage[data-focus="true"] .fg-node:not([data-related="1"]) { opacity: 0.24; }
 .fg-stage[data-focus="true"] .fg-link:not([data-related="1"]) { opacity: 0.12; }
 .fg-stage[data-focus="true"] .fg-link[data-related="1"] .fg-rail { stroke-opacity: 0.86; stroke-width: 2.1px; }
-/* Keep offline cards legible when explicitly related (identity color preserved). */
-.fg-stage[data-focus="true"] .fg-node.fg-status-offline[data-related="1"] { opacity: 0.88; }
+
 
 .fg-empty {
   position: absolute;
@@ -689,7 +694,6 @@ button:focus-visible, a:focus-visible, input:focus-visible, select:focus-visible
   .fg-node, .fg-rail, .fg-port, .fg-link, .fg-tooltip { transition: none !important; animation: none !important; }
 }
 /* END shared live-flow */
-
 .table { width: 100%; border-collapse: collapse; font-size: var(--fs-12); }
 .table th {
   text-align: left;

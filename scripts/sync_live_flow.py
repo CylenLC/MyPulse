@@ -103,10 +103,13 @@ def sync(root: Path, check: bool, js_src: str, css_src: str, tokens_src: str) ->
             dest.write_text(js_src, encoding="utf-8")
     for rel in CSS_TARGETS:
         dest = root / rel
-        # Only inject into an app that actually loads flow-graph.js.
-        js_rel = rel.replace("app.css", "js/flow-graph.js")
-        if not dest.exists() or not (root / js_rel).exists():
+        # Explicit mapping: css/app.css -> js/flow-graph.js in the same app folder
+        # (a plain replace("app.css", ...) produced "css/js/..." and skipped CSS sync).
+        js_rel = rel.replace("css/app.css", "js/flow-graph.js")
+        if not dest.exists():
             continue
+        if not (root / js_rel).exists():
+            raise FileNotFoundError(f"missing renderer {root / js_rel} for stylesheet {dest}")
         if check:
             text = dest.read_text(encoding="utf-8")
             if BEGIN not in text or css_src.strip() not in text:

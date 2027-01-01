@@ -348,3 +348,92 @@ Token Monitor（`src/electron/main.js`、`renderer/styles.css`、`renderer/theme
 - 主仓库：`cargo fmt --all -- --check`、`cargo clippy --workspace --all-targets -- -D warnings`、`export-schemas --check`、`validate_samples.py`（20 fixtures）、`cargo test --workspace` 全绿。
 - 桌面仓库：`cargo +1.97.0 fmt --all -- --check`、`cargo +1.97.0 build --release -p mypulse-desktop`、`cargo +1.97.0 test -p mypulse-desktop`（3+3）通过。
 - 未修改后端协议、数据模型、现有业务逻辑或 Token Monitor 原始项目；未新增设置项或业务功能。
+
+## 11. 视觉退化根因定位与底层渲染修复（Round 6）
+
+### 11.1 导致上一轮视觉退化的具体根因（按证据排序）
+
+1. **同步脚本路径拼接 bug：流向图 CSS 根本没有被同步（最大根因）**
+   - 位置：`scripts/sync_live_flow.py:113`（Round 4 引入的「仅同步到有 flow-graph.js 的应用」保护条件）：
+     ```python
+     js_rel = rel.replace("app.css", "js/flow-graph.js")
+     # rel="crates/mypulse-desktop/ui/css/app.css" → "crates/mypulse-desktop/ui/css/js/flow-graph.js"（不存在）
+     ```
+   - 后果：`if not (root / js_rel).exists(): continue` **直接跳过 CSS 同步**；同函数 `--check` 分支也在 `continue` 之后，因此 `--check` 在 CSS 完全没同步的情况下仍输出 `in sync`（退出码 0）。`flow-graph.js` 与 `tokens.css` 同步了，而 Web 与桌面的 `app.css` BEGIN/END 标记块内**一直是 Round 3 的旧 `flow-graph.css`**。
+   - 真实 App 实测证据（运行中 WebView `getComputedStyle` 抓取）：退化态下 `.fg-title` 为 `12px / 500`，节点出现 `opacity: 0.72`（`fg-stale`）、`0.66`（offline）、`0.85`（focus related offline）及 `box-shadow: 0 0 0 1px rgba(147,130,200,0.32)`、rail `stroke-opacity: 0.3`——全是 Round 3 旧规则，与 Round 5/6 的 `flow-graph.css` 不一致。
+   - 另有孤儿规则残留：旧 tooltip `.fg-tt-*` 的尾部几条规则位于 `END shared live-flow` 标记**之后**（桌面 `app.css` 1285–1291 行），替换标记块不会覆盖它们，其中 `.fg-tt-kv span { opacity: 0.6 }` 继续降低 tooltip 次要文字透明度。
+   - 修复：显式 `rel.replace("css/app.css", "js/flow-graph.js")`；目标 `flow-graph.js` 缺失时直接 `raise FileNotFoundError` 不再静默跳过；清理标记外孤儿 `.fg-*` 规则；同步后额外用 `flow_graph_css.strip() in app_css` 断言验证。
+
+2. **原生 Liquid Glass 上叠了第二层 CSS 背景 tint（均匀灰色蒙层的直接来源）**
+   - Token Monitor 源码：
+     - `dashboard.css:36` `html.native-liquid-glass body { background: transparent; }`
+     - `styles.css:268-278` `html.native-liquid-glass .shell { background: transparent; box-shadow: none; }`（源码注释原文：*"Native macOS material supplies the window backdrop. Keep the app's own outer shell clear so it does not stack a second tint or shadow over it."*）
+   - **对正在运行的真实 Token Monitor 实测**（通过 CDP 读取运行中的 Electron 窗口 computed styles）：
+     - `html` class = `native-liquid-glass`，`body.backgroundColor` = `rgba(0, 0, 0, 0)`，`shell.backgroundColor` = `rgba(0, 0, 0, 0)`
+     - `--line-alpha` = `0.129`、`--line-strong-alpha` = `0.225`、`--control-alpha` = `0.044`（原生材质下 `depth = 0.32` 推导值，不是非原生玻璃默认的 `0.138 / 0.238 / 0.049`）
+   - MyPulse 退化态：原生材质已是 Liquid Glass，但 `.app` 仍画 `background: rgba(18, 18, 18, 0.38)`（`settings.glass_opacity = 0.38` 覆盖了 CSS 的 0.35），在原生玻璃上叠了第二层深色半透明遮罩。
+   - 修复：`.app`/`body` 在 `native-liquid-glass` / `data-material="native"` 下强制 `background: transparent; box-shadow: none;`；`--line-alpha/line-strong-alpha/control-alpha` 改为 `0.129/0.225/0.044`。
+
+3. **原生玻璃私有 selector 名称写错 + 缺少 `setAppearance:` 与正确的 `palette.bg` tint**
+   - Token Monitor `src/electron/macLiquidGlass.js:67, 181` 使用的 selector 是 **`set_subduedState:`**（无下划线前缀于 set），作用是去掉聚焦窗口的提亮泛白层（源码注释：*"In a key window the glass blurs far more heavily and adds a brightening layer, which washes the whole surface out behind dense figures."*）。
+   - 上一轮我误写成了 `_setSubduedState:`，所以 `respondsToSelector` 返回 false（日志证实），聚焦提亮灰层一直存在。
+   - 同时 Token Monitor 会调用 `glass.setAppearance(NSAppearanceNameDarkAqua)`（`macLiquidGlass.js:226`）并把 `tintColor` 设为 **`palette.bg`（深色 `#121212`、浅色 `#ffffff`）alpha `0.2`**（`macLiquidGlass.js:208-216, main.js:2466-2470`），而上一轮设的是纯黑 `#000000` 且未设置 `setAppearance`。
+   - 修复：`bridge.rs` 改用 `set_subduedState: 1`（已验证日志 `liquid glass set_subduedState(1) applied`），并用 `objc2` 直接设置 `setAppearance:`（`NSAppearanceNameDarkAqua` / `NSAppearanceNameAqua`）和 `setTintColor:`（深色 `srgb(18,18,18)` α=0.2，浅色白色 α=0.2）。
+
+4. **离线/暂停/静默状态降低了整个节点的透明度**
+   - Round 3 残留规则 `.fg-node.fg-stale { opacity: 0.56 }`、`.fg-node.fg-status-offline/.fg-status-stopped { opacity: 0.74 }`（或旧块的 `0.72/0.66`）。由于 `confidence: "stale"` 在普通离线数据里很常见，大量卡片连同文字一起变成半透明幽灵卡。
+   - 修复：删除一切非悬停态的节点透明度降低；离线/暂停只用更淡的边框色、端口颜色和状态文字（如「离线」「已暂停」「静默」）区分，节点名称始终保持 `var(--text)` 全色、整卡 `opacity: 1`。仅鼠标悬停高亮路径时，无关节点降低为 `0.24`（Token Monitor 实测值）。
+
+### 11.2 Token Monitor 与 MyPulse 实际渲染参数实测对照
+
+| 参数 | Token Monitor（真实运行实例 CDP 实测） | MyPulse 退化前（真实 WebView 实测） | MyPulse 修复后（真实 WebView 实测） |
+|---|---|---|---|
+| html 原生材质类 | `native-liquid-glass` | 未设置 | `native-liquid-glass` |
+| 窗口外壳背景 | `rgba(0, 0, 0, 0)` | `rgba(18, 18, 18, 0.38)`（双层 tint） | **`rgba(0, 0, 0, 0)`** |
+| `--line-alpha` / `--line-strong-alpha` / `--control-alpha` | `0.129` / `0.225` / `0.044` | `0.138` / `0.238` / `0.049` | **`0.129` / `0.225` / `0.044`** |
+| 字体族 / 正文 | `-apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif` / `11px` | 同 / `11px` | **同 / `11px`** |
+| 统计卡 / 卡片 | `bg rgba(236,235,232,0.01)`、border `rgba(236,235,232,0.067)`、14px、shadow `none` | 同（新 tokens 已生效） | **完全一致** |
+| 节点标题 | `11.5px / 600`、`color: rgb(236,235,232)` | `12px / 500`（旧 CSS） | **`11.5px / 600`、`rgb(236,235,232)`** |
+| 离线/静默节点 opacity | —（TM 用 `.is-stale`，本轮 MyPulse 按要求不用整卡透明度） | `0.56` / `0.66` / `0.72` | **`1`** |
+| 普通/活跃连线 | `1.3px`、`.topo-edge-base` `0.17` / active `0.22` | `0.3`（旧 CSS） | **`1.3px`、`0.17` / `0.22`** |
+| 端口 | `5.5px`、每侧一个共享端口 | 匹配到旧 SVG `<circle class="fg-port">`（旧 JS 语义残留） | **5.5px DOM 节点级端口，每侧 ≤1** |
+| 悬停非相关 / 相关 | 节点 `0.24`；连线 `0.12`；相关轨线 `2.1px` / `0.86` | 旧 CSS 数值混杂 | **`0.24`；`0.12`；`2.1px` / `0.86`** |
+| Tooltip 模糊 | `blur(28px) saturate(1.25)` | 部分文字 `opacity: 0.6`（孤儿规则） | **`blur(28px) saturate(1.25)`、无 opacity 叠乘** |
+
+### 11.3 三种业务数据场景验收（组件加载真实 `flow-graph.js` + `app.css` + `tokens.css`）
+
+为排除「业务状态本身颜色不同」对视觉判断的干扰，用同一套真实渲染文件分别喂入三种图数据（5 成员、8 设备、3 共享项目、24 会话）：
+
+| 场景 | 非悬停节点标题色 | 非悬停节点 opacity | 连线 opacity | 悬停成员：无关节点 opacity / 相关节点 opacity / 相关连线 / 跨归属数 |
+|---|---|---|---|---|
+| 全离线（全 offline + 全 stale confidence） | `rgb(236,235,232)`（100%） | **`1`** | `0.17` | `0.24` / **`1`** / `2.1px, 0.86` / `badOwners = 0` |
+| 部分活跃（working/idle/offline/stopped 混合） | `rgb(236,235,232)` | **`1`** | active `0.22` | `0.24` / `1` / `2.1px, 0.86` / `0` |
+| 全部活跃（全 working/active） | `rgb(236,235,232)` | **`1`** | `0.22` | `0.24` / `1` / `2.1px, 0.86` / `0` |
+| 浅色部分活跃 | `rgb(31,30,28)` | **`1`** | `0.22` | — |
+
+同组 fixture 下修改前（HEAD 旧 CSS）对照：`offline` 场景节点 opacity 为 **`0.56` 与 `1` 混合**；`partial` 为 **`1` 与 `0.74` 混合**；`partial` 浅色同样 **`1` 与 `0.74`**。
+
+### 11.4 截图清单（`docs/assets/live-flow/r6/`）
+- 修改前 vs 修改后并排对比（同一 fixture 数据与同一渲染引擎，仅替换 HEAD 的 CSS/JS）：
+  - `compare-before-after-offline.png`（全离线场景：左 0.56 幽灵卡，右全对比度）
+  - `compare-before-after-partial.png`（部分活跃场景）
+  - `compare-before-after-hover.png`（部分活跃悬停成员）
+  - `compare-before-after-light.png`（浅色部分活跃）
+- 修改后各状态独立高清图（2x DPR）：
+  - 真实模拟器数据（深色/浅色、默认/悬停成员/悬停项目/悬停会话）：`web-dark-default.png`、`web-dark-hover-member.png`、`web-dark-hover-repo.png`、`web-dark-hover-session.png`、`web-light-hover-repo.png`
+  - 三态场景图：`scene-offline-default.png`、`scene-partial-default.png`、`scene-active-default.png`、`scene-partial-light.png` 及各自 `-hover-member.png` / `-hover-repo.png`
+
+### 11.5 尚未完全一致的部分与原因
+1. **含原生玻璃背景的整窗像素级并排截图仍缺系统权限**：macOS「屏幕录制」权限仍未授予（`permStatus.screen_recording = false`），`screencapture` 返回 `could not create image from window`，因此：
+   - 报告中的 MyPulse 流向图像素图使用真实磁盘 CSS/JS 在 Chromium 渲染，`body` 透明时用与深色玻璃等效的纯色底（`#161616`/`#151518`）模拟原生玻璃背景；真实 MyPulse App 的 computed styles 已逐条核实为 `rgba(0,0,0,0)` + Liquid Glass。
+   - Token Monitor 的 CDP `Page.captureScreenshot` 只截 Chromium 层，不含底层 `NSGlassEffectView`（透明处变黑），不能代表真实桌面效果；因此 Token Monitor 基准采用**其运行中窗口的真实 computed styles + 参数表**对照，而非拼接假背景图冒充真实桌面截图。
+2. **Token Monitor 流图连线默认中性/工具色，MyPulse 按业务要求用成员身份色**：Token Monitor 默认 `--node-accent: rgba(var(--overlay-rgb), 0.45)`（中性色），脉冲色来自工具色；MyPulse 遵循「每个成员一种稳定高对比度颜色、完整路径同色」要求保留成员色连线与端口，线宽（1.3px 普通 / 2.1px 聚焦）、透明度（0.17/0.22/0.86）、曲线控制点（`dx=max(24, 0.48*dx)`）与波导脉冲渲染器与 Token Monitor 一致。
+3. **列数与单行卡片**：MyPulse 保留 4 层业务拓扑与单行精简卡（核心名称 11.5px/600），Token Monitor 为 3 层两行卡；卡片材质、边框、圆角、字体、tooltip、聚焦动画参数完全一致。
+4. **Web 端原生玻璃不适用**：Web 浏览器无原生窗口材质，`body` 使用 `var(--glass)` 叠在不透明页面底色上属正常浏览器行为；本轮修复针对原生窗口（Tauri）的双层 tint，Web 端同时受益于正确的同步 CSS 与去除离线透明度降低。
+
+### 11.6 回归与一致性（本轮 CI 文件已按用户要求删除，以下为本地等价检查）
+- 二进制内嵌校验：对打包后的 `MyPulse.app` 二进制做 brotli 解压比对，`tokens.css`、`app.css`、`flow-graph.js`、`app.js` 与磁盘最新源码**逐字节相等**；`mypulse-server` release 已重新编译嵌入最新静态资源。
+- App 稳定性：`open` 启动后持续运行、`sse relay connected`、`ui ready: members=5 projects=3`，窗口在前台可见；临时诊断命令已全部从代码移除（`main.rs` 无 `debug_*`/`MYPULSE_DIAG` 残留，`Cargo.toml` 无临时依赖）。
+- 共享同步：`python3 scripts/sync_live_flow.py --check` 通过，且已独立断言 `flow-graph.css` 全文包含在两端 `app.css` 中。
+- `cargo test --workspace`、`cargo clippy --workspace --all-targets -- -D warnings`、schema `--check`、20 个跨语言 fixtures 校验；桌面 `cargo +1.97.0 fmt --check` 与 `cargo +1.97.0 test -p mypulse-desktop`（结果见提交说明）。
+- Token Monitor 原项目未做任何修改；临时以调试参数启动的 Token Monitor 实例已关闭，并恢复原样通过 `open -a "Token Monitor"` 正常启动。

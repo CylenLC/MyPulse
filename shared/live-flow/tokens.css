@@ -80,9 +80,10 @@
   --panel-rgb: 30, 30, 30;
   --sunken-rgb: 6, 6, 6;
   --glass: rgba(var(--glass-rgb), var(--glass-alpha));
-  --line-alpha: 0.138;
-  --line-strong-alpha: 0.238;
-  --control-alpha: 0.049;
+  /* Live Token Monitor computed values under native-liquid-glass (depth=0.32) */
+  --line-alpha: 0.129;
+  --line-strong-alpha: 0.225;
+  --control-alpha: 0.044;
   --surface-top-rim: rgba(255, 255, 255, 0.05);
 
   --line: rgba(var(--line-rgb), var(--line-alpha));
