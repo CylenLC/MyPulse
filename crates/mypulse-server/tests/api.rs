@@ -660,6 +660,8 @@ async fn test_results_and_activity_timeline_filtering() {
             paused: false,
             pending_events: 0,
             online_since: at(0),
+            generation: None,
+            heartbeat_interval_seconds: None,
         }),
     );
     heartbeat.event_id = Uuid::now_v7();
@@ -866,6 +868,7 @@ async fn snapshot_sets_authoritative_device_state() {
             ended_at: None,
         }],
         generated_at: at(300),
+        generation: None,
     };
     let resp = s
         .http
@@ -2098,6 +2101,7 @@ async fn repository_visibility_private_is_owner_only() {
             ended_at: None,
         }],
         generated_at: at(10),
+        generation: None,
     };
     let resp = s
         .http
@@ -2601,4 +2605,1056 @@ async fn summaries_ingest_read_filter_and_visibility() {
     }
     let (_, body) = post_batch(&s, &bob.token, &[empty]).await;
     assert_eq!(body["results"][0]["status"], "rejected");
+}
+
+// ---------------------------------------------------------------------------
+// Repository identity migration & lifecycle
+// ---------------------------------------------------------------------------
+
+fn repo_migrated(
+    device: Uuid,
+    seq: u64,
+    occurred: DateTime<Utc>,
+    new_repo: &str,
+    old_repo: &str,
+    name: &str,
+) -> ActivityEvent {
+    make_event(
+        device,
+        seq,
+        occurred,
+        EventSource::RepositoryDiscovery,
+        EventContext {
+            repository_id: Some(new_repo.into()),
+            local_repository_id: Some("lr_local".into()),
+            workspace_id: None,
+            session_id: None,
+        },
+        EventBody::RepositoryMigrated(RepositoryMigratedPayload {
+            local_repository_id: "lr_local".into(),
+            previous_repository_id: old_repo.into(),
+            name: name.into(),
+            canonical_remote: Some(format!("github.com/acme/{name}")),
+            host: Some("github.com".into()),
+            owner: Some("acme".into()),
+            has_remote: true,
+            worktree_count: 1,
+        }),
+    )
+}
+
+#[tokio::test]
+async fn repository_migration_repoints_workspaces_and_keeps_history() {
+    let s = start_server().await;
+    let m = new_member_device(&s, "Alice", "alice", None, "dev").await;
+    let dev = m.device_id;
+    let old_events = vec![
+        repo_discovered(dev, 1, at(1), "repo_old", "lr_local", "old-name"),
+        worktree_discovered(dev, 2, at(2), "repo_old", "ws_1", "main"),
+        workspace_changed(dev, 3, at(3), "repo_old", "ws_1", 2, &["src/a.rs"]),
+        session_started(
+            dev,
+            4,
+            at(4),
+            "repo_old",
+            "ws_1",
+            "sess_1",
+            Some("Historical objective"),
+        ),
+    ];
+    let (_, body) = post_batch(&s, &m.token, &old_events).await;
+    assert!(body["results"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .all(|r| r["status"] == "accepted"));
+
+    let migration = repo_migrated(dev, 5, at(5), "repo_new", "repo_old", "new-name");
+    let wt_new = worktree_discovered(dev, 6, at(6), "repo_new", "ws_1", "main");
+    let (_, body) = post_batch(&s, &m.token, &[migration.clone(), wt_new]).await;
+    assert!(
+        body["results"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .all(|r| r["status"] == "accepted"),
+        "{body}"
+    );
+
+    let (_, state) = get_json(&s, "/api/v1/mypulse/state", Some(&s.admin_token)).await;
+    let repos = state["repositories"].as_array().unwrap();
+    assert_eq!(repos.len(), 1, "only the new project is current: {repos:?}");
+    assert_eq!(repos[0]["repository_id"], "repo_new");
+    assert_eq!(repos[0]["name"], "new-name");
+    assert_eq!(repos[0]["canonical_remote"], "github.com/acme/new-name");
+    assert_eq!(state["worktrees"].as_array().unwrap().len(), 1);
+    assert_eq!(state["worktrees"][0]["workspace_id"], "ws_1");
+    assert_eq!(state["worktrees"][0]["repository_id"], "repo_new");
+    assert_eq!(state["sessions"][0]["repository_id"], "repo_new");
+
+    // Historical activity is retained and still resolves the original repo.
+    let act = state["activity"].as_array().unwrap();
+    let old_session = act
+        .iter()
+        .find(|a| a["summary"].as_str() == Some("开始工作：Historical objective"))
+        .expect("historical session activity retained");
+    assert_eq!(old_session["repository_id"], "repo_old");
+    assert_eq!(old_session["repository_name"], "old-name");
+
+    // Old repository row is retained as historical (not deleted), new is active.
+    {
+        let conn = s.server.state.db.lock();
+        let old: (String, Option<String>) = conn
+            .query_row(
+                "SELECT lifecycle, merged_into FROM repositories WHERE repository_id='repo_old'",
+                [],
+                |r| Ok((r.get(0)?, r.get(1)?)),
+            )
+            .unwrap();
+        assert_eq!(
+            old,
+            ("historical".to_string(), Some("repo_new".to_string()))
+        );
+        let new_lifecycle: String = conn
+            .query_row(
+                "SELECT lifecycle FROM repositories WHERE repository_id='repo_new'",
+                [],
+                |r| r.get(0),
+            )
+            .unwrap();
+        assert_eq!(new_lifecycle, "active");
+        let event_count: i64 = conn
+            .query_row("SELECT COUNT(*) FROM events", [], |r| r.get(0))
+            .unwrap();
+        assert_eq!(event_count, 6);
+    }
+
+    // Duplicate migration is idempotent.
+    let (_, body) = post_batch(&s, &m.token, std::slice::from_ref(&migration)).await;
+    assert_eq!(body["results"][0]["status"], "duplicate");
+    let (_, state) = get_json(&s, "/api/v1/mypulse/state", Some(&s.admin_token)).await;
+    assert_eq!(state["repositories"].as_array().unwrap().len(), 1);
+    assert_eq!(state["worktrees"][0]["repository_id"], "repo_new");
+
+    // Delayed old-identity events (older ordering) stay on the mapped new
+    // identity and must not resurrect the old project.
+    let delayed_change = workspace_changed(dev, 10, at(7), "repo_old", "ws_1", 5, &["src/late.rs"]);
+    let mut delayed_discovered =
+        repo_discovered(dev, 11, at(1), "repo_old", "lr_local", "old-name");
+    delayed_discovered.event_id = Uuid::now_v7();
+    let (_, body) = post_batch(&s, &m.token, &[delayed_discovered, delayed_change]).await;
+    assert!(body["results"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .all(|r| r["status"] == "accepted"));
+    let (_, state) = get_json(&s, "/api/v1/mypulse/state", Some(&s.admin_token)).await;
+    assert_eq!(state["repositories"].as_array().unwrap().len(), 1);
+    assert_eq!(state["repositories"][0]["repository_id"], "repo_new");
+    assert_eq!(state["worktrees"][0]["repository_id"], "repo_new");
+    assert_eq!(state["worktrees"][0]["modified_files"], 5);
+}
+
+#[tokio::test]
+async fn migration_copies_private_visibility_and_owner() {
+    let s = start_server().await;
+    let bob = new_member_device(&s, "Bob", "bob", None, "bob-dev").await;
+    let alice = new_member_device(&s, "Alice", "alice", None, "alice-dev").await;
+    let bd = bob.device_id;
+    let events = vec![
+        repo_discovered(bd, 1, at(1), "repo_old", "lr_local", "old-name"),
+        worktree_discovered(bd, 2, at(2), "repo_old", "ws_1", "main"),
+    ];
+    let (_, body) = post_batch(&s, &bob.token, &events).await;
+    assert!(body["results"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .all(|r| r["status"] == "accepted"));
+    let (status, body) = patch_visibility(&s, &bob.token, "repo_old", "private").await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+
+    let migration = repo_migrated(bd, 3, at(3), "repo_new", "repo_old", "new-name");
+    let wt = worktree_discovered(bd, 4, at(4), "repo_new", "ws_1", "main");
+    let (_, body) = post_batch(&s, &bob.token, &[migration, wt]).await;
+    assert!(body["results"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .all(|r| r["status"] == "accepted"));
+    let (_, admin_repos) = get_json(&s, "/api/v1/mypulse/repositories", Some(&s.admin_token)).await;
+    let repos = admin_repos["repositories"].as_array().unwrap();
+    assert_eq!(repos.len(), 1);
+    assert_eq!(repos[0]["repository_id"], "repo_new");
+    assert_eq!(repos[0]["visibility"], "private");
+    assert_eq!(repos[0]["owner_member_id"], bob.member_id.as_str());
+
+    // Another member cannot see the migrated private project in any view.
+    let (_, alice_state) = get_json(&s, "/api/v1/mypulse/state", Some(&alice.token)).await;
+    let text = alice_state.to_string();
+    assert!(!text.contains("repo_new") && !text.contains("new-name"));
+}
+
+#[tokio::test]
+async fn placeholder_repository_is_hidden_until_metadata_arrives() {
+    let s = start_server().await;
+    let m = new_member_device(&s, "Alice", "alice", None, "dev").await;
+    let dev = m.device_id;
+    let wt = worktree_discovered(dev, 1, at(1), "repo_placeholder", "ws_p", "main");
+    let (_, body) = post_batch(&s, &m.token, &[wt]).await;
+    assert_eq!(body["results"][0]["status"], "accepted");
+    let (_, state) = get_json(&s, "/api/v1/mypulse/state", Some(&s.admin_token)).await;
+    assert!(
+        state["repositories"].as_array().unwrap().is_empty(),
+        "metadata-less placeholder must not appear as a current project"
+    );
+    assert_eq!(state["worktrees"].as_array().unwrap().len(), 1);
+
+    let discovered = make_event(
+        dev,
+        2,
+        at(2),
+        EventSource::RepositoryDiscovery,
+        EventContext {
+            repository_id: Some("repo_placeholder".into()),
+            local_repository_id: Some("lr_local".into()),
+            workspace_id: None,
+            session_id: None,
+        },
+        EventBody::RepositoryDiscovered(RepositoryDiscoveredPayload {
+            local_repository_id: "lr_local".into(),
+            name: "real-name".into(),
+            canonical_remote: Some("github.com/acme/real-name".into()),
+            host: Some("github.com".into()),
+            owner: Some("acme".into()),
+            has_remote: true,
+            worktree_count: 1,
+        }),
+    );
+    let (_, body) = post_batch(&s, &m.token, &[discovered]).await;
+    assert_eq!(body["results"][0]["status"], "accepted");
+    let (_, state) = get_json(&s, "/api/v1/mypulse/state", Some(&s.admin_token)).await;
+    assert_eq!(state["repositories"].as_array().unwrap().len(), 1);
+    assert_eq!(state["repositories"][0]["name"], "real-name");
+}
+
+#[tokio::test]
+async fn removed_repository_is_hidden_but_history_remains_resolvable() {
+    let s = start_server().await;
+    let m = new_member_device(&s, "Alice", "alice", None, "dev").await;
+    let dev = m.device_id;
+    let events = vec![
+        repo_discovered(dev, 1, at(1), "repo_gone", "lr_local", "gone-repo"),
+        worktree_discovered(dev, 2, at(2), "repo_gone", "ws_1", "main"),
+        session_started(
+            dev,
+            3,
+            at(3),
+            "repo_gone",
+            "ws_1",
+            "sess_1",
+            Some("Before removal"),
+        ),
+    ];
+    let (_, body) = post_batch(&s, &m.token, &events).await;
+    assert!(body["results"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .all(|r| r["status"] == "accepted"));
+    let removed = make_event(
+        dev,
+        4,
+        at(4),
+        EventSource::RepositoryDiscovery,
+        EventContext {
+            repository_id: Some("repo_gone".into()),
+            local_repository_id: Some("lr_local".into()),
+            workspace_id: None,
+            session_id: None,
+        },
+        EventBody::RepositoryRemoved(RepositoryRemovedPayload {
+            local_repository_id: "lr_local".into(),
+            reason: RemovalReason::Deleted,
+        }),
+    );
+    let (_, body) = post_batch(&s, &m.token, &[removed]).await;
+    assert_eq!(body["results"][0]["status"], "accepted");
+    let (_, state) = get_json(&s, "/api/v1/mypulse/state", Some(&s.admin_token)).await;
+    assert!(state["repositories"].as_array().unwrap().is_empty());
+    assert!(state["worktrees"].as_array().unwrap().is_empty());
+    let item = state["activity"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|a| a["summary"].as_str() == Some("开始工作：Before removal"))
+        .expect("historical activity still present");
+    assert_eq!(item["repository_name"], "gone-repo");
+    let conn = s.server.state.db.lock();
+    let (lifecycle, count): (String, i64) = conn
+        .query_row(
+            "SELECT lifecycle, (SELECT COUNT(*) FROM repositories WHERE repository_id='repo_gone')
+             FROM repositories WHERE repository_id='repo_gone'",
+            [],
+            |r| Ok((r.get(0)?, r.get(1)?)),
+        )
+        .unwrap();
+    assert_eq!(lifecycle, "historical");
+    assert_eq!(count, 1);
+}
+
+// ---------------------------------------------------------------------------
+// Device presence (graceful offline, generations, unknown/offline)
+// ---------------------------------------------------------------------------
+
+fn heartbeat_event(
+    device: Uuid,
+    seq: u64,
+    occurred: DateTime<Utc>,
+    generation: u64,
+    interval: u64,
+) -> ActivityEvent {
+    make_event(
+        device,
+        seq,
+        occurred,
+        EventSource::Daemon,
+        EventContext::default(),
+        EventBody::DeviceHeartbeat(DeviceHeartbeatPayload {
+            agent_version: "0.1.0".into(),
+            paused: false,
+            pending_events: 0,
+            online_since: occurred,
+            generation: Some(generation),
+            heartbeat_interval_seconds: Some(interval),
+        }),
+    )
+}
+
+fn offline_event(
+    device: Uuid,
+    seq: u64,
+    occurred: DateTime<Utc>,
+    generation: u64,
+) -> ActivityEvent {
+    make_event(
+        device,
+        seq,
+        occurred,
+        EventSource::Daemon,
+        EventContext::default(),
+        EventBody::DeviceOffline(DeviceOfflinePayload {
+            generation,
+            pending_events: Some(0),
+        }),
+    )
+}
+
+async fn device_by_id(s: &TestServer, token: &str, device_id: Uuid) -> Value {
+    let (_, body) = get_json(s, "/api/v1/mypulse/devices", Some(token)).await;
+    body["devices"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|d| d["device_id"] == device_id.to_string())
+        .cloned()
+        .expect("device present")
+}
+
+#[tokio::test]
+async fn device_presence_states_and_generation_ordering() {
+    let s = start_server().await;
+    let alice = new_member_device(&s, "Alice", "alice", None, "alice-mbp").await;
+    let dev = alice.device_id;
+
+    // Never seen -> offline.
+    let d = device_by_id(&s, &alice.token, dev).await;
+    assert_eq!(d["presence"], "offline");
+    assert_eq!(d["online"], false);
+
+    // Heartbeat -> online idle; open session -> working; completed -> idle.
+    let hb1 = heartbeat_event(dev, 1, at(1), 1, 2);
+    let (_, body) = post_batch(&s, &alice.token, &[hb1]).await;
+    assert_eq!(body["results"][0]["status"], "accepted");
+    let d = device_by_id(&s, &alice.token, dev).await;
+    assert_eq!(d["presence"], "idle");
+    assert_eq!(d["online"], true);
+    let start = session_started(
+        dev,
+        2,
+        at(2),
+        "repo_a",
+        "ws_1",
+        "sess_1",
+        Some("Active work"),
+    );
+    let (_, body) = post_batch(&s, &alice.token, &[start]).await;
+    assert_eq!(body["results"][0]["status"], "accepted");
+    let d = device_by_id(&s, &alice.token, dev).await;
+    assert_eq!(d["presence"], "working");
+    assert_eq!(d["online"], true);
+    let completed = make_event(
+        dev,
+        3,
+        at(3),
+        EventSource::SessionCli,
+        ctx(Some("repo_a"), Some("ws_1"), Some("sess_1")),
+        EventBody::SessionCompleted(SessionPayload {
+            source: EventSource::SessionCli,
+            objective: None,
+            current_step: None,
+            status: Some(SessionStatus::Completed),
+            latest_summary: Some("done".into()),
+            blockers: None,
+            related_issue: None,
+            related_pr: None,
+            updated_at: None,
+            ended_at: Some(at(3)),
+        }),
+    );
+    let (_, body) = post_batch(&s, &alice.token, &[completed]).await;
+    assert_eq!(body["results"][0]["status"], "accepted");
+    let d = device_by_id(&s, &alice.token, dev).await;
+    assert_eq!(d["presence"], "idle");
+    assert_eq!(d["online"], true);
+
+    // Graceful offline notification immediately marks the device stopped.
+    let off1 = offline_event(dev, 4, at(4), 1);
+    let (_, body) = post_batch(&s, &alice.token, &[off1]).await;
+    assert_eq!(body["results"][0]["status"], "accepted");
+    let d = device_by_id(&s, &alice.token, dev).await;
+    assert_eq!(d["presence"], "stopped");
+    assert_eq!(d["online"], false);
+    let (_, members) = get_json(&s, "/api/v1/mypulse/members", Some(&alice.token)).await;
+    assert_eq!(members["members"][0]["online"], false);
+
+    // Quick restart (new generation) wins; a delayed old offline event with a
+    // later timestamp must NOT override the new connection.
+    let hb2 = heartbeat_event(dev, 5, at(5), 2, 2);
+    let (_, body) = post_batch(&s, &alice.token, &[hb2]).await;
+    assert_eq!(body["results"][0]["status"], "accepted");
+    let d = device_by_id(&s, &alice.token, dev).await;
+    assert_eq!(d["presence"], "idle");
+    assert_eq!(d["online"], true);
+    let delayed_off = offline_event(dev, 6, at(100), 1);
+    let delayed_hb = heartbeat_event(dev, 7, at(101), 1, 2);
+    let (_, body) = post_batch(&s, &alice.token, &[delayed_off, delayed_hb]).await;
+    assert!(body["results"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .all(|r| r["status"] == "accepted"));
+    let d = device_by_id(&s, &alice.token, dev).await;
+    assert_eq!(
+        d["presence"], "idle",
+        "stale generation must not stop new run"
+    );
+    assert_eq!(d["online"], true);
+
+    // Same generation: an older heartbeat arriving after offline is ignored.
+    let off2 = offline_event(dev, 8, at(50), 2);
+    let older_hb2 = heartbeat_event(dev, 9, at(40), 2, 2);
+    let (_, body) = post_batch(&s, &alice.token, &[off2, older_hb2]).await;
+    assert!(body["results"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .all(|r| r["status"] == "accepted"));
+    let d = device_by_id(&s, &alice.token, dev).await;
+    assert_eq!(d["presence"], "stopped");
+    assert_eq!(d["online"], false);
+
+    // A second device of the same member stays independent; stopping device 1
+    // does not mark the member offline while device 2 is online.
+    let token_resp = s
+        .http
+        .post(s.url("/api/v1/mypulse/admin/members/alice/tokens"))
+        .bearer_auth(&s.admin_token)
+        .json(&json!({}))
+        .send()
+        .await
+        .unwrap();
+    let token_body: Value = token_resp.json().await.unwrap();
+    let alice2 = register_device(
+        &s,
+        token_body["enrollment_token"].as_str().unwrap(),
+        "alice-linux",
+    )
+    .await;
+    let hb_other = heartbeat_event(alice2.device_id, 1, at(60), 1, 2);
+    let (_, body) = post_batch(&s, &alice2.access_token, &[hb_other]).await;
+    assert_eq!(body["results"][0]["status"], "accepted");
+    let d1 = device_by_id(&s, &alice.token, dev).await;
+    let d2 = device_by_id(&s, &alice.token, alice2.device_id).await;
+    assert_eq!(d1["presence"], "stopped");
+    assert_eq!(d2["presence"], "idle");
+    assert_eq!(d2["online"], true);
+    let (_, members) = get_json(&s, "/api/v1/mypulse/members", Some(&alice.token)).await;
+    assert_eq!(members["members"][0]["online"], true);
+    let (_, other_members) =
+        get_json(&s, "/api/v1/mypulse/members", Some(&alice2.access_token)).await;
+    assert_eq!(other_members["members"][0]["online"], true);
+
+    // Missing heartbeats: unknown after the heartbeat window, offline after
+    // the offline timeout (heartbeat interval 2s -> unknown > 3s, offline >180s).
+    let hb2_resume = heartbeat_event(dev, 20, at(70), 3, 2);
+    let (_, body) = post_batch(&s, &alice.token, &[hb2_resume]).await;
+    assert_eq!(body["results"][0]["status"], "accepted");
+    {
+        let conn = s.server.state.db.lock();
+        let unknown_at =
+            mypulse_server::projection::fmt_ts(Utc::now() - chrono::Duration::seconds(4));
+        conn.execute(
+            "UPDATE devices SET presence_heartbeat_at=?1 WHERE device_id=?2",
+            rusqlite::params![unknown_at, dev.to_string()],
+        )
+        .unwrap();
+    }
+    let d = device_by_id(&s, &alice.token, dev).await;
+    assert_eq!(d["presence"], "unknown");
+    assert_eq!(d["online"], false);
+    {
+        let conn = s.server.state.db.lock();
+        let offline_at =
+            mypulse_server::projection::fmt_ts(Utc::now() - chrono::Duration::seconds(200));
+        conn.execute(
+            "UPDATE devices SET presence_heartbeat_at=?1 WHERE device_id=?2",
+            rusqlite::params![offline_at, dev.to_string()],
+        )
+        .unwrap();
+    }
+    let d = device_by_id(&s, &alice.token, dev).await;
+    assert_eq!(d["presence"], "offline");
+    assert_eq!(d["online"], false);
+}
+
+#[tokio::test]
+async fn stale_migration_event_does_not_revert_newer_identity() {
+    let s = start_server().await;
+    let m = new_member_device(&s, "Alice", "alice", None, "dev").await;
+    let dev = m.device_id;
+    let base = vec![
+        repo_discovered(dev, 1, at(1), "repo_a", "lr_local", "name-a"),
+        worktree_discovered(dev, 2, at(2), "repo_a", "ws_1", "main"),
+    ];
+    let (_, body) = post_batch(&s, &m.token, &base).await;
+    assert!(body["results"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .all(|r| r["status"] == "accepted"));
+    // Two migrations happen: a->b then b->c. Deliver b->c first (out-of-order
+    // upload), then the stale a->b migration.
+    let to_b = repo_migrated(dev, 3, at(3), "repo_b", "repo_a", "name-b");
+    let to_c = repo_migrated(dev, 4, at(4), "repo_c", "repo_b", "name-c");
+    let wt_c = worktree_discovered(dev, 5, at(5), "repo_c", "ws_1", "main");
+    let (_, body) = post_batch(&s, &m.token, &[to_c, wt_c, to_b]).await;
+    assert!(body["results"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .all(|r| r["status"] == "accepted"));
+    let (_, state) = get_json(&s, "/api/v1/mypulse/state", Some(&s.admin_token)).await;
+    let repos = state["repositories"].as_array().unwrap();
+    assert_eq!(repos.len(), 1, "{repos:?}");
+    assert_eq!(repos[0]["repository_id"], "repo_c");
+    assert_eq!(repos[0]["name"], "name-c");
+    assert_eq!(state["worktrees"][0]["repository_id"], "repo_c");
+    let conn = s.server.state.db.lock();
+    let old_lifecycle: String = conn
+        .query_row(
+            "SELECT lifecycle FROM repositories WHERE repository_id='repo_a'",
+            [],
+            |r| r.get(0),
+        )
+        .unwrap();
+    assert_eq!(old_lifecycle, "historical");
+    let all_events: i64 = conn
+        .query_row("SELECT COUNT(*) FROM events", [], |r| r.get(0))
+        .unwrap();
+    assert_eq!(all_events, 5);
+}
+
+#[tokio::test]
+async fn migration_and_snapshot_cannot_widen_private_repository_into_existing_team() {
+    let s = start_server().await;
+    let alice = new_member_device(&s, "Alice", "alice", None, "alice-dev").await;
+    let bob = new_member_device(&s, "Bob", "bob", None, "bob-dev").await;
+    let ad = alice.device_id;
+    let bd = bob.device_id;
+
+    // Bob owns an existing team project `repo_new`.
+    let (_, body) = post_batch(
+        &s,
+        &bob.token,
+        &[
+            repo_discovered(bd, 1, at(1), "repo_new", "lr_bob", "new-name"),
+            worktree_discovered(bd, 2, at(2), "repo_new", "ws_bob", "main"),
+        ],
+    )
+    .await;
+    assert!(body["results"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .all(|r| r["status"] == "accepted"));
+
+    // Alice owns a private project `repo_old` with a workspace containing secret work.
+    let (_, body) = post_batch(
+        &s,
+        &alice.token,
+        &[
+            repo_discovered(ad, 1, at(1), "repo_old", "lr_local", "old-name"),
+            worktree_discovered(ad, 2, at(2), "repo_old", "ws_alice", "feat/secret"),
+            workspace_changed(
+                ad,
+                3,
+                at(3),
+                "repo_old",
+                "ws_alice",
+                1,
+                &["secret/alice.rs"],
+            ),
+        ],
+    )
+    .await;
+    assert!(body["results"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .all(|r| r["status"] == "accepted"));
+    let (status, body) = patch_visibility(&s, &alice.token, "repo_old", "private").await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+
+    // Attempt to migrate Alice's private clone into Bob's existing team project.
+    let migrated = repo_migrated(ad, 4, at(4), "repo_new", "repo_old", "new-name");
+    let new_wt = worktree_discovered(ad, 5, at(5), "repo_new", "ws_alice", "feat/secret");
+    let (_, body) = post_batch(&s, &alice.token, &[migrated, new_wt]).await;
+    assert!(body["results"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .all(|r| r["status"] == "accepted"));
+
+    // Bob must not see Alice's workspace/metadata; it stays under her private old project.
+    let (_, bob_state) = get_json(&s, "/api/v1/mypulse/state", Some(&bob.token)).await;
+    let bob_text = bob_state.to_string();
+    assert!(
+        !bob_text.contains("ws_alice")
+            && !bob_text.contains("secret/alice.rs")
+            && !bob_text.contains("old-name"),
+        "private migration leaked into team project: {bob_text}"
+    );
+    let bob_wt: Vec<&str> = bob_state["worktrees"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|w| w["workspace_id"].as_str().unwrap())
+        .collect();
+    assert_eq!(bob_wt, vec!["ws_bob"]);
+    let (_, alice_state) = get_json(&s, "/api/v1/mypulse/state", Some(&alice.token)).await;
+    let alice_wt = alice_state["worktrees"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|w| w["workspace_id"] == "ws_alice")
+        .expect("alice workspace retained");
+    assert_eq!(alice_wt["repository_id"], "repo_old");
+    let old_repo = alice_state["repositories"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|r| r["repository_id"] == "repo_old")
+        .expect("old private repo still active");
+    assert_eq!(old_repo["visibility"], "private");
+    assert_eq!(old_repo["owner_member_id"], alice.member_id.as_str());
+
+    // The same protection applies to an implicit snapshot migration.
+    let snapshot = DeviceStateSnapshotPayload {
+        device: DeviceDescriptor {
+            name: "alice-dev".into(),
+            os: "macos".into(),
+            arch: "aarch64".into(),
+            agent_version: "0.1.0".into(),
+        },
+        paused: false,
+        repositories: vec![RepositoryDescriptor {
+            local_repository_id: "lr_local".into(),
+            repository_id: "repo_new".into(),
+            name: "new-name".into(),
+            canonical_remote: Some("github.com/acme/new-name".into()),
+            host: Some("github.com".into()),
+            owner: Some("acme".into()),
+            has_remote: true,
+            worktree_count: 1,
+        }],
+        workspaces: vec![WorktreeSnapshot {
+            workspace_id: "ws_alice".into(),
+            local_repository_id: "lr_local".into(),
+            branch: Some("feat/secret".into()),
+            head_commit: Some("1111111111111111111111111111111111111111".into()),
+            detached: false,
+            is_main: true,
+            ahead: None,
+            behind: None,
+            modified_files: 1,
+            staged_files: 0,
+            untracked_files: 0,
+            added_lines: 2,
+            deleted_lines: 0,
+            has_uncommitted_changes: true,
+            changed_files: vec!["secret/alice.rs".into()],
+            last_activity_at: Some(at(50)),
+            outside_authorized_roots: false,
+            active: true,
+        }],
+        sessions: vec![WorkSession {
+            session_id: "sess_alice_secret".into(),
+            workspace_id: Some("ws_alice".into()),
+            repository_id: Some("repo_new".into()),
+            member_id: None,
+            device_id: None,
+            source: EventSource::SessionCli,
+            objective: Some("Secret snapshot objective".into()),
+            current_step: None,
+            status: SessionStatus::Active,
+            latest_summary: None,
+            blockers: vec![],
+            related_issue: None,
+            related_pr: None,
+            test_status: None,
+            started_at: at(49),
+            updated_at: at(50),
+            ended_at: None,
+        }],
+        generated_at: at(50),
+        generation: None,
+    };
+    let resp = s
+        .http
+        .post(s.url("/api/v1/mypulse/snapshots"))
+        .bearer_auth(&alice.token)
+        .json(&SnapshotRequest {
+            schema_version: SCHEMA_VERSION,
+            snapshot,
+        })
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(resp.status(), StatusCode::OK);
+    let (_, bob_state) = get_json(&s, "/api/v1/mypulse/state", Some(&bob.token)).await;
+    assert!(!bob_state.to_string().contains("ws_alice"));
+    assert!(!bob_state.to_string().contains("Secret snapshot objective"));
+    let (_, alice_state) = get_json(&s, "/api/v1/mypulse/state", Some(&alice.token)).await;
+    let alice_wt = alice_state["worktrees"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|w| w["workspace_id"] == "ws_alice")
+        .unwrap();
+    assert_eq!(alice_wt["repository_id"], "repo_old");
+    assert_eq!(alice_wt["modified_files"], 1);
+    let old_repo = alice_state["repositories"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|r| r["repository_id"] == "repo_old")
+        .unwrap();
+    assert_eq!(old_repo["visibility"], "private");
+}
+
+#[tokio::test]
+async fn identity_migration_cycle_reactivates_original_without_merged_into_loop() {
+    let s = start_server().await;
+    let alice = new_member_device(&s, "Alice", "alice", None, "dev").await;
+    let dev = alice.device_id;
+    let base = vec![
+        repo_discovered(dev, 1, at(1), "repo_a", "lr_local", "name-a"),
+        worktree_discovered(dev, 2, at(2), "repo_a", "ws_1", "main"),
+        session_started(dev, 3, at(3), "repo_a", "ws_1", "sess_a", Some("Work at A")),
+    ];
+    let (_, body) = post_batch(&s, &alice.token, &base).await;
+    assert!(body["results"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .all(|r| r["status"] == "accepted"));
+
+    // A -> B -> C; make B private before moving to C so C carries privacy.
+    let to_b = repo_migrated(dev, 4, at(4), "repo_b", "repo_a", "name-b");
+    let wt_b = worktree_discovered(dev, 5, at(5), "repo_b", "ws_1", "main");
+    let (_, body) = post_batch(&s, &alice.token, &[to_b, wt_b]).await;
+    assert!(body["results"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .all(|r| r["status"] == "accepted"));
+    let (status, body) = patch_visibility(&s, &alice.token, "repo_b", "private").await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    let to_c = repo_migrated(dev, 6, at(6), "repo_c", "repo_b", "name-c");
+    let wt_c = worktree_discovered(dev, 7, at(7), "repo_c", "ws_1", "main");
+    let (_, body) = post_batch(&s, &alice.token, &[to_c, wt_c]).await;
+    assert!(body["results"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .all(|r| r["status"] == "accepted"));
+    // C -> A returns to the original historical row; A had no active
+    // workspaces and same owner so it can safely become private again.
+    let to_a = repo_migrated(dev, 8, at(8), "repo_a", "repo_c", "name-a");
+    let wt_a = worktree_discovered(dev, 9, at(9), "repo_a", "ws_1", "main");
+    let (_, body) = post_batch(&s, &alice.token, &[to_a, wt_a]).await;
+    assert!(body["results"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .all(|r| r["status"] == "accepted"));
+
+    let (_, state) = get_json(&s, "/api/v1/mypulse/state", Some(&alice.token)).await;
+    let repos = state["repositories"].as_array().unwrap();
+    assert_eq!(repos.len(), 1, "{repos:?}");
+    assert_eq!(repos[0]["repository_id"], "repo_a");
+    assert_eq!(repos[0]["name"], "name-a");
+    assert_eq!(repos[0]["visibility"], "private");
+    assert_eq!(repos[0]["owner_member_id"], alice.member_id.as_str());
+    assert_eq!(state["worktrees"].as_array().unwrap().len(), 1);
+    assert_eq!(state["worktrees"][0]["repository_id"], "repo_a");
+    let historical = state["activity"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|a| a["summary"].as_str() == Some("开始工作：Work at A"))
+        .expect("historical activity retained");
+    assert_eq!(historical["repository_id"], "repo_a");
+
+    let conn = s.server.state.db.lock();
+    let chain = |start: &str| -> Vec<String> {
+        let mut out = Vec::new();
+        let mut cur = Some(start.to_string());
+        while let Some(id) = cur {
+            assert!(out.len() < 10, "merged_into cycle detected at {id}");
+            let next: Option<String> = conn
+                .query_row(
+                    "SELECT merged_into FROM repositories WHERE repository_id=?1",
+                    rusqlite::params![id],
+                    |r| r.get(0),
+                )
+                .unwrap();
+            out.push(id);
+            cur = next;
+        }
+        out
+    };
+    let a_chain = chain("repo_a");
+    assert_eq!(a_chain, vec!["repo_a"]);
+    let b_chain = chain("repo_b");
+    assert_eq!(b_chain, vec!["repo_b", "repo_c", "repo_a"]);
+    let c_chain = chain("repo_c");
+    assert_eq!(c_chain, vec!["repo_c", "repo_a"]);
+    let lifecycles: Vec<(String, String, Option<String>)> = conn
+        .prepare(
+            "SELECT repository_id, lifecycle, merged_into FROM repositories ORDER BY repository_id",
+        )
+        .unwrap()
+        .query_map([], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)))
+        .unwrap()
+        .collect::<rusqlite::Result<_>>()
+        .unwrap();
+    assert_eq!(
+        lifecycles,
+        vec![
+            ("repo_a".into(), "active".into(), None),
+            ("repo_b".into(), "historical".into(), Some("repo_c".into())),
+            ("repo_c".into(), "historical".into(), Some("repo_a".into())),
+        ]
+    );
+}
+
+// ---------------------------------------------------------------------------
+// Activity Graph (`Developer → Device → Repository → Coding Session`)
+// ---------------------------------------------------------------------------
+
+fn graph_node_ids(body: &Value) -> Vec<String> {
+    body["nodes"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|n| n["id"].as_str().unwrap().to_string())
+        .collect()
+}
+
+#[tokio::test]
+async fn activity_graph_contract_layering_and_stability() {
+    let s = start_server().await;
+    let alice = new_member_device(&s, "Alice", "alice", None, "alice-mbp").await;
+    let ad = alice.device_id;
+    let events = vec![
+        repo_discovered(ad, 1, at(1), "repo_x", "lr_x", "x-repo"),
+        worktree_discovered(ad, 2, at(2), "repo_x", "ws_x", "feat/flow"),
+        session_started(ad, 3, at(3), "repo_x", "ws_x", "sess_x", Some("Build flow")),
+        workspace_changed(ad, 4, at(4), "repo_x", "ws_x", 2, &["a.rs"]),
+    ];
+    let (_, body) = post_batch(&s, &alice.token, &events).await;
+    assert!(body["results"].as_array().unwrap().iter().all(|r| r["status"] == "accepted"), "{body}");
+
+    let (status, g) = get_json(&s, "/api/v1/mypulse/activity-graph", Some(&alice.token)).await;
+    assert_eq!(status, StatusCode::OK);
+    assert!(g["revision"].is_i64());
+    assert!(g["generated_at"].is_string());
+    let rev1 = g["revision"].as_i64().unwrap();
+
+    let nodes = graph_node_ids(&g);
+    assert!(nodes.contains(&format!("member:{}", alice.member_id)), "{nodes:?}");
+    assert!(nodes.contains(&format!("device:{}", ad)), "{nodes:?}");
+    assert!(nodes.contains(&"repo:repo_x".to_string()), "{nodes:?}");
+    assert!(nodes.contains(&"session:sess_x".to_string()), "{nodes:?}");
+
+    // Layer-1/2/3/4 edges with stable ids.
+    let edges: Vec<String> = g["edges"].as_array().unwrap()
+        .iter().map(|e| e["id"].as_str().unwrap().to_string()).collect();
+    let owns = format!("edge:member:{}:device:{}", alice.member_id, ad);
+    assert!(edges.contains(&owns), "{edges:?}");
+    assert!(edges.iter().any(|e| e.starts_with("edge:device:") && e.contains("repo:repo_x") && e.contains("ws_x")), "{edges:?}");
+    assert!(edges.contains(&"edge:repo:repo_x:session:sess_x".to_string()), "{edges:?}");
+
+    // A fresh open session and a fresh workspace are active; the heartbeat
+    // has not marked the device working so the owns edge stays inactive.
+    let edge_active = |id: &str| -> bool {
+        g["edges"].as_array().unwrap().iter()
+            .find(|e| e["id"] == id)
+            .map(|e| e["active"].as_bool().unwrap())
+            .unwrap()
+    };
+    assert!(edge_active(&"edge:repo:repo_x:session:sess_x"));
+    let ws_edge = edges.iter().find(|e| e.starts_with("edge:device:") && e.contains("ws_x")).unwrap().clone();
+    assert!(edge_active(&ws_edge));
+
+    // Branch and workspace identity ride on edge attributes, never as layers.
+    let ws_detail = &g["edges"].as_array().unwrap().iter()
+        .find(|e| e["id"] == ws_edge).unwrap()["detail"];
+    assert_eq!(ws_detail["workspace_id"], "ws_x");
+    assert_eq!(ws_detail["branch"], "feat/x"); // per workspace_changed helper mapping
+
+    // Session node carries member/device/repo/workspace + source.
+    let sess = g["nodes"].as_array().unwrap().iter()
+        .find(|n| n["id"] == "session:sess_x").unwrap();
+    assert_eq!(sess["source"], "claude-code");
+    assert_eq!(sess["detail"]["member_id"], alice.member_id.as_str());
+    assert_eq!(sess["detail"]["workspace_id"], "ws_x");
+
+    // Stability: a further event bumps revision but keeps all ids identical.
+    let (_, body) = post_batch(&s, &alice.token, &[workspace_changed(ad, 5, at(5), "repo_x", "ws_x", 3, &["b.rs"])]).await;
+    assert!(body["results"][0]["status"] == "accepted", "{body}");
+    let (_, g2) = get_json(&s, "/api/v1/mypulse/activity-graph", Some(&alice.token)).await;
+    assert!(g2["revision"].as_i64().unwrap() > rev1, "revision must advance");
+    let nodes2 = graph_node_ids(&g2);
+    let added: Vec<&String> = nodes2.iter().filter(|n| !nodes.contains(n)).collect();
+    let removed: Vec<&String> = nodes.iter().filter(|n| !nodes2.contains(n)).collect();
+    assert!(added.is_empty() && removed.is_empty(), "ids must be stable: +{added:?} -{removed:?}");
+
+    // The embedded copy in /state must match the standalone snapshot.
+    let (_, st) = get_json(&s, "/api/v1/mypulse/state", Some(&alice.token)).await;
+    assert_eq!(st["graph"]["revision"], g2["revision"]);
+    assert_eq!(graph_node_ids(&st["graph"]).len(), nodes2.len());
+}
+
+#[tokio::test]
+async fn activity_graph_acl_isolation() {
+    let s = start_server().await;
+    let alice = new_member_device(&s, "Alice", "alice", None, "alice-dev").await;
+    let bob = new_member_device(&s, "Bob", "bob", None, "bob-dev").await;
+    let bd = bob.device_id;
+    let events = vec![
+        repo_discovered(bd, 1, at(1), "repo_team", "lr_team", "team-repo"),
+        worktree_discovered(bd, 2, at(2), "repo_team", "ws_team", "main"),
+        session_started(bd, 3, at(3), "repo_team", "ws_team", "sess_team", Some("Team objective")),
+        repo_discovered(bd, 4, at(4), "repo_hidden", "lr_hidden", "hidden-repo"),
+        worktree_discovered(bd, 5, at(5), "repo_hidden", "ws_hidden", "feat/secret"),
+        session_started(bd, 6, at(6), "repo_hidden", "ws_hidden", "sess_hidden", Some("Hidden objective")),
+    ];
+    let (_, body) = post_batch(&s, &bob.token, &events).await;
+    assert!(body["results"].as_array().unwrap().iter().all(|r| r["status"] == "accepted"), "{body}");
+    let (status, _) = patch_visibility(&s, &bob.token, "repo_hidden", "private").await;
+    assert_eq!(status, StatusCode::OK);
+
+    // Alice's graph: no hidden repository node, no session node, no branch,
+    // no workspace edge and no aggregate count leaking it. The text check
+    // covers both the standalone snapshot and the graph embedded in /state.
+    for path in ["/api/v1/mypulse/activity-graph", "/api/v1/mypulse/state"] {
+        let (status, g) = get_json(&s, path, Some(&alice.token)).await;
+        assert_eq!(status, StatusCode::OK, "{path}");
+        let text = g.to_string();
+        assert!(
+            !text.contains("hidden-repo") && !text.contains("repo_hidden")
+                && !text.contains("sess_hidden") && !text.contains("ws_hidden")
+                && !text.contains("feat/secret") && !text.contains("Hidden objective"),
+            "graph leak via {path}: {text}"
+        );
+    }
+
+    // Alice still sees the team topology (repo node, session node).
+    let (_, g) = get_json(&s, "/api/v1/mypulse/activity-graph", Some(&alice.token)).await;
+    let nodes = graph_node_ids(&g);
+    assert!(nodes.contains(&"repo:repo_team".to_string()), "{nodes:?}");
+    assert!(nodes.contains(&"session:sess_team".to_string()), "{nodes:?}");
+    // Bob's own graph contains everything, including his private repository.
+    let (_, g) = get_json(&s, "/api/v1/mypulse/activity-graph", Some(&bob.token)).await;
+    let nodes = graph_node_ids(&g);
+    assert!(nodes.contains(&"repo:repo_hidden".to_string()), "{nodes:?}");
+    assert!(nodes.contains(&"session:sess_hidden".to_string()), "{nodes:?}");
+
+    // Admin sees the full graph.
+    let (_, g) = get_json(&s, "/api/v1/mypulse/activity-graph", Some(&s.admin_token)).await;
+    let text = g.to_string();
+    assert!(text.contains("repo_hidden") && text.contains("sess_team"), "{text}");
+}
+
+#[tokio::test]
+async fn activity_graph_presence_aggregation_multi_device() {
+    let s = start_server().await;
+    let alice = new_member_device(&s, "Alice", "alice", None, "alice-mbp").await;
+    // Second device for the same member.
+    let (_, tok2) = {
+        let resp = s.http
+            .post(s.url("/api/v1/mypulse/admin/members/alice/tokens"))
+            .bearer_auth(&s.admin_token)
+            .json(&json!({"label": "second"}))
+            .send().await.unwrap();
+        assert_eq!(resp.status(), StatusCode::OK);
+        let v: Value = resp.json().await.unwrap();
+        (v["member_id"].as_str().unwrap().to_string(), v["enrollment_token"].as_str().unwrap().to_string())
+    };
+    let reg2 = register_device(&s, &tok2, "alice-imac").await;
+    let d2 = reg2.device_id;
+
+    // Device 1 idle (heartbeat), device 2 working (open session). Events are
+    // per-device and must be posted with the matching device token.
+    let (_, body) = post_batch(&s, &alice.token, &[heartbeat_event(alice.device_id, 1, at(1), 1, 2)]).await;
+    assert!(body["results"][0]["status"] == "accepted", "{body}");
+    let d2_events = vec![
+        repo_discovered(d2, 1, at(1), "repo_y", "lr_y", "y-repo"),
+        worktree_discovered(d2, 2, at(2), "repo_y", "ws_y", "main"),
+        session_started(d2, 3, at(3), "repo_y", "ws_y", "sess_y", Some("Work on Y")),
+    ];
+    let (_, body) = post_batch(&s, &reg2.access_token, &d2_events).await;
+    assert!(body["results"].as_array().unwrap().iter().all(|r| r["status"] == "accepted"), "{body}");
+
+    let (_, g) = get_json(&s, "/api/v1/mypulse/activity-graph", Some(&alice.token)).await;
+    let nodes = g["nodes"].as_array().unwrap();
+    let member = nodes.iter().find(|n| n["id"] == format!("member:{}", alice.member_id)).unwrap();
+    // working > idle: one working device wins the aggregate.
+    assert_eq!(member["status"], "working");
+    assert_eq!(member["detail"]["devices"], 2);
+    // Both device nodes exist; the owns edge of the working device is active.
+    let device_ids: Vec<String> = nodes.iter()
+        .filter(|n| n["kind"] == "device")
+        .map(|n| n["id"].as_str().unwrap().to_string())
+        .collect();
+    assert_eq!(device_ids.len(), 2, "{device_ids:?}");
+    let edges = g["edges"].as_array().unwrap();
+    let owns_active: Vec<bool> = edges.iter()
+        .filter(|e| e["kind"] == "owns")
+        .map(|e| e["active"].as_bool().unwrap())
+        .collect();
+    assert_eq!(owns_active, vec![false, true], "exactly the working device's owns edge is active");
 }

@@ -10,7 +10,7 @@ use mypulse_protocol::models::*;
 use mypulse_protocol::EventSource;
 use rusqlite::{params, Connection, OptionalExtension};
 
-use crate::auth::{is_online, Viewer};
+use crate::auth::Viewer;
 use crate::projection::{list_sessions, list_workspaces, parse_ts, SessionDbRow, WorkspaceDbRow};
 
 // ---------------------------------------------------------------------------
@@ -98,14 +98,75 @@ fn repo_names(conn: &Connection) -> HashMap<String, String> {
 // Devices
 // ---------------------------------------------------------------------------
 
+#[allow(clippy::too_many_arguments)]
+fn derive_presence(
+    revoked_at: Option<&str>,
+    presence_state: Option<&str>,
+    heartbeat_at: Option<&str>,
+    last_seen: Option<&str>,
+    heartbeat_interval_seconds: Option<i64>,
+    has_open_session: bool,
+    now: DateTime<Utc>,
+    offline_timeout: u64,
+) -> DevicePresence {
+    if revoked_at.is_some() {
+        return DevicePresence::Offline;
+    }
+    if presence_state == Some("stopped") {
+        return DevicePresence::Stopped;
+    }
+    let reference = heartbeat_at.or(last_seen);
+    let Some(last) = reference else {
+        return DevicePresence::Offline;
+    };
+    let Ok(parsed) = DateTime::parse_from_rfc3339(last) else {
+        return DevicePresence::Offline;
+    };
+    let age = now
+        .signed_duration_since(parsed.with_timezone(&Utc))
+        .num_seconds()
+        .max(0);
+    let timeout = if offline_timeout == 0 {
+        180
+    } else {
+        offline_timeout
+    } as i64;
+    if age > timeout {
+        return DevicePresence::Offline;
+    }
+    let heartbeat = heartbeat_interval_seconds
+        .map(|v| v.max(1))
+        .unwrap_or_else(|| (timeout / 3).max(1));
+    let unknown_after = (heartbeat + heartbeat / 2).max(heartbeat + 1);
+    if age > unknown_after {
+        return DevicePresence::Unknown;
+    }
+    if has_open_session {
+        DevicePresence::Working
+    } else {
+        DevicePresence::Idle
+    }
+}
+
 pub fn build_devices(
     conn: &Connection,
     now: DateTime<Utc>,
     offline_timeout: u64,
 ) -> Vec<DeviceView> {
     let mut out = Vec::new();
+    let mut working_devices: HashSet<String> = HashSet::new();
+    if let Ok(mut stmt) = conn
+        .prepare("SELECT DISTINCT device_id FROM sessions WHERE status IN ('active', 'blocked')")
+    {
+        if let Ok(rows) = stmt.query_map([], |r| r.get::<_, String>(0)) {
+            for id in rows.flatten() {
+                working_devices.insert(id);
+            }
+        }
+    }
     let Ok(mut stmt) = conn.prepare(
-        "SELECT device_id, member_id, name, os, arch, agent_version, paused, created_at, last_seen_at, last_sequence, revoked_at, pending_events, online_since
+        "SELECT device_id, member_id, name, os, arch, agent_version, paused, created_at, last_seen_at, last_sequence, revoked_at, pending_events, online_since,
+                presence_state, presence_heartbeat_at, heartbeat_interval_seconds
          FROM devices ORDER BY created_at, device_id",
     ) else {
         return out;
@@ -125,6 +186,9 @@ pub fn build_devices(
             r.get::<_, Option<String>>(10)?,
             r.get::<_, Option<i64>>(11)?.map(|v| v as u64),
             r.get::<_, Option<String>>(12)?,
+            r.get::<_, Option<String>>(13)?,
+            r.get::<_, Option<String>>(14)?,
+            r.get::<_, Option<i64>>(15)?,
         ))
     });
     if let Ok(rows) = rows {
@@ -143,9 +207,22 @@ pub fn build_devices(
                 revoked_at,
                 pending_events,
                 online_since,
+                presence_state,
+                presence_heartbeat_at,
+                heartbeat_interval_seconds,
             ) = row;
             let first_seen_at = parse_ts(&first_seen).unwrap_or(now);
             let last_seen_at = last_seen.as_deref().and_then(parse_ts);
+            let presence = derive_presence(
+                revoked_at.as_deref(),
+                presence_state.as_deref(),
+                presence_heartbeat_at.as_deref(),
+                last_seen.as_deref(),
+                heartbeat_interval_seconds,
+                working_devices.contains(&device_id),
+                now,
+                offline_timeout,
+            );
             out.push(DeviceView {
                 device_id,
                 member_id,
@@ -154,12 +231,8 @@ pub fn build_devices(
                 arch,
                 agent_version,
                 hostname_hash: None,
-                online: is_online(
-                    last_seen.as_deref(),
-                    revoked_at.as_deref(),
-                    now,
-                    offline_timeout,
-                ),
+                online: presence.is_online(),
+                presence,
                 paused,
                 first_seen_at,
                 last_seen_at,
@@ -355,7 +428,7 @@ pub fn build_repositories(conn: &Connection, viewer: &Viewer) -> Vec<RepositoryV
     let mut out = Vec::new();
     let Ok(mut stmt) = conn.prepare(
         "SELECT repository_id, name, canonical_remote, host, owner, has_remote, first_seen_at, updated_at, visibility, owner_member_id
-         FROM repositories ORDER BY lower(name), repository_id",
+         FROM repositories WHERE lifecycle = 'active' ORDER BY lower(name), repository_id",
     ) else {
         return out;
     };
@@ -400,6 +473,12 @@ pub fn build_repositories(conn: &Connection, viewer: &Viewer) -> Vec<RepositoryV
             .iter()
             .filter(|w| w.active && w.repository_id == repository_id)
             .collect();
+        // Never surface a meaningless auto-created placeholder (no metadata and
+        // no active workspace). Real GitHub-only projects keep metadata and
+        // remain visible.
+        if canonical_remote.is_none() && !has_remote && name == repository_id {
+            continue;
+        }
         let mut active_members: Vec<String> = active_ws
             .iter()
             .filter_map(|w| members.get(&w.member_id).cloned())
@@ -843,6 +922,7 @@ pub fn build_dashboard_state(
     let overlaps = build_overlaps(conn, viewer);
     let activity = build_activity(conn, viewer, None, 50, true).0;
     let summaries = build_summaries(conn, viewer, &SummaryFilter::default());
+    let graph = crate::graph::build_activity_graph(conn, viewer, now, offline_timeout, cursor);
     DashboardState {
         server_time: now,
         cursor,
@@ -853,6 +933,7 @@ pub fn build_dashboard_state(
         overlaps,
         activity,
         summaries,
+        graph: Some(graph),
     }
 }
 

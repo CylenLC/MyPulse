@@ -6,6 +6,8 @@
   "occurred_at": "2026-12-30T12:00:01Z",
   "payload": {
     "agent_version": "0.1.0",
+    "generation": 1,
+    "heartbeat_interval_seconds": 60,
     "online_since": "2026-12-30T12:00:00Z",
     "paused": false,
     "pending_events": 3

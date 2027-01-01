@@ -9,6 +9,7 @@ pub mod dashboard;
 pub mod db;
 pub mod error;
 pub mod github;
+pub mod graph;
 pub mod projection;
 pub mod routes;
 pub mod stream;

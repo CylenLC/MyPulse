@@ -6,6 +6,9 @@ use axum::response::{Html, IntoResponse, Response};
 const INDEX_HTML: &str = include_str!("../static/index.html");
 const APP_JS: &str = include_str!("../static/app.js");
 const APP_CSS: &str = include_str!("../static/app.css");
+const TOKENS_CSS: &str = include_str!("../static/tokens.css");
+const FLOW_JS: &str = include_str!("../static/js/flow-graph.js");
+const BEAMS_JS: &str = include_str!("../static/vendor/topology-beams.js");
 /// Shared web/desktop client module (canonical copy lives in `web/shared/`).
 const SHARED_JS: &str = include_str!("../../../web/shared/mypulse-shared.js");
 
@@ -41,6 +44,33 @@ pub async fn style() -> Response {
         security_headers(),
         [("Content-Type", "text/css; charset=utf-8")],
         APP_CSS,
+    )
+        .into_response()
+}
+
+pub async fn tokens() -> Response {
+    (
+        security_headers(),
+        [("Content-Type", "text/css; charset=utf-8")],
+        TOKENS_CSS,
+    )
+        .into_response()
+}
+
+pub async fn flow_script() -> Response {
+    (
+        security_headers(),
+        [("Content-Type", "text/javascript; charset=utf-8")],
+        FLOW_JS,
+    )
+        .into_response()
+}
+
+pub async fn beams_script() -> Response {
+    (
+        security_headers(),
+        [("Content-Type", "text/javascript; charset=utf-8")],
+        BEAMS_JS,
     )
         .into_response()
 }

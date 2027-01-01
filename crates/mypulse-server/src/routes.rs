@@ -50,6 +50,9 @@ pub fn build_router(state: AppState) -> Router {
         .route("/dashboard", get(crate::dashboard::index))
         .route("/dashboard/app.js", get(crate::dashboard::script))
         .route("/dashboard/app.css", get(crate::dashboard::style))
+        .route("/dashboard/tokens.css", get(crate::dashboard::tokens))
+        .route("/dashboard/js/flow-graph.js", get(crate::dashboard::flow_script))
+        .route("/dashboard/vendor/topology-beams.js", get(crate::dashboard::beams_script))
         .route("/dashboard/shared.js", get(crate::dashboard::shared_script))
         .route("/api/v1/mypulse/devices/register", post(register_device))
         .route("/api/v1/mypulse/events/batch", post(ingest_batch))
@@ -68,6 +71,7 @@ pub fn build_router(state: AppState) -> Router {
         .route("/api/v1/mypulse/summaries", get(get_summaries))
         .route("/api/v1/mypulse/overlaps", get(get_overlaps))
         .route("/api/v1/mypulse/state", get(get_state))
+        .route("/api/v1/mypulse/activity-graph", get(get_activity_graph))
         .route("/api/v1/mypulse/stream", get(get_stream))
         .route("/api/v1/mypulse/github/webhook", post(github_webhook))
         .route("/api/v1/mypulse/admin/members", post(admin_create_member))
@@ -319,6 +323,15 @@ async fn ingest_snapshot(
     if req.snapshot.device.name.trim().is_empty() {
         return Err(ApiError::BadRequest(
             "snapshot.device.name is required".into(),
+        ));
+    }
+    if req
+        .snapshot
+        .generation
+        .is_some_and(|g| g == 0 || g > i64::MAX as u64)
+    {
+        return Err(ApiError::BadRequest(
+            "snapshot.generation is out of range".into(),
         ));
     }
     let _write = state.write_lock.lock().await;
@@ -577,6 +590,28 @@ async fn get_state(
     let state_view =
         views::build_dashboard_state(&conn, &viewer, now, state.config.offline_timeout_seconds);
     Ok(Json(state_view))
+}
+
+/// `GET /api/v1/mypulse/activity-graph` — standalone graph snapshot for the
+/// live flow view. Same ACL-filtered projection as the embedded copy in
+/// `DashboardState.graph`; `revision` is the stream cursor.
+async fn get_activity_graph(
+    State(state): State<AppState>,
+    headers: HeaderMap,
+    Query(query): Query<HashMap<String, String>>,
+) -> Result<Json<mypulse_protocol::graph::ActivityGraphResponse>, ApiError> {
+    let viewer = read_viewer(&state, &headers, &query)?;
+    let now = Utc::now();
+    let conn = state.db.lock();
+    let revision = crate::projection::latest_stream_cursor(&conn).unwrap_or(0);
+    let graph = crate::graph::build_activity_graph(
+        &conn,
+        &viewer,
+        now,
+        state.config.offline_timeout_seconds,
+        revision,
+    );
+    Ok(Json(graph))
 }
 
 async fn delete_device(
