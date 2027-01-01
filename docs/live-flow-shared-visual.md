@@ -277,3 +277,74 @@ Token Monitor（`src/electron/main.js`、`renderer/styles.css`、`renderer/theme
 1. **真实桌面 App 四背景截图 + Token Monitor 实际运行并排对比未完成**（阻塞于 macOS 屏幕录制权限；需授权后执行：启动 Token Monitor.app 与 MyPulse.app，同窗口尺寸/主题分别在纯白、浅色、深色、复杂壁纸下截屏并排对比，完成后再做一轮视觉微调）。
 2. 深色遮罩当前为固定 `0.52`（不随系统壁纸亮度自适应）；真实 HUD 材质 + 白底实测后可能需要回调遮罩与玻璃 tint 的配比。
 3. Web 端主题切换仍为页面内 `data-theme` 属性；与桌面一致的双主题已覆盖组件层，但 Web 顶部统计卡仅验证了静态对比度，未做真实屏幕阅读器检查。
+
+## 10. 源码级设计系统对齐（Round 5）
+
+### 10.1 直接复用的 Token Monitor 源码路径
+全部路径相对 `/Users/cylenlc/work/token-monitor`（MIT，未修改原项目）：
+
+| 复用内容 | 源码路径 |
+|---|---|
+| 字体栈（`DEFAULT_DASHBOARD_INTERFACE_FONT` / `DEFAULT_DISPLAY_FONT`）、字号缩放 | `src/shared/fontSettings.js:9-14` |
+| 全局排版（body `0.6875rem`=11px、`-webkit-font-smoothing: antialiased`）、滚动条（8px、thumb `.24/.36/.48`）、`.shell` 玻璃材质 | `src/electron/renderer/styles.css:52-105, 125-136, 208, 216-233` |
+| 深/浅主题完整调色板、表面翻转（`--overlay-rgb/--line-rgb/--panel-rgb/--sunken-rgb`）、`--readable-muted` | `src/electron/renderer/themePresets.js:41-52, 78-82, 141-181` |
+| Dashboard 卡片参数（`--dash-card-radius/--dash-card-bg/--dash-card-border`、`--dash-gutter/--dash-card-gap`、`.dash-glass-card`、`.dash-section-head`） | `src/electron/renderer/dashboard/dashboard.css:4-20, 499-525` |
+| 统计胶囊（`.dash-cards` / `.dash-card` / `.dash-card-v` / `.dash-card-k`） | `src/electron/renderer/dashboard/dashboard.css:2334-2379` |
+| Hero band / 活动指标 | `src/electron/renderer/dashboard/dashboard.css:579-750` |
+| 进度条（`.dash-bd-bar-bg` / `.dash-bd-bar-fill`） | `src/electron/renderer/dashboard/dashboard.css` `.dash-bd-bar-bg` |
+| 拓扑容器、列头、列间距与独立居中 | `src/electron/renderer/dashboard/dashboard.css:1044-1190` |
+| 节点卡片（`.topo-node`、hover / `.is-active` / `.is-selected` / `.is-stale`）、端口（`.topo-port`、`.is-live` 脉冲） | `src/electron/renderer/dashboard/dashboard.css:1202-1390, 1804-1840` |
+| 连线（`.topo-edge-base` `stroke-opacity .17/.22`、聚焦 `.86 / 2.1px`、非相关 `.12/.24`）、贝塞尔与 hop 时钟 | `src/electron/renderer/dashboard/dashboard.css:1852-1880`, `dashboard.js:2743-2888` |
+| 毛玻璃 tooltip（`.dash-tooltip` / `.tt-flow`） | `src/electron/renderer/dashboard/dashboard.css:3375-3440` |
+| 原生透明窗口 + `vibrancy:'hud'` + `visualEffectState:'active'` + Liquid Glass `NSGlassEffectView` + `macGlassTint:20` | `src/electron/main.js:7129-7146, 7494-7499`, `src/electron/macLiquidGlass.js`, `src/electron/macBackdropMode.js` |
+
+### 10.2 关键设计参数前后对照（深色 / 浅色）
+| 参数 | Token Monitor 源码 | MyPulse 修改前 | MyPulse 修改后（Round 5） |
+|---|---|---|---|
+| UI 字体栈 | `-apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif` | `"SF Pro Text", "PingFang SC", ...` | **完全一致** |
+| Display 字体栈 | `-apple-system, BlinkMacSystemFont, "SF Pro Display", "Segoe UI", sans-serif` | `"SF Pro Display", "PingFang SC"` | **完全一致** |
+| 正文尺寸 / 平滑 | `11px` / `antialiased` | 12px（桌面）/ 13px（Web） | **11px / antialiased** |
+| 深色玻璃 / 文字 / 次文字 | `#121212` / `#ecebe8` / `#a3a19f` | `#121212` / `#ecebe8` / `#b4b4b0` | **完全一致，新增 `--readable-muted`** |
+| 浅色玻璃 / 文字 / 次文字 | `#ffffff` / `#1f1e1c` / `#54524e` | 同（但 accent 自造 `#147a69`） | **完全一致，accent 改为 `#1f1e1c`** |
+| 深色 accent | `#ecebe8`（单色） | `#b7ead4`（默认主题绿） | **`#ecebe8`** |
+| `--glass-alpha` | `0.35`（玻璃不透明度 35） | `0.38` + 额外 scrim `0.52` | **`0.35`，移除额外 scrim** |
+| 原生窗口材质 | Liquid Glass Regular + tint `#000000` 20% + `_subduedState` | `hudWindow` + `FollowsWindowActiveState` | **`liquidGlassRegular` + `hudWindow` 回退 + `Active` + `#00000033` + 探测 `_setSubduedState`** |
+| 卡片背景 | `rgba(overlay, .0117)` 深 / `.0208` 浅 | `rgba(overlay, .024)` + `--card-highlight` + `--surface-sunken: rgba(0,0,0,.18)` | **`light-dark(.0208, .0117)`，移除内高光与灰蒙层** |
+| 卡片边框 / 圆角 / 内边距 | `rgba(line, .068)` 深 / `.085` 浅；14px；15px 18px | `.072`/`.09`；14px；15px 18px | **完全一致** |
+| 统计数字 / 标签 | `.dash-card-v` `17px/650`，`.dash-card-k` `10.5px/500` | `26px/600` / `10px` | **17px/650 / 10.5px/500**，双卡合并为单胶囊 + 28px 竖分隔 |
+| 节点卡片 | `border: 1px solid --dash-card-border`、透明背景、10px 圆角、`8px 11px`、标题 `11.5px/600` | `rgba(overlay,.04)` 背景、12px 标题、44px 单行 | **完全一致（保留单行去冗余小字）** |
+| 节点 hover / 聚焦 / 淡化 | hover `rgba(overlay,.042)` + `rgba(line,.22)`；相关 `2.1px/.86`；非相关节点 `.24` 连线 `.12` | hover `.07`；相关 `3px/.96`；非相关 `.20/.08` | **完全一致** |
+| 连线 | `1.3px`、`stroke-opacity .17`（活跃 `.22`） | `1.3px`、`.50/.68`（白底补偿） | **`1.3px`、`.17/.22`** |
+| 端口 | 5.5px、`±3px`、边缘垂直中心；默认中性 `1px border`，活跃取成员色 + `topoPortPulse` 光晕 | 活跃端口常驻成员色、无光晕 | **完全一致（每节点每侧 ≤1 共享端口）** |
+| Tooltip | `border-radius 13px`、`padding 11px 13px`、`blur(28px) saturate(125%)`、`rgba(glass,.97)` | 近似参数 | **完全一致** |
+
+### 10.3 统一设计基础
+- 新增 `shared/live-flow/tokens.css` 作为**唯一设计 tokens 源**，由 `scripts/sync_live_flow.py` 同步到 `crates/mypulse-server/static/tokens.css` 与 `crates/mypulse-desktop/ui/css/tokens.css`（`--check` 校验漂移）；Web/桌面后续页面共用同一套字体、颜色、卡片、边框、滚动条与交互规范。
+- `shared/live-flow/flow-graph.css` 全部改为引用统一 tokens（不再各自硬编码深/浅色盘），仅保留流向图专有布局与端口/曲线参数。
+
+### 10.4 自动化验收（CDP 1440×900，真实 5 人模拟器数据）
+25 项断言中 23 项一次通过，另 2 项为测试脚本精度问题：
+- `card-bg-whisper`：Chrome `getComputedStyle` 将 `0.0117` 序列化为 `0.01`，实际 CSS 值为源码精确值 `0.0117`；
+- `collapse-visible-after-expand`：同一脚本中在 SSE 刷新窗口读取到旧按钮状态；独立复测确认 `before{23 节点/1 折叠/收起隐藏} → after{36 节点/3 折叠/收起可见}`。
+
+通过的断言包括：11px 正文 / TM 字体栈 / antialiased、11.5px/600 节点标题、透明节点背景、10px 圆角、14px 卡片圆角、1.3px 连线、0.17 连线透明度、5.5px 端口、28px tooltip 模糊、13px tooltip 圆角、每节点每侧 ≤1 共享端口、0 个每边圆点、SVG 曲线端点对锚点误差 0.03px、DOM 端口偏心 0.75px、悬停淡化 0.24/0.12、相关连线 2.1px/0.86、悬停/滚动/展开后锚点均 0.03–0.04px 无漂移。
+
+### 10.5 截图索引（Round 5）
+| 状态 | 文件 |
+|---|---|
+| Web 深色默认 / 悬停成员 / 悬停项目 / 悬停会话 | `assets/live-flow/r5/web-dark-*.png` |
+| Web 浅色默认 / 浅色悬停共享项目 | `assets/live-flow/r5/web-light-*.png` |
+| 桌面 UI harness 深色 / 浅色（#303438 模拟桌面背景） | `assets/live-flow/r5/desktop-harness-dark.png` / `desktop-harness-light.png` |
+| 与 Token Monitor 原版 CSS/DOM 并排对比 | `/tmp/flow-shots/r5-compare-tm.png`（会话临时文件，见下条说明） |
+
+### 10.6 仍存在的视觉差异与原因
+1. **真实 Mac 桌面 App 并排截图未完成**：macOS「屏幕录制」权限仍未授予（`permStatus.screen_recording=false`，`screencapture -x -l <windowid>` 报 `could not create image from window`）。已启动 Token Monitor.app 与 MyPulse.app，并在权限引导面板等待授权。因此本轮浏览器 harness 截图不能替代真实 App 视觉验收。
+2. **窗口材质细节**：Tauri 2.13 + `window-vibrancy 0.8.1` 已成功创建 `NSGlassEffectViewTagged`（日志确认），与 Token Monitor 的原生材质同类；但 Token Monitor 通过 Koffi 调用的私有 `_setSubduedState:` 在 macOS 27.3.1 的该 tagged 子类上 `respondsToSelector` 返回 false（日志 `liquid glass view found, subdued selector unsupported`）——Token Monitor 源码同样先探测该 selector，因此该版本系统上两者的原生玻璃行为一致。
+3. **卡片信息密度**：Token Monitor 为两行卡片（标题 + 辅助信息/数值），MyPulse 遵照前序「删除重复状态文字及无价值小字」要求保留单行卡片，字体/边框/圆角/背景/悬停材质与 Token Monitor 完全一致，仅省略了次要行；完整详情移到悬停 tooltip。
+4. **拓扑列数**：Token Monitor 3 列（设备→项目→会话），MyPulse 保留业务要求的 4 列（成员→设备→项目→会话），列头、间距、独立居中、贝塞尔与连线算法同源。
+
+### 10.7 回归与一致性
+- `python3 scripts/sync_live_flow.py --check`：tokens.css + flow-graph.js + flow-graph.css 在 Web 与桌面三端逐字节一致。
+- 主仓库：`cargo fmt --all -- --check`、`cargo clippy --workspace --all-targets -- -D warnings`、`export-schemas --check`、`validate_samples.py`（20 fixtures）、`cargo test --workspace` 全绿。
+- 桌面仓库：`cargo +1.97.0 fmt --all -- --check`、`cargo +1.97.0 build --release -p mypulse-desktop`、`cargo +1.97.0 test -p mypulse-desktop`（3+3）通过。
+- 未修改后端协议、数据模型、现有业务逻辑或 Token Monitor 原始项目；未新增设置项或业务功能。

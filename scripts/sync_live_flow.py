@@ -27,6 +27,10 @@ JS_TARGETS = [
     "crates/mypulse-server/static/js/flow-graph.js",
     "crates/mypulse-desktop/ui/js/flow-graph.js",
 ]
+TOKENS_TARGETS = [
+    "crates/mypulse-server/static/tokens.css",
+    "crates/mypulse-desktop/ui/css/tokens.css",
+]
 CSS_TARGETS = [
     "crates/mypulse-server/static/app.css",
     "crates/mypulse-desktop/ui/css/app.css",
@@ -75,8 +79,18 @@ def inject_css(existing: str, new_block: str) -> str:
     return "".join(lines[:s]).rstrip() + "\n\n" + block + "\n" + "".join(lines[e:]).lstrip("\n")
 
 
-def sync(root: Path, check: bool, js_src: str, css_src: str) -> list[str]:
+def sync(root: Path, check: bool, js_src: str, css_src: str, tokens_src: str) -> list[str]:
     problems: list[str] = []
+    for rel in TOKENS_TARGETS:
+        dest = root / rel
+        if not dest.parent.exists():
+            continue
+        if check:
+            if not dest.exists() or dest.read_text(encoding="utf-8") != tokens_src:
+                problems.append(f"{root.name}: tokens drift in {rel}")
+        else:
+            dest.parent.mkdir(parents=True, exist_ok=True)
+            dest.write_text(tokens_src, encoding="utf-8")
     for rel in JS_TARGETS:
         dest = root / rel
         if not dest.parent.exists():
@@ -120,9 +134,10 @@ def main() -> int:
 
     js_src = (args.repo_root.resolve() / "shared/live-flow/flow-graph.js").read_text(encoding="utf-8")
     css_src = (args.repo_root.resolve() / "shared/live-flow/flow-graph.css").read_text(encoding="utf-8")
+    tokens_src = (args.repo_root.resolve() / "shared/live-flow/tokens.css").read_text(encoding="utf-8")
     problems: list[str] = []
     for r in roots:
-        problems.extend(sync(r, args.check, js_src, css_src))
+        problems.extend(sync(r, args.check, js_src, css_src, tokens_src))
     if args.check:
         if problems:
             print("\n".join(problems), file=sys.stderr)
