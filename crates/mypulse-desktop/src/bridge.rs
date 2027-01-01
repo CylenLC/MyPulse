@@ -226,6 +226,77 @@ pub async fn save_preferences(
 
 /// Switch between the native macOS material and the opaque fallback. Also used
 /// when Reduce Transparency is enabled in System Settings.
+#[cfg(target_os = "macos")]
+fn apply_liquid_glass_subdued(window: &tauri::WebviewWindow) {
+    // Token Monitor macLiquidGlass.js sets NSGlassEffectView._subduedState = 1
+    // on a focused key window: it drops the system brightening layer that washes
+    // out dense figures on a white desktop while retaining the active shadow.
+    use objc2::runtime::AnyObject;
+    use objc2::{msg_send, sel};
+    use objc2_foundation::NSArray;
+
+    unsafe {
+        let Ok(handle) = window.ns_window() else {
+            return;
+        };
+        let ns_window = handle as *mut AnyObject;
+        let content_view: *mut AnyObject = msg_send![ns_window, contentView];
+        if content_view.is_null() {
+            return;
+        }
+        let subviews: *mut NSArray<AnyObject> = msg_send![content_view, subviews];
+        if subviews.is_null() {
+            return;
+        }
+        fn find_and_subdue(view: &AnyObject, depth: usize) -> bool {
+            if depth > 5 {
+                return false;
+            }
+            let selector = sel!(_setSubduedState:);
+            let cls = view.class();
+            // window-vibrancy uses a tagged NSGlassEffectView subclass (KVO-notified
+            // at runtime), so match by substring rather than exact class name.
+            if cls
+                .name()
+                .to_str()
+                .map(|n| n.contains("NSGlassEffectView"))
+                .unwrap_or(false)
+            {
+                let responds: bool = unsafe { msg_send![view, respondsToSelector: selector] };
+                if responds {
+                    unsafe {
+                        let _: () = msg_send![view, _setSubduedState: 1isize];
+                    }
+                    log_diag("liquid glass subdued state applied");
+                } else {
+                    log_diag("liquid glass view found, subdued selector unsupported");
+                }
+                return true;
+            }
+            let children: *mut NSArray<AnyObject> = unsafe { msg_send![view, subviews] };
+            if children.is_null() {
+                return false;
+            }
+            for i in 0..unsafe { (*children).count() } {
+                let child: &AnyObject = &*unsafe { (*children).objectAtIndex(i) };
+                if find_and_subdue(child, depth + 1) {
+                    return true;
+                }
+            }
+            false
+        }
+        if !find_and_subdue(&*content_view, 0) {
+            let mut names = String::new();
+            for i in 0..(*subviews).count() {
+                let v: &AnyObject = &*(*subviews).objectAtIndex(i);
+                names.push_str(v.class().name().to_str().unwrap_or("?"));
+                names.push(',');
+            }
+            log_diag(&format!("NSGlassEffectView not found; subviews: {names}"));
+        }
+    }
+}
+
 #[tauri::command]
 pub fn apply_material(app: AppHandle, native: bool) -> Result<(), String> {
     #[cfg(target_os = "macos")]
@@ -234,15 +305,28 @@ pub fn apply_material(app: AppHandle, native: bool) -> Result<(), String> {
             .get_webview_window("main")
             .ok_or_else(|| "主窗口不存在".to_string())?;
         if native {
+            // macOS 26+: NSGlassEffectView Regular with black 20% tint, matching
+            // Token Monitor macBackdrop='liquid-glass' + macGlassTint=20.
+            // macOS 15 and below: Tauri falls back to HudWindow vibrancy.
             window
                 .set_effects(tauri::utils::config::WindowEffectsConfig {
-                    effects: vec![tauri::utils::WindowEffect::HudWindow],
+                    effects: vec![
+                        tauri::utils::WindowEffect::LiquidGlassRegular,
+                        tauri::utils::WindowEffect::HudWindow,
+                    ],
                     state: Some(tauri::utils::WindowEffectState::Active),
                     radius: Some(14.0),
-                    color: None,
+                    color: Some(tauri::utils::config::Color(0, 0, 0, 0x33)),
                     interactive: false,
                 })
                 .map_err(|e| format!("无法应用原生窗口材质: {e}"))?;
+            // set_effects dispatches onto the main thread; wait for the glass
+            // subview to be installed before setting the subdued state.
+            let w = window.clone();
+            tauri::async_runtime::spawn(async move {
+                tokio::time::sleep(std::time::Duration::from_millis(250)).await;
+                apply_liquid_glass_subdued(&w);
+            });
         } else {
             window
                 .set_effects(tauri::utils::config::WindowEffectsConfig {
