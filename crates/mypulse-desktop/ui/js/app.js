@@ -1533,14 +1533,18 @@
     var root = document.documentElement.style;
     root.setProperty("--glass-alpha", String(settings.glass_opacity));
     var native = settings.material !== "solid";
+    var dark = resolveTheme() === "dark";
     document.documentElement.setAttribute("data-material", native ? "native" : "solid");
+    document.documentElement.classList.toggle("native-liquid-glass", native);
+    document.documentElement.classList.toggle("native-material-opaque", !native);
+    if (native) root.setProperty("--glass-alpha", "0.35");
   }
 
   function applyMaterials() {
     applyTheme();
     applyMaterial();
     var native = settings.material !== "solid";
-    invoke("apply_material", { native: native }).catch(function () {});
+    invoke("apply_material", { native: native, dark: resolveTheme() === "dark" }).catch(function () {});
   }
 
   function savePreference(patch) {
