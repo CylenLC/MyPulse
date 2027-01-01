@@ -221,6 +221,12 @@ fn generated_files() -> Vec<(PathBuf, String)> {
         "SummariesResponse",
         mypulse_protocol::api::SummariesResponse
     );
+    model!(
+        "ActivityGraphResponse",
+        mypulse_protocol::graph::ActivityGraphResponse
+    );
+    model!("GraphNode", mypulse_protocol::graph::GraphNode);
+    model!("GraphEdge", mypulse_protocol::graph::GraphEdge);
     let mut models_props = Map::new();
     for (name, value) in models {
         models_props.insert(name.to_string(), value);
