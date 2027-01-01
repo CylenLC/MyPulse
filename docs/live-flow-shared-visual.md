@@ -157,3 +157,51 @@
   1. `feat/live-flow-shared-visual`（base `feat/dashboard-live-flow`）：`shared/live-flow/`、`scripts/sync_live_flow.py`、Web `flow-graph.js`/`app.css`、交付文档与对比截图。
   2. `feat/desktop-live-flow-visual`（base `feat/desktop-client`）：桌面 `ui/js/flow-graph.js`、`ui/css/app.css`（及此前 PR #10 上已推送的 `b8b6a5d`/`c59b341` 流图接入）。PR 描述注明「需 PR #19 的 graph 后端先合入 main，或连接带 graph 后端的服务端」。
   - 合并顺序建议：先 #19 → 后 Web 流向图 PR → 再 #10 → 桌面流向图 PR（或把 `main` 合入 #10 后即可让桌面端自带 graph 后端）。
+
+## 8. 运行时验收（折叠/收起/FLIP/实时节点）与截图索引
+
+### 8.1 环境
+- 5 人 / 3 项目真实模拟器（`scripts/simulate_team.py run --users 5 --projects 3 --speed 2 --port 8801 --workdir /tmp/mypulse-sim-0300`，真实 daemon + git）。
+- Web 端通过静态预览 harness（8811，代理 8801 API/SSE、直接读取 `crates/mypulse-server/static/` 磁盘最新代码）在无头 Chrome 1440×900 下用 CDP 驱动断言。
+- Desktop App（`MyPulse.app`）与 Web 使用同一份同步后的 `flow-graph.js` + `flow-graph.css`。
+
+### 8.2 运行时抓出的真 bug 并已修复
+- **现象**：点击「展开全部」后节点正常增加（22→36），`是否已全部展开` 状态下「展开全部」按钮与「收起」按钮**同时消失**——用户停在展开状态却没有任何收起入口。
+- **根因**：`columnCap()` 中 `someExpanded = someExpanded || (effCap > cap)` 写在 `if (baseList.length <= effCap) return baseList;` **之后**；展开后所有节点都放得下时提前 return，`someExpanded` 永远为 false，而 `foldCount` 归零又隐藏了展开按钮。
+- **修复**：把 `someExpanded` 赋值移到提前返回之前（`shared/live-flow/flow-graph.js`，同步到 Web / 桌面两端）；顺手删除重复的 `lastCap = cap;`。
+
+### 8.3 修复后运行时断言（9/9 通过）
+| 断言 | 结果 | 实测数据 |
+|---|---|---|
+| 紧凑态有折叠卡 + 展开按钮、收起按钮隐藏 | ✅ | `nodes=22, folds=1, expandVisible, collapseHidden=true` |
+| 点击列级折叠卡分批展开 | ✅ | `22 → 36` 节点 |
+| 分批展开后「收起」按钮出现 | ✅ | `collapseHidden=false` |
+| 分批展开后点击收起恢复紧凑 | ✅ | `22 节点 / 1 折叠卡 / collapseHidden=true` |
+| 点击「展开全部」节点增加 | ✅ | `22 → 36` |
+| 展开全部后「收起」可见、展开按钮变「展开更多」 | ✅ | `collapseHidden=false, expandText=展开更多, folds=3` |
+| FLIP 动画实际运行 | ✅ | 点击后 80ms 时有 **37** 个 running WAAPI 动画 |
+| 展开全部后点击收起恢复紧凑 | ✅ | `22 节点 / 1 折叠卡 / collapseHidden=true` |
+| 悬停成员 lineage + tooltip | ✅ | `relatedNodes=10, relatedLinks=10, tooltip=Alice Chen…设备2 项目2 开放会话` |
+
+### 8.4 实时节点新增 + 真实工具图标
+- 注入真实 `mypulse hook`（Claude Code → `alice-macbook`，cwd=`…/repos/alice/macbook/atlas`；Codex → `carol-studio`，cwd=`…/repos/carol/studio/relay-wt-retry-2`）。
+- **注意**：hook 的 `cwd` 必须落在真实 git 仓库/工作树目录内，否则会话没有 `repository_id`（`graph.rs:311` 显式跳过无 repo 归属的会话，不入图）——这是既有协议行为，非本组件问题。
+- 服务端 graph 实时出现 2 个节点：`source=claude-code, status=active` 与 `source=codex, status=active`（revision 1178）。
+- 页面 DOM 实时出现两张不同的内嵌工具图标（Claude Code 3130B data URI、Codex 2066B data URI），其余 CLI 会话显示通用终端图标；悬停 Alice 时其 claude-code 会话被正确点亮，含相关隐藏会话的列折叠卡同时点亮。
+
+### 8.5 最终截图索引（5 人真实模拟器数据，1440×900，Web 与桌面共享同一渲染器）
+| 状态 | 文件 |
+|---|---|
+| 默认态（深色） | `assets/live-flow/web-final-default.png` |
+| 悬停成员（共享项目不误亮他人） | `assets/live-flow/web-final-hover-member.png` |
+| 悬停共享项目（点亮全部真实协作成员） | `assets/live-flow/web-final-hover-repo.png` |
+| 悬停会话（只亮自身链路 + 详情浮窗） | `assets/live-flow/web-final-hover-session.png` |
+| 浅色模式 | `assets/live-flow/web-final-light.png` |
+| Token Monitor vs MyPulse 并排对比（默认/悬停成员/悬停项目/悬停会话） | `assets/live-flow/compare/cmp-*.png`（真相 `tm-*.png` / `my-*.png`） |
+| 10 人 / 20 人规模（折叠态） | `assets/live-flow/scale-10-users.png`、`scale-20-users.png` |
+
+![默认态](assets/live-flow/web-final-default.png)
+![悬停成员](assets/live-flow/web-final-hover-member.png)
+![悬停共享项目](assets/live-flow/web-final-hover-repo.png)
+![悬停会话](assets/live-flow/web-final-hover-session.png)
+![浅色模式](assets/live-flow/web-final-light.png)

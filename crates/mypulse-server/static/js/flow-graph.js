@@ -610,14 +610,16 @@
       var availH = (scrollEl && scrollEl.clientHeight) || 470;
       var cap = Math.max(3, Math.min(16, Math.floor((availH - 76) / 58)));
       lastCap = cap;
-      lastCap = cap;
 
       function columnCap(baseList, kind, labelRest, extraItems) {
         // baseList: per-parent folded items ({id, group}) OR plain id objects.
         // If expandAll quota allows more, show more items (user scrolls vertically).
         var effCap = colQuota[kind] > cap ? colQuota[kind] : cap;
-        if (baseList.length <= effCap) return baseList;
+        // Record expanded state BEFORE the early return: when everything fits
+        // after expanding, the list is returned untouched — the collapse button
+        // must still stay visible (foldCount is 0 in that case).
         someExpanded = someExpanded || (effCap > cap);
+        if (baseList.length <= effCap) return baseList;
         var keepN = Math.max(1, effCap - 1);
         var keep = baseList.slice(0, keepN);
         // Collect concrete hidden items (skipping items already represented by kept fold cards).
