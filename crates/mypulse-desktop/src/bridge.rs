@@ -259,7 +259,7 @@ fn apply_native_glass_params(window: &tauri::WebviewWindow, dark: bool) {
         }
         let count: usize = (*children).count();
         for i in 0..count {
-            let child: &AnyObject = &*(*children).objectAtIndex(i);
+            let child: &AnyObject = &(*children).objectAtIndex(i);
             let found = find_glass(child as *const AnyObject as *mut AnyObject, depth + 1);
             if !found.is_null() {
                 return found;

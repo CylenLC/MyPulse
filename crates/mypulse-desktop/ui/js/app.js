@@ -560,7 +560,7 @@
       : "";
     var legend = totalToday
       ? categories.filter(function (c) { return counts[c]; }).map(function (c) {
-          return '<span class="legend-item"><span class="legend-dot tone-' + c + '" style="background:var(--' + (c === "git" ? "blue" : c === "session" ? "accent" : c === "worktree" || c === "repo" ? "violet" : c === "github" ? "orange" : "muted") + ')"></span>' + CATEGORY_LABELS[c] + " <b>" + counts[c] + "</b></span>";
+          return '<span class="legend-item"><span class="legend-dot tone-' + c + '"></span>' + CATEGORY_LABELS[c] + " <b>" + counts[c] + "</b></span>";
         }).join("")
       : '<span class="legend-item">今日暂无新事件' + (ov.totalEvents ? " · 近期共 " + ov.totalEvents + " 件" : "") + "</span>";
 
@@ -685,7 +685,7 @@
     flow = window.MyPulseFlowGraph.create(flowRootEl, {
       onSelect: onFlowNodeSelect,
       reduceMotion: function () {
-        return !!(window.matchMedia && window.matchMedia("(prefers-reduced-motion: reduce)").matches);
+        return document.documentElement.getAttribute("data-reduce-motion") === "on";
       },
     });
     flow.update(graph);
@@ -722,15 +722,14 @@
     items.forEach(function (a) { var c = eventCategory(a); counts[c] = (counts[c] || 0) + 1; });
     var order = ["git", "session", "worktree", "repo", "device", "github", "other"].filter(function (c) { return counts[c]; });
     var total = items.length;
-    var toneVar = { git: "var(--blue)", session: "var(--accent)", worktree: "var(--violet)", repo: "var(--violet)", device: "var(--muted)", github: "var(--orange)", other: "var(--muted)" };
     return (
       '<div class="bk-compose">' +
         '<div class="bk-compose-head"><span class="eyebrow" style="font-size:10px">事件构成</span><span class="card-sub">最近 ' + total + ' 条</span></div>' +
         '<div class="bk-compose-track">' + order.map(function (c) {
-          return '<span style="width:' + ((counts[c] / total) * 100).toFixed(2) + '%;background:' + toneVar[c] + '"></span>';
+          return '<span class="tone-' + c + '" style="width:' + ((counts[c] / total) * 100).toFixed(2) + '%"></span>';
         }).join("") + "</div>" +
         '<div class="bk-compose-legend">' + order.map(function (c) {
-          return '<span class="legend-item"><span class="legend-dot" style="background:' + toneVar[c] + '"></span>' + CATEGORY_LABELS[c] + " <b>" + counts[c] + "</b></span>";
+          return '<span class="legend-item"><span class="legend-dot tone-' + c + '"></span>' + CATEGORY_LABELS[c] + " <b>" + counts[c] + "</b></span>";
         }).join("") + "</div>" +
       "</div>"
     );
