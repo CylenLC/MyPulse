@@ -9,6 +9,8 @@ const APP_CSS: &str = include_str!("../static/app.css");
 const TOKENS_CSS: &str = include_str!("../static/tokens.css");
 const FLOW_JS: &str = include_str!("../static/js/flow-graph.js");
 const BEAMS_JS: &str = include_str!("../static/vendor/topology-beams.js");
+/// Shared web/desktop client module (canonical copy lives in `web/shared/`).
+const SHARED_JS: &str = include_str!("../../../web/shared/mypulse-shared.js");
 
 fn security_headers() -> HeaderMap {
     let mut headers = HeaderMap::new();
@@ -69,6 +71,17 @@ pub async fn beams_script() -> Response {
         security_headers(),
         [("Content-Type", "text/javascript; charset=utf-8")],
         BEAMS_JS,
+    )
+        .into_response()
+}
+
+/// `GET /dashboard/shared.js` — business logic, selectors and store shared with
+/// the Tauri desktop client.
+pub async fn shared_script() -> Response {
+    (
+        security_headers(),
+        [("Content-Type", "text/javascript; charset=utf-8")],
+        SHARED_JS,
     )
         .into_response()
 }

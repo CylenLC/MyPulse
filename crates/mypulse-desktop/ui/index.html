@@ -1,0 +1,127 @@
+<!doctype html>
+<html lang="zh-CN" data-theme="dark" data-material="native">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <meta name="color-scheme" content="dark light" />
+    <title>MyPulse</title>
+    <link rel="stylesheet" href="css/tokens.css" />
+    <link rel="stylesheet" href="css/app.css" />
+  </head>
+  <body>
+    <svg class="sprite" aria-hidden="true" focusable="false">
+      <symbol id="i-overview" viewBox="0 0 24 24"><path d="M3 12h4l2.5-6 5 12 2.5-6h4" /></symbol>
+      <symbol id="i-members" viewBox="0 0 24 24"><circle cx="9" cy="8" r="3.2" /><path d="M3.2 19.2c.6-3.1 2.9-5 5.8-5s5.2 1.9 5.8 5" /><path d="M16.2 5.4a3 3 0 0 1 0 5.6" /><path d="M17.6 14.6c1.8.5 3.1 2 3.6 4.2" /></symbol>
+      <symbol id="i-projects" viewBox="0 0 24 24"><path d="M3.5 7.2a2 2 0 0 1 2-2h4l2 2.3h7a2 2 0 0 1 2 2v7.3a2 2 0 0 1-2 2h-13a2 2 0 0 1-2-2z" /></symbol>
+      <symbol id="i-activity" viewBox="0 0 24 24"><path d="M4 6.5h9" /><path d="M4 12h16" /><path d="M4 17.5h11" /><circle cx="17.5" cy="6.5" r="1.2" /></symbol>
+      <symbol id="i-settings" viewBox="0 0 24 24"><circle cx="12" cy="12" r="3" /><path d="M12 3.6v2.2M12 18.2v2.2M3.6 12h2.2M18.2 12h2.2M6.1 6.1l1.5 1.5M16.4 16.4l1.5 1.5M17.9 6.1l-1.5 1.5M7.6 16.4l-1.5 1.5" /></symbol>
+      <symbol id="i-search" viewBox="0 0 24 24"><circle cx="11" cy="11" r="6.3" /><path d="m16 16 4.2 4.2" /></symbol>
+      <symbol id="i-refresh" viewBox="0 0 24 24"><path d="M19.5 12a7.5 7.5 0 1 1-2.2-5.3" /><path d="M19.8 4.5v4.2h-4.2" /></symbol>
+      <symbol id="i-chevron" viewBox="0 0 24 24"><path d="m9 6 6 6-6 6" /></symbol>
+      <symbol id="i-check" viewBox="0 0 24 24"><path d="m5 12.5 4.5 4.5L19 7.5" /></symbol>
+      <symbol id="i-plus" viewBox="0 0 24 24"><path d="M12 5v14M5 12h14" /></symbol>
+      <symbol id="i-x" viewBox="0 0 24 24"><path d="m6 6 12 12M18 6 6 18" /></symbol>
+      <symbol id="i-branch" viewBox="0 0 24 24"><circle cx="6.5" cy="6" r="2.2" /><circle cx="6.5" cy="18" r="2.2" /><circle cx="17.5" cy="8" r="2.2" /><path d="M6.5 8.2v7.6" /><path d="M17.5 10.2c0 4.4-5.2 3.1-10.2 5.6" /></symbol>
+      <symbol id="i-repo" viewBox="0 0 24 24"><path d="M5.5 4.5h11a2 2 0 0 1 2 2v13H7.5a2 2 0 0 1-2-2z" /><path d="M5.5 17.5a2 2 0 0 1 2-2h11" /><path d="M9 8h6" /></symbol>
+      <symbol id="i-session" viewBox="0 0 24 24"><path d="M4 6.5h16v9.8H9.5L5.2 19.6v-3.3H4z" /></symbol>
+      <symbol id="i-pulse" viewBox="0 0 24 24"><path d="M2.5 12h4l2.6-6.5 5.3 13 2.6-6.5h4.5" /></symbol>
+      <symbol id="i-lock" viewBox="0 0 24 24"><rect x="5" y="10.5" width="14" height="9.5" rx="2.2" /><path d="M8.2 10.5V8a3.8 3.8 0 0 1 7.6 0v2.5" /></symbol>
+      <symbol id="i-globe" viewBox="0 0 24 24"><circle cx="12" cy="12" r="8.2" /><path d="M3.8 12h16.4M12 3.8c2.4 2.3 3.6 5 3.6 8.2s-1.2 5.9-3.6 8.2c-2.4-2.3-3.6-5-3.6-8.2S9.6 6.1 12 3.8z" /></symbol>
+      <symbol id="i-folder" viewBox="0 0 24 24"><path d="M3.5 7.2a2 2 0 0 1 2-2h4l2 2.3h7a2 2 0 0 1 2 2v7.3a2 2 0 0 1-2 2h-13a2 2 0 0 1-2-2z" /></symbol>
+      <symbol id="i-bell" viewBox="0 0 24 24"><path d="M6.5 16.5V11a5.5 5.5 0 0 1 11 0v5.5l1.5 1.8H5z" /><path d="M10 20.4a2.2 2.2 0 0 0 4 0" /></symbol>
+      <symbol id="i-trash" viewBox="0 0 24 24"><path d="M5 7h14M9.5 7V4.8h5V7M7 7l.8 12h8.4L17 7" /></symbol>
+      <symbol id="i-alert" viewBox="0 0 24 24"><path d="M12 4.5 21 19.5H3z" /><path d="M12 10v4.2M12 17.2v.2" /></symbol>
+      <symbol id="i-terminal" viewBox="0 0 24 24"><rect x="3.5" y="5" width="17" height="14" rx="2.2" /><path d="m7.5 10 2.6 2.3-2.6 2.3M12.5 14.8h4" /></symbol>
+      <symbol id="i-external" viewBox="0 0 24 24"><path d="M9 6h9v9M18 6l-8.5 8.5" /></symbol>
+    </svg>
+
+    <div id="app" class="app" data-view="overview">
+      <div class="drag-strip" data-tauri-drag-region></div>
+
+      <aside class="sidebar">
+        <div class="sidebar-head" data-tauri-drag-region>
+          <span class="brand-mark" aria-hidden="true" data-tauri-drag-region>
+            <svg viewBox="0 0 24 24"><path d="M2 13h4.2l2.6-6.6 5.4 13 2.6-6.4H22" /></svg>
+          </span>
+          <span class="brand-name" data-tauri-drag-region>MyPulse</span>
+          <span id="brandLive" class="live-dot" title="实时连接"></span>
+        </div>
+
+        <nav class="nav" aria-label="主导航">
+          <div class="nav-label">工作区</div>
+          <button class="nav-item" type="button" data-nav="overview">
+            <svg class="ico"><use href="#i-overview" /></svg><span>总览</span>
+          </button>
+          <button class="nav-item" type="button" data-nav="members">
+            <svg class="ico"><use href="#i-members" /></svg><span>成员</span>
+            <span class="nav-badge" id="badgeMembers">0</span>
+          </button>
+          <button class="nav-item" type="button" data-nav="projects">
+            <svg class="ico"><use href="#i-projects" /></svg><span>项目</span>
+            <span class="nav-badge" id="badgeProjects">0</span>
+          </button>
+          <button class="nav-item" type="button" data-nav="activity">
+            <svg class="ico"><use href="#i-activity" /></svg><span>活动</span>
+            <span class="nav-badge" id="badgeActivity">0</span>
+          </button>
+          <div class="nav-label nav-label-second">系统</div>
+          <button class="nav-item" type="button" data-nav="settings">
+            <svg class="ico"><use href="#i-settings" /></svg><span>设置</span>
+          </button>
+        </nav>
+
+        <div class="sidebar-spacer"></div>
+
+        <button class="agent-card" id="agentCard" type="button" title="打开设置查看 Agent 详情">
+          <div class="agent-card-top">
+            <span class="status-dot" id="agentDot"></span>
+            <span class="agent-card-title" id="agentCardTitle">Agent 检测中</span>
+            <span class="agent-card-badge" id="agentCardBadge" hidden>暂停</span>
+          </div>
+          <div class="agent-card-sub" id="agentCardSub">正在读取本地状态…</div>
+          <div class="agent-card-foot">
+            <span class="agent-card-key">待上传</span>
+            <span class="agent-card-val mono" id="agentPending">—</span>
+            <span class="agent-card-sep"></span>
+            <span class="agent-card-val" id="agentProject">—</span>
+          </div>
+        </button>
+      </aside>
+
+      <div class="main">
+        <header class="toolbar" data-tauri-drag-region>
+          <div class="toolbar-title" data-tauri-drag-region>
+            <h1 id="pageTitle" data-tauri-drag-region>总览</h1>
+            <span class="toolbar-sub" id="pageSub" data-tauri-drag-region></span>
+          </div>
+          <div class="toolbar-actions">
+            <span class="conn-pill" id="connPill" role="status"><span class="status-dot"></span><span id="connLabel">连接中</span></span>
+            <span class="toolbar-clock mono" id="toolbarClock"></span>
+            <button class="icon-btn" id="refreshBtn" type="button" title="立即刷新" aria-label="立即刷新">
+              <svg class="ico"><use href="#i-refresh" /></svg>
+            </button>
+          </div>
+        </header>
+
+        <main class="content" id="content" tabindex="-1">
+          <section class="view" id="view-overview" data-view="overview"></section>
+          <section class="view" id="view-members" data-view="members" hidden></section>
+          <section class="view" id="view-projects" data-view="projects" hidden></section>
+          <section class="view" id="view-activity" data-view="activity" hidden></section>
+          <section class="view" id="view-settings" data-view="settings" hidden></section>
+        </main>
+      </div>
+    </div>
+
+    <div id="onboarding" class="onboarding" hidden></div>
+    <div id="authGate" class="auth-gate" hidden></div>
+    <div id="toasts" class="toasts" aria-live="polite"></div>
+    <div id="popoverLayer"></div>
+
+    <script src="shared/mypulse-shared.js"></script>
+    <script src="vendor/topology-beams.js"></script>
+    <script src="js/flow-graph.js"></script>
+    <script src="js/charts.js"></script>
+    <script src="js/app.js"></script>
+  </body>
+</html>

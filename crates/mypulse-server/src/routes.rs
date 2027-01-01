@@ -59,6 +59,7 @@ pub fn build_router(state: AppState) -> Router {
             "/dashboard/vendor/topology-beams.js",
             get(crate::dashboard::beams_script),
         )
+        .route("/dashboard/shared.js", get(crate::dashboard::shared_script))
         .route("/api/v1/mypulse/devices/register", post(register_device))
         .route("/api/v1/mypulse/events/batch", post(ingest_batch))
         .route("/api/v1/mypulse/snapshots", post(ingest_snapshot))

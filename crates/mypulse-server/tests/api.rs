@@ -1732,6 +1732,27 @@ async fn dashboard_assets_and_health() {
     assert!(js.contains("EventSource"));
     assert!(js.contains("/api/v1/mypulse/stream"));
 
+    // Shared web/desktop client module (store, selectors, formatters, API).
+    assert!(html.contains("/dashboard/shared.js"));
+    let resp = s
+        .http
+        .get(s.url("/dashboard/shared.js"))
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(resp.status(), StatusCode::OK);
+    assert!(resp
+        .headers()
+        .get("content-type")
+        .unwrap()
+        .to_str()
+        .unwrap()
+        .contains("javascript"));
+    let shared = resp.text().await.unwrap();
+    assert!(shared.contains("createStore"));
+    assert!(shared.contains("activityByHour"));
+    assert!(shared.contains("createHttpTransport"));
+
     let resp = s
         .http
         .get(s.url("/dashboard/app.css"))
