@@ -239,30 +239,36 @@
   var overviewShell = null;
   var overviewRefs = {};
 
-  function kpiCard(label, value, total, sub) {
-    var v = el("div", { class: "kpi-value" }, String(value));
-    if (total !== undefined && total !== null) v.append(el("span", { class: "kpi-total" }, " / " + total));
-    return el("div", { class: "card kpi" },
-      el("div", { class: "kpi-label" }, label), v,
-      sub ? el("div", { class: "kpi-sub" }, sub) : null);
-  }
-
+  // Two compact core-stat cards (team online / development activity) replace
+  // the former five-card KPI row and free vertical space for the flow graph.
   function buildOverviewShell() {
     var view = els["view-overview"];
     clear(view);
     overviewRefs = {};
 
-    var kpiIds = ["kpi-online-members", "kpi-online-devices", "kpi-active-sessions",
-      "kpi-active-projects", "kpi-overlaps"];
-    var labels = ["在线成员", "在线设备", "活跃会话", "活跃项目", "潜在重叠"];
-    var subs = ["设备心跳聚合", null, "active / blocked", null, "并非合并冲突"];
-    var row = el("div", { class: "kpi-row" });
-    kpiIds.forEach(function (id, i) {
-      var card = kpiCard(labels[i], 0, null, subs[i]);
-      overviewRefs[id] = card.querySelector(".kpi-value");
-      row.append(card);
-    });
-    view.append(row);
+    var teamValue = el("span", { class: "stat-value-main" }, "0");
+    var teamTotal = el("span", { class: "stat-value-total" }, " / 0 成员");
+    var teamSub = el("span", { class: "stat-sub" }, "在线设备 0 / 0");
+    overviewRefs.statMembers = teamValue;
+    overviewRefs.statMembersTotal = teamTotal;
+    overviewRefs.statDevices = teamSub;
+    var teamCard = el("div", { class: "card stat-card" },
+      el("div", { class: "stat-label" }, "团队在线"),
+      el("div", { class: "stat-value" }, teamValue, teamTotal),
+      el("div", { class: "stat-sub-row" }, teamSub));
+
+    var activeValue = el("span", { class: "stat-value-main" }, "0");
+    var activeTotal = el("span", { class: "stat-value-total" }, " 活跃会话");
+    var activeSub = el("span", { class: "stat-sub" }, "活跃项目 0 / 0 · 潜在重叠 0");
+    overviewRefs.statSessions = activeValue;
+    overviewRefs.statSessionsTotal = activeTotal;
+    overviewRefs.statActiveSub = activeSub;
+    var activeCard = el("div", { class: "card stat-card" },
+      el("div", { class: "stat-label" }, "开发活跃"),
+      el("div", { class: "stat-value" }, activeValue, activeTotal),
+      el("div", { class: "stat-sub-row" }, activeSub));
+
+    view.append(el("div", { class: "overview-stats" }, teamCard, activeCard));
 
     // Live Flow 卡片（外壳只建一次，graph 由 applyGraph 推送）
     var flowCard = el("div", { class: "card flow-card", id: "flow-card" },
@@ -303,22 +309,17 @@
     var sessions = (state.sessions || []);
     var repos = (state.repositories || []);
 
-    function setKpi(id, value, total) {
-      var node = overviewRefs[id];
-      if (!node) return;
-      clear(node);
-      node.append(document.createTextNode(String(value)));
-      if (total !== undefined && total !== null) {
-        node.append(el("span", { class: "kpi-total" }, " / " + total));
-      }
-    }
-    setKpi("kpi-online-members", members.filter(function (m) { return m.online; }).length, members.length);
-    setKpi("kpi-online-devices", devices.filter(function (d) { return d.online; }).length, devices.length);
-    setKpi("kpi-active-sessions",
-      sessions.filter(function (s) { return s.status === "active" || s.status === "blocked"; }).length, sessions.length);
-    setKpi("kpi-active-projects",
-      repos.filter(function (r) { return r.open_sessions > 0 || r.active_workspaces > 0; }).length, repos.length);
-    setKpi("kpi-overlaps", (state.overlaps || []).length, null);
+    var onlineMembers = members.filter(function (m) { return m.online; }).length;
+    var onlineDevices = devices.filter(function (d) { return d.online; }).length;
+    var activeSessions = sessions.filter(function (s) { return s.status === "active" || s.status === "blocked"; }).length;
+    var activeProjects = repos.filter(function (r) { return r.open_sessions > 0 || r.active_workspaces > 0; }).length;
+    var overlaps = (state.overlaps || []).length;
+    if (overviewRefs.statMembers) overviewRefs.statMembers.textContent = String(onlineMembers);
+    if (overviewRefs.statMembersTotal) overviewRefs.statMembersTotal.textContent = " / " + members.length + " 成员";
+    if (overviewRefs.statDevices) overviewRefs.statDevices.textContent = "在线设备 " + onlineDevices + " / " + devices.length;
+    if (overviewRefs.statSessions) overviewRefs.statSessions.textContent = String(activeSessions);
+    if (overviewRefs.statSessionsTotal) overviewRefs.statSessionsTotal.textContent = " 活跃会话";
+    if (overviewRefs.statActiveSub) overviewRefs.statActiveSub.textContent = "活跃项目 " + activeProjects + " / " + repos.length + " · 潜在重叠 " + overlaps;
 
     var items = (state.activity || []).slice().sort(function (a, b) { return b.cursor - a.cursor; }).slice(0, 14);
     clear(overviewRefs.activityList);

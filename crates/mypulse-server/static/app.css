@@ -14,14 +14,13 @@ html, body {
 }
 
 body {
-  font-family: var(--font-ui);
-  font-size: var(--fs-13);
+  font-family: var(--ui-font);
+  font-size: calc(11px * var(--ui-text-scale, 1)); /* Token Monitor styles.css:208 */
+  line-height: 1.45;
   color: var(--text);
-  background:
-    radial-gradient(1100px 500px at 85% -10%, rgba(var(--accent-rgb), 0.05), transparent 60%),
-    radial-gradient(900px 480px at -10% 110%, rgba(var(--blue-rgb), 0.045), transparent 55%),
-    rgb(var(--glass-rgb));
+  background: var(--glass);
   -webkit-font-smoothing: antialiased;
+  font-variant-numeric: tabular-nums;
   overflow: hidden;
 }
 
@@ -29,10 +28,13 @@ body {
 
 ::-webkit-scrollbar { width: 8px; height: 8px; }
 ::-webkit-scrollbar-thumb {
-  background: rgba(var(--overlay-rgb), 0.14);
-  border-radius: var(--r-pill);
+  border: 2px solid transparent;
+  border-radius: 999px;
+  background-color: rgba(var(--overlay-rgb), 0.24);
+  background-clip: content-box;
 }
-::-webkit-scrollbar-thumb:hover { background: rgba(var(--overlay-rgb), 0.22); }
+::-webkit-scrollbar-thumb:hover { background-color: rgba(var(--overlay-rgb), 0.36); }
+::-webkit-scrollbar-thumb:active { background-color: rgba(var(--overlay-rgb), 0.48); }
 ::-webkit-scrollbar-track { background: transparent; }
 
 button {
@@ -67,7 +69,7 @@ button:focus-visible, a:focus-visible, input:focus-visible, select:focus-visible
   flex-direction: column;
   border-right: 1px solid var(--line);
   background: rgba(var(--overlay-rgb), var(--sidebar-tint));
-  padding: var(--sp-6) 0 var(--sp-5);
+  padding: var(--sp-5) 0 var(--sp-5);
   overflow: hidden;
   min-width: 0;
 }
@@ -101,16 +103,16 @@ button:focus-visible, a:focus-visible, input:focus-visible, select:focus-visible
   padding: 7px var(--sp-4);
   border-radius: var(--r-sm);
   color: var(--text-2);
-  font-size: var(--fs-13);
+  font-size: calc(11.5px * var(--ui-text-scale, 1));
+  font-weight: 500;
   width: 100%;
   text-align: left;
   transition: background var(--dur-1) var(--ease), color var(--dur-1) var(--ease);
 }
-.nav-item:hover { background: var(--hover-bg); color: var(--text); }
+.nav-item:hover { background: rgba(var(--overlay-rgb), 0.06); color: var(--text); }
 .nav-item.active {
-  background: var(--accent-soft);
-  color: var(--accent);
-  font-weight: 500;
+  background: rgba(var(--overlay-rgb), 0.07);
+  color: var(--text);
 }
 .nav-icon { width: 16px; height: 16px; flex: none; opacity: 0.85; }
 .nav-count {
@@ -215,14 +217,16 @@ button:focus-visible, a:focus-visible, input:focus-visible, select:focus-visible
 .card-head {
   display: flex;
   align-items: center;
-  gap: var(--sp-4);
-  margin: calc(-1 * var(--card-pad-y)) calc(-1 * var(--card-pad-x)) var(--sp-5);
-  padding: var(--sp-4) var(--card-pad-x);
-  border-bottom: 1px solid var(--row-divider);
+  justify-content: space-between;
+  gap: 10px;
+  margin-bottom: 11px; /* .dash-section-head */
 }
 .card-head h2 {
   margin: 0;
-  font-size: var(--fs-12);
+  font-size: calc(12px * var(--ui-text-scale, 1));
+  font-weight: 600;
+  letter-spacing: 0.02em;
+  opacity: 0.92;
   font-weight: 600;
   letter-spacing: 0.04em;
   text-transform: uppercase;
@@ -231,30 +235,68 @@ button:focus-visible, a:focus-visible, input:focus-visible, select:focus-visible
 .card-grid { display: grid; gap: var(--card-gap); }
 
 /* KPI row */
-.kpi-row {
+.overview-stats {
   display: grid;
-  grid-template-columns: repeat(auto-fit, minmax(150px, 1fr));
-  gap: var(--card-gap);
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  padding: 13px 0; /* .dash-cards */
+  border-radius: var(--dash-card-radius);
+  border: 1px solid var(--dash-card-border);
+  background: var(--dash-card-bg);
+  box-shadow: var(--dash-card-shadow);
   margin-bottom: var(--card-gap);
 }
-.kpi { padding: var(--sp-5) var(--sp-6); }
-.kpi-label {
-  font-size: var(--fs-10);
-  letter-spacing: 0.05em;
-  text-transform: uppercase;
-  color: var(--muted);
-  margin-bottom: var(--sp-2);
+.stat-card {
+  position: relative;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  text-align: center;
+  gap: 5px; /* .dash-card */
+  padding: 2px clamp(8px, 1vw, 14px);
 }
-.kpi-value {
-  font-family: var(--font-display);
-  font-size: var(--fs-28);
+.stat-card + .stat-card::after {
+  content: '';
+  position: absolute;
+  left: 0;
+  top: 50%;
+  transform: translateY(-50%);
+  width: 1px;
+  height: 28px;
+  background: rgba(var(--line-rgb), 0.075);
+}
+.stat-label {
+  font-size: calc(10.5px * var(--ui-text-scale, 1)); /* .dash-card-k */
   font-weight: 500;
-  line-height: 1.1;
+  color: var(--readable-muted, var(--muted));
+  letter-spacing: 0.01em;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  max-width: 100%;
+}
+.stat-value {
+  display: flex;
+  align-items: baseline;
+  justify-content: center;
+  gap: 4px;
+  min-width: 0;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.stat-value-main {
+  font-family: var(--display-font);
+  font-size: calc(17px * var(--ui-text-scale, 1)); /* .dash-card-v */
+  font-weight: 650;
+  line-height: 1.15;
   color: var(--number);
   font-variant-numeric: tabular-nums;
 }
-.kpi-value .kpi-total { font-size: var(--fs-13); color: var(--faint); font-weight: 400; }
-.kpi-sub { font-size: var(--fs-11); color: var(--faint); margin-top: var(--sp-2); }
+.stat-value-total { font-size: calc(10.5px * var(--ui-text-scale, 1)); color: var(--readable-muted, var(--muted)); font-weight: 500; }
+.stat-sub-row { min-width: 0; }
+.stat-sub { font-size: 11px; color: var(--readable-muted, var(--muted)); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; display: block; }
 
 /* ---------------------------------------------------------------- overview */
 .overview-grid {
@@ -298,135 +340,522 @@ button:focus-visible, a:focus-visible, input:focus-visible, select:focus-visible
   max-width: 150px;
 }
 
-.fg-root { display: flex; flex-direction: column; gap: var(--sp-2); height: 520px; position: relative; }
-.fg-viewport {
+/* BEGIN shared live-flow (synced by scripts/sync_live_flow.py) */
+/* MyPulse Live Activity Flow — shared styles (Web + Tauri desktop).
+ * Synced from shared/live-flow/flow-graph.css via scripts/sync_live_flow.py.
+ *
+ * Direct source reference (Token Monitor, MIT):
+ *   src/electron/renderer/dashboard/dashboard.css
+ *     .dash-topo-wrap / .dash-topo-canvas / .dash-topo-col-* (1044-1193)
+ *     .topo-node / .is-active / .is-selected / hover / focus (1208-1400)
+ *     .topo-sweep-border / .topo-sweep-sheen / .topo-workspace-border (1235-1371)
+ *     .topo-node-top / -title / -val / -sub (1564-1611)
+ *     .topo-port + role keyframes topoPort* (1804-1850, 1918-2019)
+ *     .topo-edge / .topo-edge-base / focus rail overrides (1852-1881)
+ *     keyframes topoSweep* / topoWorkspaceSweep (1883-1916)
+ *   src/electron/renderer/styles.css (:root tokens, native-liquid-glass, scrollbars)
+ *
+ * MyPulse adaptations (business structure only, same rendering mechanisms):
+ *   - Four columns (member -> device -> repository -> session), mapped 1:1 onto
+ *     Token Monitor's four-stage chain timing: device -> hub -> endpoint -> subagent
+ *     (hop delays 0.16 / 0.62 / 1.08 of --topo-dur = 2.9s; arrival = delay + 0.22).
+ *   - One shared port per node side (exact Token Monitor model), member identity
+ *     colour from Token Monitor fallbackModelColors instead of vendor tool colours.
+ *   - Non-hover cards never reduce whole-card opacity (offline/paused/stale included).
+ */
+
+.fg-root {
+  --fg-overlay-rgb: var(--overlay-rgb);
+  --fg-line-rgb: var(--line-rgb);
+  --fg-text: var(--text);
+  --fg-muted: var(--readable-muted, var(--muted));
+  --fg-faint: var(--faint, var(--muted));
+  --fg-card-border: var(--dash-card-border);
+  --fg-rail-op: 0.17;        /* .topo-edge-base stroke-opacity */
+  --fg-rail-op-active: 0.22; /* .topo-edge.is-active .topo-edge-base */
+  --fg-font-mono: var(--mono-font);
+  --topo-dur: 2.9s;
+  display: flex;
+  flex-direction: column;
+  height: 520px;
   position: relative;
-  flex: 1;
-  overflow: hidden;
-  border-radius: var(--r-md);
-  background: var(--surface-sunken);
-  border: 1px solid var(--line-soft);
-  cursor: grab;
-  touch-action: none;
+  font-family: var(--ui-font);
+  font-size: 11px;
+  color: var(--fg-text);
+  -webkit-font-smoothing: antialiased;
 }
-.fg-viewport:active { cursor: grabbing; }
 
-.fg-stage { position: absolute; top: 0; left: 0; transform-origin: 0 0; will-change: transform; }
+/* Transparent glass stage — no column backgrounds, dividers or scrims. */
+.fg-stage {
+  position: relative;
+  flex: 1 1 auto;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  --topo-dur: 2.9s;
+}
+.fg-scroll {
+  position: relative;
+  flex: 1 1 auto;
+  min-height: 0;
+  overflow-y: auto;
+  overflow-x: hidden;
+  background: transparent;
+  border: none;
+  scrollbar-width: thin;
+  overscroll-behavior: contain;
+}
+.fg-scroll::-webkit-scrollbar { width: 8px; }
+.fg-scroll::-webkit-scrollbar-track { background: transparent; }
+.fg-scroll::-webkit-scrollbar-thumb {
+  border: 2px solid transparent;
+  border-radius: 999px;
+  background-color: rgba(var(--fg-overlay-rgb), 0.24);
+  background-clip: content-box;
+}
+.fg-scroll::-webkit-scrollbar-thumb:hover { background-color: rgba(var(--fg-overlay-rgb), 0.36); }
+.fg-scroll::-webkit-scrollbar-thumb:active { background-color: rgba(var(--fg-overlay-rgb), 0.48); }
 
-.fg-colhead {
-  position: absolute;
-  top: 10px;
-  font-size: var(--fs-10);
+/* Position context shared by SVG rails, waveguide canvas and the card grid
+   (equivalent to Token Monitor's .dash-topo-canvas containing .dash-topo-links). */
+.fg-space { position: relative; width: 100%; min-height: 100%; }
+.fg-grid {
+  position: relative;
+  z-index: 2;
+  display: grid;
+  grid-template-columns: minmax(0, 0.95fr) minmax(0, 0.98fr) minmax(0, 1.08fr) minmax(0, 1.18fr);
+  column-gap: clamp(32px, 4.2vw, 60px);
+  padding: 4px 2px 2px;
+  box-sizing: border-box;
+  width: 100%;
+  align-items: stretch;
+}
+
+/* Column centering: exact .dash-topo-col-head margin-top:auto / list margin-bottom:auto. */
+.fg-col { position: relative; z-index: 2; display: flex; flex-direction: column; min-width: 0; background: transparent; }
+.fg-col-block { display: flex; flex-direction: column; width: 100%; margin: auto 0; }
+.fg-col-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px;
+  padding: 0 3px 6px;
+  font-size: calc(9.5px * var(--ui-text-scale, 1));
+  font-weight: 600;
   letter-spacing: 0.08em;
   text-transform: uppercase;
-  color: var(--faint);
-  text-align: center;
+  color: var(--fg-muted);
+  opacity: 0.72;
+  background: transparent;
   user-select: none;
 }
+.fg-col-n { font-family: var(--fg-font-mono); font-weight: 500; letter-spacing: 0; color: var(--fg-faint); }
+.fg-col-list { display: flex; flex-direction: column; row-gap: 6px; position: relative; min-height: 0; padding: 6px 0; }
 
-.fg-edges, .fg-beams { position: absolute; top: 0; left: 0; overflow: visible; }
-.fg-beams { pointer-events: none; }
-.fg-nodes { position: absolute; top: 0; left: 0; }
-
-.fg-edge { stroke: var(--line-strong); stroke-width: 1.4; transition: opacity var(--dur-2) var(--ease); }
-.fg-edge-active { stroke: rgba(var(--blue-rgb), 0.34); }
-.fg-edge-stale { stroke-dasharray: 3 4; stroke: var(--line); }
-.fg-edge-agg { stroke-dasharray: 2 3; }
-.fg-edge-dim { opacity: 0.12; }
-.fg-edge-trace { stroke: rgba(var(--accent-rgb), 0.6); stroke-width: 1.8; }
-
-.fg-node {
+/* Token Monitor .dash-topo-links, .dash-topo-beams: identical box, stacking and pointer behaviour. */
+.fg-edges, .fg-beams {
   position: absolute;
-  top: 0; left: 0;
-  width: 212px;
-  height: 46px;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  pointer-events: none;
+  overflow: hidden;
+  z-index: 1;
+}
+/* Waveguide canvas sits above static SVG rails (same z-index 1, later in DOM) and below cards. */
+.fg-beams { z-index: 1; }
+
+/* Token Monitor .topo-edge — group opacity is used only for focus dimming. */
+.fg-link { transition: opacity 180ms ease; }
+
+/* Token Monitor .topo-edge-base: width comes from the SVG stroke-width attribute
+   (1.15 + share * 0.85), so CSS here intentionally omits stroke-width. */
+.fg-rail {
+  fill: none;
+  stroke-linecap: round;
+  stroke-opacity: var(--fg-rail-op);
+  transition: stroke-opacity 180ms ease, stroke-width 180ms ease;
+}
+.fg-rail.is-agg { stroke-opacity: 0.14; stroke-dasharray: 3 3; }
+.fg-rail.is-active { stroke-opacity: var(--fg-rail-op-active); }
+.fg-rail.is-agg.is-active { stroke-opacity: var(--fg-rail-op-active); stroke-dasharray: 3 3; }
+
+/* Node-level shared ports — verbatim Token Monitor .topo-port geometry & colors. */
+.fg-port {
+  position: absolute;
+  top: 50%;
+  width: 5.5px;
+  height: 5.5px;
+  border-radius: 50%;
+  transform: translateY(-50%) scale(1);
+  border: 1px solid light-dark(rgba(var(--line-rgb), 0.28), rgba(255, 255, 255, 0.26));
+  background: light-dark(rgba(var(--line-rgb), 0.14), rgba(255, 255, 255, 0.14));
+  pointer-events: none;
+  z-index: 3;
+  transition: background-color 180ms ease, border-color 180ms ease;
+}
+.fg-port-in { left: -3px; }
+.fg-port-out { right: -3px; }
+.fg-node:hover .fg-port:not(.is-live),
+.fg-node[data-related="1"] .fg-port:not(.is-live) {
+  border-color: light-dark(rgba(var(--line-rgb), 0.48), rgba(255, 255, 255, 0.48));
+  background: light-dark(rgba(var(--line-rgb), 0.28), rgba(255, 255, 255, 0.3));
+}
+.fg-port.is-live {
+  border-color: var(--node-accent, var(--success, #34d399));
+  background: var(--node-accent, var(--success, #34d399));
+  animation: fgPortPulse var(--topo-dur, 2.9s) ease-in-out var(--topo-phase-offset, 0s) infinite both;
+}
+/* Role-mapped port flashes: each peak coincides with its hop's arrival or departure.
+ *   member out:  depart hop 1 at 0.16        -> topoPortEmit     (16%)
+ *   device in:   arrive hop 1 at 0.16+0.22   -> topoPortHubIn    (38%)
+ *   device out:  depart hop 2 at 0.62        -> topoPortHubOut   (62%)
+ *   repo in:     arrive hop 2 at 0.62+0.22   -> topoPortArrive   (84%)
+ *   repo out:    depart hop 3 at 1.08 (8%)   -> topoPortBranchOut(8%)
+ *   session in:  arrive hop 3 at 1.30 (30%)  -> topoPortBranchIn (30%)
+ */
+.fg-node.fg-member .fg-port-out.is-live { animation-name: fgPortEmit; }
+.fg-node.fg-device .fg-port-in.is-live { animation-name: fgPortHubIn; }
+.fg-node.fg-device .fg-port-out.is-live { animation-name: fgPortHubOut; }
+.fg-node.fg-repository .fg-port-in.is-live { animation-name: fgPortArrive; }
+.fg-node.fg-repository .fg-port-out.is-live { animation-name: fgPortBranchOut; }
+.fg-node.fg-session .fg-port-in.is-live { animation-name: fgPortBranchIn; }
+.fg-node.fg-fold .fg-port { display: none; }
+
+@keyframes fgPortEmit {
+  0%, 9%, 25%, 100% {
+    transform: translateY(-50%) scale(1);
+    background: var(--node-accent, var(--success, #34d399));
+    box-shadow: 0 0 3px 0 color-mix(in srgb, var(--node-accent, var(--success, #34d399)) 28%, transparent);
+  }
+  16% {
+    transform: translateY(-50%) scale(1.36);
+    background: color-mix(in srgb, var(--node-accent, var(--success, #34d399)) 36%, #ffffff 64%);
+    box-shadow:
+      0 0 0 2px color-mix(in srgb, var(--node-accent, var(--success, #34d399)) 26%, transparent),
+      0 0 10px 1px color-mix(in srgb, var(--node-accent, var(--success, #34d399)) 76%, transparent);
+  }
+}
+
+@keyframes fgPortHubIn {
+  0%, 33%, 46%, 100% {
+    transform: translateY(-50%) scale(1);
+    background: var(--node-accent, var(--success, #34d399));
+    box-shadow: 0 0 3px 0 color-mix(in srgb, var(--node-accent, var(--success, #34d399)) 28%, transparent);
+  }
+  38% {
+    transform: translateY(-50%) scale(1.36);
+    background: color-mix(in srgb, var(--node-accent, var(--success, #34d399)) 36%, #ffffff 64%);
+    box-shadow:
+      0 0 0 2px color-mix(in srgb, var(--node-accent, var(--success, #34d399)) 26%, transparent),
+      0 0 10px 1px color-mix(in srgb, var(--node-accent, var(--success, #34d399)) 76%, transparent);
+  }
+}
+
+@keyframes fgPortHubOut {
+  0%, 56%, 70%, 100% {
+    transform: translateY(-50%) scale(1);
+    background: var(--node-accent, var(--success, #34d399));
+    box-shadow: 0 0 3px 0 color-mix(in srgb, var(--node-accent, var(--success, #34d399)) 28%, transparent);
+  }
+  62% {
+    transform: translateY(-50%) scale(1.36);
+    background: color-mix(in srgb, var(--node-accent, var(--success, #34d399)) 36%, #ffffff 64%);
+    box-shadow:
+      0 0 0 2px color-mix(in srgb, var(--node-accent, var(--success, #34d399)) 26%, transparent),
+      0 0 10px 1px color-mix(in srgb, var(--node-accent, var(--success, #34d399)) 76%, transparent);
+  }
+}
+
+@keyframes fgPortArrive {
+  0%, 79%, 92%, 100% {
+    transform: translateY(-50%) scale(1);
+    background: var(--node-accent, var(--success, #34d399));
+    box-shadow: 0 0 3px 0 color-mix(in srgb, var(--node-accent, var(--success, #34d399)) 28%, transparent);
+  }
+  84% {
+    transform: translateY(-50%) scale(1.36);
+    background: color-mix(in srgb, var(--node-accent, var(--success, #34d399)) 36%, #ffffff 64%);
+    box-shadow:
+      0 0 0 2px color-mix(in srgb, var(--node-accent, var(--success, #34d399)) 26%, transparent),
+      0 0 10px 1px color-mix(in srgb, var(--node-accent, var(--success, #34d399)) 76%, transparent);
+  }
+}
+
+@keyframes fgPortBranchOut {
+  0%, 2%, 16%, 100% {
+    transform: translateY(-50%) scale(1);
+    background: var(--node-accent, var(--success, #34d399));
+    box-shadow: 0 0 3px 0 color-mix(in srgb, var(--node-accent, var(--success, #34d399)) 28%, transparent);
+  }
+  8% {
+    transform: translateY(-50%) scale(1.36);
+    background: color-mix(in srgb, var(--node-accent, var(--success, #34d399)) 36%, #ffffff 64%);
+    box-shadow:
+      0 0 0 2px color-mix(in srgb, var(--node-accent, var(--success, #34d399)) 26%, transparent),
+      0 0 10px 1px color-mix(in srgb, var(--node-accent, var(--success, #34d399)) 76%, transparent);
+  }
+}
+
+@keyframes fgPortBranchIn {
+  0%, 25%, 38%, 100% {
+    transform: translateY(-50%) scale(1);
+    background: var(--node-accent, var(--success, #34d399));
+    box-shadow: 0 0 3px 0 color-mix(in srgb, var(--node-accent, var(--success, #34d399)) 28%, transparent);
+  }
+  30% {
+    transform: translateY(-50%) scale(1.36);
+    background: color-mix(in srgb, var(--node-accent, var(--success, #34d399)) 36%, #ffffff 64%);
+    box-shadow:
+      0 0 0 2px color-mix(in srgb, var(--node-accent, var(--success, #34d399)) 26%, transparent),
+      0 0 10px 1px color-mix(in srgb, var(--node-accent, var(--success, #34d399)) 76%, transparent);
+  }
+}
+
+@keyframes fgPortPulse {
+  0%, 100% {
+    transform: translateY(-50%) scale(1);
+    background: var(--node-accent, var(--success, #34d399));
+    box-shadow: 0 0 3px 0 color-mix(in srgb, var(--node-accent, var(--success, #34d399)) 28%, transparent);
+  }
+  50% {
+    transform: translateY(-50%) scale(1.22);
+    background: color-mix(in srgb, var(--node-accent, var(--success, #34d399)) 42%, #ffffff 58%);
+    box-shadow: 0 0 8px 0 color-mix(in srgb, var(--node-accent, var(--success, #34d399)) 68%, transparent);
+  }
+}
+
+/* Node cards — Token Monitor hairline, radius, motion; single-row business layout kept. */
+.fg-node {
+  --topo-phase-offset: 0s;
+  position: relative;
+  flex: none;
+  width: 100%;
+  min-height: 40px;
+  box-sizing: border-box;
+  padding: 6px 11px;
+  border-radius: 10px;
+  border: 1px solid var(--fg-card-border);
+  background: transparent;
+  box-shadow: none;
   display: flex;
   align-items: center;
-  gap: var(--sp-3);
-  padding: 0 var(--sp-4);
-  background: var(--card-bg-elevated);
-  border: 1px solid var(--card-border);
-  border-radius: var(--r-sm);
   cursor: pointer;
   user-select: none;
-  transition: border-color var(--dur-1) var(--ease), background var(--dur-1) var(--ease);
+  transition:
+    transform 170ms cubic-bezier(0.22, 1, 0.36, 1),
+    border-color 170ms ease,
+    background-color 170ms ease,
+    box-shadow 170ms ease,
+    opacity 180ms ease;
 }
-.fg-node:hover, .fg-node.fg-hover { border-color: var(--line-strong); background: var(--hover-bg); }
-.fg-node.fg-selected { border-color: rgba(var(--accent-rgb), 0.65); background: rgba(var(--accent-rgb), 0.07); }
-.fg-node.fg-group { border-style: dashed; color: var(--muted); }
-.fg-node.fg-group .fg-main { text-align: center; }
+.fg-node > .fg-line1 { position: relative; z-index: 1; }
+.fg-node:hover,
+.fg-node[data-related="1"] {
+  border-color: rgba(var(--line-rgb), 0.22);
+  background: rgba(var(--overlay-rgb), 0.042);
+  box-shadow: none;
+}
+.fg-node.is-active {
+  border-color: color-mix(in srgb, var(--node-accent, var(--success, #34d399)) 34%, rgba(var(--line-rgb), 0.1));
+  box-shadow:
+    0 0 0 1px color-mix(in srgb, var(--node-accent, var(--success, #34d399)) 14%, transparent),
+    0 0 22px -13px color-mix(in srgb, var(--node-accent, var(--success, #34d399)) 44%, transparent);
+}
+.fg-node.fg-selected {
+  border-color: rgba(var(--accent-rgb), 0.58);
+  background: linear-gradient(180deg, rgba(var(--accent-rgb), 0.12), rgba(var(--accent-rgb), 0.04));
+}
+.fg-node:focus-visible { outline: 2px solid rgba(var(--accent-rgb), 0.58); outline-offset: 1px; }
 
-.fg-dot { width: 8px; height: 8px; border-radius: var(--r-pill); flex: none; background: var(--status-offline); }
-.fg-node.fg-member .fg-dot { background: var(--violet); }
-.fg-node.fg-device .fg-dot { background: var(--blue); }
-.fg-node.fg-repository .fg-dot { background: var(--accent); }
-.fg-node.fg-session .fg-dot { background: var(--orange); }
+.fg-node.fg-fold { border-color: rgba(var(--line-rgb), 0.16); background: rgba(var(--overlay-rgb), 0.02); }
+.fg-node.fg-fold.is-active { border-color: color-mix(in srgb, var(--node-accent, var(--success)) 30%, rgba(var(--line-rgb), 0.12)); }
+.fg-node.fg-fold .fg-line1 { justify-content: center; }
+.fg-node.fg-fold .fg-title { color: var(--fg-muted); font-weight: 500; }
 
-.fg-status-working .fg-dot { background: var(--status-online); box-shadow: 0 0 0 3px rgba(127, 231, 196, 0.14); }
-.fg-status-active .fg-dot { background: var(--status-online); }
-.fg-status-idle .fg-dot { background: var(--status-idle); }
-.fg-status-blocked .fg-dot { background: var(--red); }
-.fg-status-stopped .fg-dot, .fg-status-offline .fg-dot,
-.fg-status-stale .fg-dot, .fg-status-completed .fg-dot { background: var(--status-offline); }
-.fg-status-unknown .fg-dot { background: var(--status-idle); }
+/* Offline / stopped / stale never dim the whole card or its title: only hairline. */
+.fg-node.fg-status-offline, .fg-node.fg-status-stopped { border-color: rgba(var(--line-rgb), 0.045); }
+.fg-node.is-active.fg-status-offline, .fg-node.is-active.fg-status-stopped { border-color: rgba(var(--line-rgb), 0.045); }
 
-.fg-node.fg-conf-stale { opacity: 0.62; }
-.fg-node.fg-conf-inferred { border-style: dashed; }
+/* Running-state sweep layers — verbatim Token Monitor geometry, masks & gradients. */
+.fg-sweep-border,
+.fg-workspace-border {
+  position: absolute;
+  inset: -1px;
+  padding: 1px;
+  border-radius: inherit;
+  pointer-events: none;
+  z-index: 2;
+  -webkit-mask: linear-gradient(#000 0 0) content-box, linear-gradient(#000 0 0);
+  -webkit-mask-composite: xor;
+  mask: linear-gradient(#000 0 0) content-box, linear-gradient(#000 0 0);
+  mask-composite: exclude;
+  overflow: hidden;
+}
+.fg-sweep-sheen {
+  position: absolute;
+  inset: 0;
+  border-radius: inherit;
+  pointer-events: none;
+  z-index: 0;
+  overflow: hidden;
+}
+.fg-sweep-gradient {
+  position: absolute;
+  inset: 0 auto 0 0;
+  width: 280%;
+  opacity: 0;
+  animation-duration: var(--topo-dur, 2.9s);
+  animation-timing-function: cubic-bezier(0.35, 0.05, 0.25, 1);
+  animation-delay: var(--topo-phase-offset, 0s);
+  animation-iteration-count: infinite;
+  animation-fill-mode: both;
+}
+.fg-sweep-border > .fg-sweep-gradient {
+  --sweep-peak: 1;
+  background-image: linear-gradient(
+    95deg,
+    transparent 0%,
+    transparent 34%,
+    color-mix(in srgb, var(--node-accent, var(--success, #34d399)) 55%, transparent) 44%,
+    color-mix(in srgb, var(--node-accent, var(--success, #34d399)) 70%, #ffffff 30%) 50%,
+    color-mix(in srgb, var(--node-accent, var(--success, #34d399)) 55%, transparent) 56%,
+    transparent 66%,
+    transparent 100%
+  );
+}
+.fg-sweep-sheen > .fg-sweep-gradient {
+  --sweep-peak: 0.85;
+  background-image: linear-gradient(
+    105deg,
+    transparent 0%,
+    transparent 38%,
+    color-mix(in srgb, var(--node-accent, var(--success, #34d399)) 10%, rgba(255, 255, 255, 0.04)) 50%,
+    transparent 62%,
+    transparent 100%
+  );
+}
+.fg-node.fg-device .fg-sweep-sheen > .fg-sweep-gradient { --sweep-peak: 0.9; }
 
-.fg-main { min-width: 0; flex: 1; }
-.fg-label {
-  font-size: var(--fs-12);
-  font-weight: 500;
+/* Column -> sweep role: member=emit, device=pass(hub), repository=arrive, session=branch. */
+.fg-node.fg-member .fg-sweep-gradient { animation-name: fgSweepEmit; }
+.fg-node.fg-device .fg-sweep-gradient { animation-name: fgSweepPass; }
+.fg-node.fg-repository .fg-sweep-gradient { animation-name: fgSweepArrive; }
+.fg-node.fg-session .fg-sweep-gradient { animation-name: fgSweepBranch; }
+
+/* Shared repository with multiple executing member colours -> Token Monitor has-tool-gradient. */
+.fg-node.has-tool-gradient { border-color: transparent; box-shadow: none; }
+.fg-workspace-border { background-image: var(--workspace-gradient); }
+.fg-workspace-border::after {
+  content: '';
+  position: absolute;
+  inset: 0;
+  --workspace-sweep-opacity: 1;
+  filter: brightness(1.75) saturate(1.28);
+}
+.fg-node.has-tool-gradient::after {
+  content: '';
+  position: absolute;
+  inset: 0;
+  border-radius: inherit;
+  pointer-events: none;
+  z-index: 0;
+  --workspace-sweep-opacity: 0.22;
+}
+.fg-workspace-border::after,
+.fg-node.has-tool-gradient::after {
+  background-image: var(--workspace-gradient);
+  background-size: 100% 100%;
+  mask-image: linear-gradient(95deg, transparent 28%, #000 50%, transparent 72%);
+  -webkit-mask-image: linear-gradient(95deg, transparent 28%, #000 50%, transparent 72%);
+  mask-size: 280% 100%;
+  -webkit-mask-size: 280% 100%;
+  mask-repeat: no-repeat;
+  -webkit-mask-repeat: no-repeat;
+  animation: fgWorkspaceSweep var(--topo-dur, 2.9s) cubic-bezier(0.35, 0.05, 0.25, 1) var(--topo-phase-offset, 0s) infinite both;
+}
+
+@keyframes fgSweepEmit {
+  0% { transform: translateX(calc(-55% * 9 / 14)); opacity: 0; }
+  5% { opacity: var(--sweep-peak); }
+  15% { transform: translateX(calc(-18% * 9 / 14)); opacity: var(--sweep-peak); }
+  21%, 100% { transform: translateX(0%); opacity: 0; }
+}
+
+@keyframes fgSweepPass {
+  0%, 38% { transform: translateX(calc(-92% * 9 / 14)); opacity: 0; }
+  43% { transform: translateX(calc(-74% * 9 / 14)); opacity: var(--sweep-peak); }
+  58% { transform: translateX(calc(-24% * 9 / 14)); opacity: var(--sweep-peak); }
+  62%, 100% { transform: translateX(calc(-4% * 9 / 14)); opacity: 0; }
+}
+
+@keyframes fgSweepArrive {
+  0%, 84% { transform: translateX(calc(-92% * 9 / 14)); opacity: 0; }
+  88% { transform: translateX(calc(-74% * 9 / 14)); opacity: var(--sweep-peak); }
+  96% { transform: translateX(calc(-24% * 9 / 14)); opacity: var(--sweep-peak); }
+  100% { transform: translateX(calc(-4% * 9 / 14)); opacity: 0; }
+}
+
+@keyframes fgSweepBranch {
+  0%, 30% { transform: translateX(calc(-92% * 9 / 14)); opacity: 0; }
+  34% { transform: translateX(calc(-74% * 9 / 14)); opacity: var(--sweep-peak); }
+  44% { transform: translateX(calc(-24% * 9 / 14)); opacity: var(--sweep-peak); }
+  50%, 100% { transform: translateX(calc(-4% * 9 / 14)); opacity: 0; }
+}
+
+@keyframes fgWorkspaceSweep {
+  0%, 38% { mask-position: 92% 0; opacity: 0; }
+  43% { mask-position: 74% 0; opacity: var(--workspace-sweep-opacity, 0.22); }
+  58% { mask-position: 24% 0; opacity: var(--workspace-sweep-opacity, 0.22); }
+  62%, 100% { mask-position: 4% 0; opacity: 0; }
+}
+
+.fg-line1 { display: flex; align-items: center; gap: 6px; min-width: 0; width: 100%; }
+.fg-tool {
+  width: 14px;
+  height: 14px;
+  flex: none;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  color: var(--fg-muted);
+}
+.fg-kind-icon svg { width: 14px; height: 14px; display: block; }
+.fg-tool-img { width: 14px; height: 14px; border-radius: 3px; display: block; }
+.fg-tool-svg svg { width: 14px; height: 14px; display: block; }
+.fg-title {
+  flex: 1 1 auto;
+  min-width: 0;
+  font-size: calc(11.5px * var(--ui-text-scale, 1));
+  font-weight: 600;
+  line-height: 1.3;
+  letter-spacing: 0;
+  color: var(--text);
   white-space: nowrap;
   overflow: hidden;
   text-overflow: ellipsis;
 }
-.fg-sub {
-  font-size: var(--fs-10);
-  color: var(--muted);
-  white-space: nowrap;
-  overflow: hidden;
-  text-overflow: ellipsis;
-}
 
-.fg-badge {
-  font-family: var(--font-mono);
-  font-size: var(--fs-10);
-  color: var(--muted);
-  background: var(--control-bg);
-  border-radius: var(--r-pill);
-  padding: 1px 7px;
+.fg-num {
+  font-family: var(--fg-font-mono);
+  font-size: calc(11px * var(--ui-text-scale, 1));
+  font-weight: 600;
+  font-variant-numeric: tabular-nums;
+  color: var(--text);
+  opacity: 0.9;
   flex: none;
 }
+.fg-state { font-size: 10px; font-weight: 500; flex: none; white-space: nowrap; letter-spacing: 0.01em; }
+.fg-state.is-live { color: var(--success); }
+.fg-state.is-recent { color: var(--fg-muted); }
+.fg-state.is-blocked { color: var(--red); }
+.fg-state.is-muted { color: var(--fg-faint); }
 
-.fg-src { width: 14px; height: 14px; border-radius: var(--r-xs); flex: none; }
-.fg-src-claude-code { background: rgba(var(--violet-rgb), 0.75); }
-.fg-src-codex { background: rgba(244, 160, 115, 0.75); }
-.fg-src-session-cli { background: rgba(var(--blue-rgb), 0.55); }
-.fg-src-other { background: var(--control-bg); border: 1px solid var(--line); }
-
-.fg-controls {
-  position: absolute;
-  right: 14px;
-  top: 52px;
-  display: flex;
-  align-items: center;
-  gap: var(--sp-2);
-  background: var(--popover-bg);
-  border: 1px solid var(--line);
-  border-radius: var(--r-sm);
-  padding: 3px 6px;
-  box-shadow: var(--shadow-pop);
-  z-index: 5;
-}
-.fg-btn {
-  font-size: var(--fs-12);
-  color: var(--text-2);
-  padding: 2px 7px;
-  border-radius: var(--r-xs);
-}
-.fg-btn:hover { background: var(--hover-bg); color: var(--text); }
-.fg-zoom-label { font-family: var(--font-mono); font-size: var(--fs-10); color: var(--faint); min-width: 34px; text-align: center; }
+/* Lineage focus — exact Token Monitor .dash-topo-canvas[data-focus="true"] values. */
+.fg-stage[data-focus="true"] .fg-node:not([data-related="1"]) { opacity: 0.24; }
+.fg-stage[data-focus="true"] .fg-link:not([data-related="1"]) { opacity: 0.12; }
+.fg-stage[data-focus="true"] .fg-link[data-related="1"] .fg-rail { stroke-opacity: 0.86; stroke-width: 2.1px; }
 
 .fg-empty {
   position: absolute;
@@ -434,22 +863,89 @@ button:focus-visible, a:focus-visible, input:focus-visible, select:focus-visible
   display: flex;
   align-items: center;
   justify-content: center;
-  color: var(--muted);
-  font-size: var(--fs-12);
-  pointer-events: none; /* 纯提示层，不得拦截节点点击 */
-}
-/* 显式 display 规则会覆盖 UA 的 [hidden] 语义，必须成对恢复 */
-.fg-empty[hidden] { display: none; }
-.fg-hint {
-  position: absolute;
-  left: 14px;
-  bottom: 12px;
-  font-size: var(--fs-10);
-  color: var(--faint);
+  color: var(--fg-muted);
+  font-size: 11px;
   pointer-events: none;
 }
+.fg-empty[hidden] { display: none; }
 
-/* ---------------------------------------------------------------- tables */
+.fg-foot {
+  display: flex;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 10px;
+  font-size: 10px;
+  color: var(--fg-faint);
+  padding: 0 2px;
+  min-height: 18px;
+}
+.fg-foot-right { display: flex; align-items: center; gap: 10px; }
+.fg-linkbtn {
+  font-size: 10px;
+  color: var(--fg-muted);
+  background: rgba(var(--overlay-rgb), var(--control-alpha));
+  border: 1px solid var(--line);
+  border-radius: 6px;
+  padding: 1px 8px;
+  cursor: pointer;
+}
+.fg-linkbtn:hover { color: var(--text); background: rgba(var(--overlay-rgb), 0.09); }
+.fg-linkbtn[hidden] { display: none; }
+
+/* Floating glass tooltip — Token Monitor .dash-tooltip:has(.tt-flow) + base glass box. */
+.fg-tooltip {
+  position: fixed;
+  top: 0;
+  left: 0;
+  z-index: 9999;
+  pointer-events: none;
+  min-width: 120px;
+  max-width: min(288px, calc(100vw - 16px));
+  padding: 11px 13px;
+  border-radius: 13px;
+  border: 1px solid rgba(var(--line-rgb), 0.18);
+  background:
+    linear-gradient(180deg, rgba(var(--overlay-rgb), 0.08), rgba(var(--overlay-rgb), 0.025)),
+    rgba(var(--glass-rgb), 0.97);
+  -webkit-backdrop-filter: blur(28px) saturate(125%);
+  backdrop-filter: blur(28px) saturate(125%);
+  box-shadow: 0 14px 34px rgba(0, 0, 0, 0.28), inset 0 1px 0 rgba(var(--overlay-rgb), 0.12);
+  color: var(--text);
+  font-family: var(--ui-font);
+  font-size: 11px;
+  font-weight: 450;
+  font-variant-numeric: tabular-nums;
+  animation: fgTipIn 150ms cubic-bezier(0.22, 1, 0.36, 1);
+}
+.fg-tooltip[hidden] { display: none; }
+@keyframes fgTipIn { from { opacity: 0; } to { opacity: 1; } }
+
+.fg-tt-head { display: flex; align-items: center; gap: 7px; font-size: 13px; font-weight: 600; line-height: 1.4; margin-bottom: 4px; }
+.fg-tt-head i { width: 7px; height: 7px; border-radius: 50%; flex: none; }
+.fg-tt-head span { overflow: hidden; text-overflow: ellipsis; display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; }
+.fg-tt-meta { font-size: 11px; color: var(--fg-muted); line-height: 1.4; margin-bottom: 6px; font-weight: 450; }
+.fg-tt-stats { display: flex; gap: 6px; margin-top: 4px; }
+.fg-tt-stats span { flex: 1; text-align: center; background: rgba(var(--overlay-rgb), 0.07); border-radius: 7px; padding: 4px 4px; font-size: 10px; color: var(--fg-muted); }
+.fg-tt-stats b { display: block; font-size: 13px; font-weight: 600; margin-bottom: 1px; color: var(--text); }
+.fg-tt-sec { font-size: 10px; color: var(--fg-muted); margin: 6px 0 4px; padding-top: 6px; border-top: 1px solid rgba(var(--line-rgb), 0.14); }
+.fg-tt-tags { display: flex; flex-wrap: wrap; gap: 4px; }
+.fg-tt-tags span { background: rgba(var(--overlay-rgb), 0.08); border-radius: 5px; padding: 1px 6px; font-size: 10px; }
+.fg-tt-tags em, .fg-tt-tags i { font-style: normal; color: var(--fg-muted); font-size: 10px; }
+.fg-tt-mems { display: flex; flex-direction: column; gap: 3px; font-size: 10.5px; }
+.fg-tt-mems span { display: flex; align-items: center; gap: 6px; }
+.fg-tt-mems i { width: 6px; height: 6px; border-radius: 50%; display: inline-block; }
+.fg-tt-kv { display: flex; justify-content: space-between; gap: 12px; font-size: 10.5px; padding: 1.5px 0; }
+.fg-tt-kv span { color: var(--fg-muted); flex: none; }
+.fg-tt-kv b { font-weight: 500; max-width: 175px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.fg-tt-usage { margin-top: 6px; padding-top: 6px; border-top: 1px solid rgba(var(--line-rgb), 0.14); font-size: 11px; }
+
+/* Explicit accessibility opt-out only; animations are enabled by default. */
+html[data-reduce-motion="on"] .fg-node,
+html[data-reduce-motion="on"] .fg-rail,
+html[data-reduce-motion="on"] .fg-port,
+html[data-reduce-motion="on"] .fg-link,
+html[data-reduce-motion="on"] .fg-tooltip { transition: none !important; }
+/* END shared live-flow */
 .table { width: 100%; border-collapse: collapse; font-size: var(--fs-12); }
 .table th {
   text-align: left;

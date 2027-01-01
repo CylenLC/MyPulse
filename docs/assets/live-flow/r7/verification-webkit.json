@@ -1,0 +1,342 @@
+{
+  "engine": "Tauri WKWebView (real app binary)",
+  "checks": {
+    "embedded_binary_assets_match_disk_and_shared": {
+      "js/flow-graph.js": {
+        "httpStatus": 200,
+        "embeddedBytes": 87577,
+        "diskBytes": 87577,
+        "byteIdentical": true,
+        "sha256": "d4dc3b2422a30875"
+      },
+      "css/tokens.css": {
+        "httpStatus": 200,
+        "embeddedBytes": 9199,
+        "diskBytes": 9199,
+        "byteIdentical": true,
+        "sha256": "8a2b75af1b460706"
+      },
+      "css/app.css": {
+        "httpStatus": 200,
+        "embeddedBytes": 79406,
+        "diskBytes": 79406,
+        "byteIdentical": true,
+        "sha256": "3695e3deacad7e02"
+      },
+      "vendor/topology-beams.js": {
+        "httpStatus": 200,
+        "embeddedBytes": 15515,
+        "diskBytes": 15515,
+        "byteIdentical": true,
+        "sha256": "ba5d9ba99cfb5566"
+      },
+      "js/app.js": {
+        "httpStatus": 200,
+        "embeddedBytes": 122276,
+        "diskBytes": 122276,
+        "byteIdentical": true,
+        "sha256": "29aa63103f1219fe"
+      },
+      "ok": true
+    },
+    "live_app_webkit_computed_styles_and_ctm_anchors": {
+      "theme": "dark",
+      "colorScheme": "dark",
+      "viewCount": 23,
+      "nonFoldOpacityAllOne": true,
+      "nonFoldTitleColors": [
+        "rgb(236, 235, 232)"
+      ],
+      "railOpacities": [
+        "0.17",
+        "0.22"
+      ],
+      "railWidths": [
+        "1.55px",
+        "1.6px",
+        "2px",
+        "1.52px",
+        "1.63px",
+        "1.64px",
+        "1.8px",
+        "1.58px",
+        "1.51px",
+        "1.35px",
+        "1.17px"
+      ],
+      "railProps": {
+        "stroke-linecap": "round",
+        "stroke-linejoin": "miter",
+        "vector-effect": "none",
+        "opacity": "1",
+        "fill": "none"
+      },
+      "portBox": {
+        "width": "5.5px",
+        "height": "5.5px",
+        "border-radius": "50%"
+      },
+      "sweepSample": {
+        "animation-name": "fgSweepEmit",
+        "animation-duration": "2.9s",
+        "animation-timing-function": "cubic-bezier(0.35, 0.05, 0.25, 1)"
+      },
+      "portAnimNames": [
+        "fgPortEmit",
+        "fgPortHubIn",
+        "fgPortHubOut",
+        "fgPortArrive",
+        "fgPortBranchOut",
+        "fgPortBranchIn"
+      ],
+      "maskComposite": {
+        "mask-composite": "exclude",
+        "-webkit-mask-composite": "xor",
+        "border-radius": "10px",
+        "inset": "-1px",
+        "padding": "1px"
+      },
+      "svgViewBox": "0 0 974 496",
+      "svgCTM": {
+        "a": 1,
+        "d": 1,
+        "b": 0,
+        "c": 0
+      },
+      "maxLivePortAnchorErrPx": 0.048,
+      "checkedEndpoints": 52,
+      "palette": [
+        "#6ab4f0",
+        "#5fbf8a",
+        "#a57df0",
+        "#d97bc4",
+        "#f0d66a",
+        "#f06a7b"
+      ],
+      "ok": true
+    },
+    "webkit_realtime_animations_and_beams_running": {
+      "maxFgRunningCssAnimations": 37,
+      "maxBeamPixelsSampled": 846,
+      "distinctSweepOpacitiesOverTime": 8,
+      "distinctPortTransformsOverTime": 8,
+      "sampleFrames": [
+        {
+          "t": 61513,
+          "fgRunningAnims": 23,
+          "beamSampledPixels": 846,
+          "sweepOpacities": [
+            "0",
+            "0",
+            "0",
+            "0",
+            "0",
+            "0",
+            "0",
+            "0",
+            "0",
+            "0"
+          ],
+          "portTransforms": [
+            "matrix(1.136562, 0, 0, 1.136562, 0, -2.75)",
+            "matrix(1.136562, 0, 0, 1.136562, 0, -2.75)",
+            "matrix(1, 0, 0, 1, 0, -2.75)",
+            "matrix(1, 0, 0, 1, 0, -2.75)",
+            "matrix(1, 0, 0, 1, 0, -2.75)",
+            "matrix(1, 0, 0, 1, 0, -2.75)",
+            "matrix(1, 0, 0, 1, 0, -2.75)",
+            "matrix(1, 0, 0, 1, 0, -2.75)"
+          ]
+        },
+        {
+          "t": 61813,
+          "fgRunningAnims": 23,
+          "beamSampledPixels": 507,
+          "sweepOpacities": [
+            "0",
+            "0",
+            "0",
+            "0",
+            "0",
+            "0",
+            "0",
+            "0",
+            "0.562232",
+            "0.477897"
+          ],
+          "portTransforms": [
+            "matrix(1, 0, 0, 1, 0, -2.75)",
+            "matrix(1, 0, 0, 1, 0, -2.75)",
+            "matrix(1, 0, 0, 1, 0, -2.75)",
+            "matrix(1, 0, 0, 1, 0, -2.75)",
+            "matrix(1, 0, 0, 1, 0, -2.75)",
+            "matrix(1, 0, 0, 1, 0, -2.75)",
+            "matrix(1, 0, 0, 1, 0, -2.75)",
+            "matrix(1, 0, 0, 1, 0, -2.75)"
+          ]
+        },
+        {
+          "t": 62271,
+          "fgRunningAnims": 23,
+          "beamSampledPixels": 0,
+          "sweepOpacities": [
+            "0",
+            "0",
+            "0",
+            "0",
+            "1",
+            "0.9",
+            "1",
+            "0.9",
+            "0.178145",
+            "0.151424"
+          ],
+          "portTransforms": [
+            "matrix(1, 0, 0, 1, 0, -2.75)",
+            "matrix(1, 0, 0, 1, 0, -2.75)",
+            "matrix(1, 0, 0, 1, 0, -2.75)",
+            "matrix(1, 0, 0, 1, 0, -2.75)",
+            "matrix(1, 0, 0, 1, 0, -2.75)",
+            "matrix(1, 0, 0, 1, 0, -2.75)",
+            "matrix(1, 0, 0, 1, 0, -2.75)",
+            "matrix(1, 0, 0, 1, 0, -2.75)"
+          ]
+        },
+        {
+          "t": 64892,
+          "fgRunningAnims": 37,
+          "beamSampledPixels": 479,
+          "sweepOpacities": [
+            "0",
+            "0",
+            "0",
+            "0",
+            "0",
+            "0",
+            "0",
+            "0",
+            "0",
+            "0"
+          ],
+          "portTransforms": [
+            "matrix(1, 0, 0, 1, 0, -2.75)",
+            "matrix(1, 0, 0, 1, 0, -2.75)",
+            "matrix(1, 0, 0, 1, 0, -2.75)",
+            "matrix(1.356665, 0, 0, 1.356665, 0, -2.75)",
+            "matrix(1, 0, 0, 1, 0, -2.75)",
+            "matrix(1.356665, 0, 0, 1.356665, 0, -2.75)",
+            "matrix(1, 0, 0, 1, 0, -2.75)",
+            "matrix(1.356665, 0, 0, 1.356665, 0, -2.75)"
+          ]
+        },
+        {
+          "t": 65354,
+          "fgRunningAnims": 37,
+          "beamSampledPixels": 0,
+          "sweepOpacities": [
+            "0",
+            "0",
+            "0",
+            "0",
+            "0",
+            "0",
+            "1",
+            "0.9",
+            "1",
+            "0.9"
+          ],
+          "portTransforms": [
+            "matrix(1, 0, 0, 1, 0, -2.75)",
+            "matrix(1, 0, 0, 1, 0, -2.75)",
+            "matrix(1, 0, 0, 1, 0, -2.75)",
+            "matrix(1, 0, 0, 1, 0, -2.75)",
+            "matrix(1, 0, 0, 1, 0, -2.75)",
+            "matrix(1, 0, 0, 1, 0, -2.75)",
+            "matrix(1, 0, 0, 1, 0, -2.75)",
+            "matrix(1, 0, 0, 1, 0, -2.75)"
+          ]
+        }
+      ],
+      "ok": true
+    },
+    "webkit_hover_highlight_and_leave_recovery": {
+      "during": {
+        "hoveredId": "member:mem_757559f83c3d",
+        "focus": "true",
+        "relW": [
+          "2.1px"
+        ],
+        "relOp": [
+          "0.86"
+        ],
+        "unrelGOp": [
+          "0.12"
+        ],
+        "unrelNOp": [
+          "0.24"
+        ],
+        "tipVisible": true
+      },
+      "after": {
+        "focus": null,
+        "allOpacityOne": true,
+        "noRail21": true,
+        "tipHidden": true
+      },
+      "ok": true
+    },
+    "webkit_deterministic_scenarios_in_real_engine": {
+      "singleExec": {
+        "activeIds": [
+          "device:d0_0",
+          "member:m1",
+          "repo:r1",
+          "session:s0"
+        ],
+        "livePorts": 6,
+        "activeRails": 3,
+        "repoSweep": "fgSweepArrive",
+        "sessionSweep": "fgSweepBranch"
+      },
+      "offline": {
+        "isActive": 0,
+        "livePorts": 0,
+        "beamPx": 0,
+        "allOpacityOne": true,
+        "titleColors": [
+          "rgb(236, 235, 232)"
+        ]
+      },
+      "partial": {
+        "r1Multi": true,
+        "badRunsForM1Count": 0,
+        "hoverRelW": [
+          "2.1px"
+        ],
+        "stateKinds": [
+          "executing",
+          "idle",
+          "offline",
+          "paused",
+          "recent",
+          "completed",
+          "blocked"
+        ]
+      },
+      "largeWebKit": {
+        "scrollTop": 180,
+        "scrollHeight": 1504,
+        "clientHeight": 496,
+        "maxNonFoldPortErrPx": 0.082
+      },
+      "ok": true
+    },
+    "webkit_cleanup_after_deterministic_tests": {
+      "mountsLeft": 0,
+      "tipHidden": true,
+      "overviewCards": 23,
+      "ok": true
+    }
+  },
+  "failures": []
+}

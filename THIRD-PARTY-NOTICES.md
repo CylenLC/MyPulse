@@ -5,16 +5,13 @@ its origin, the license, and the local path(s) where it is used.
 
 ## 1. Token Monitor — topology-beams.js
 
-The live activity flow graph's canvas pulse renderer is vendored verbatim from
-the open-source **Token Monitor** project (MIT):
-
-- **Source**: <https://github.com/Javis603/token-monitor>
+- **Source**: https://github.com/Javis603/token-monitor
   `src/electron/renderer/dashboard/topologyBeams.js` @ commit `35caa4f1`
-- **Local copies**:
-  - `crates/mypulse-server/static/vendor/topology-beams.js` (Web Dashboard, embedded into server binary via `include_str!`)
-  - `crates/mypulse-desktop/ui/vendor/topology-beams.js` (Tauri desktop client)
-- **Used by**: Web Dashboard and desktop live activity flow graphs (`flow-graph.js`)
-- **Modifications**: none — vendored verbatim with an attribution header prepended
+- **Canonical local copy**: `shared/live-flow/vendor/topology-beams.js`
+- **Synced local copies**: `crates/mypulse-server/static/vendor/topology-beams.js`,
+  `crates/mypulse-desktop/ui/vendor/topology-beams.js`
+- **Used by**: Web Dashboard and Tauri Desktop live activity flow graph (`flow-graph.js`), embedded into both binaries via `include_str!` / Tauri bundling
+- **Modifications**: none — vendored verbatim with an attribution header prepended (verified byte-identical body)
 - **License**: MIT License (full text below)
 
 ## 2. Token Monitor — design reference and adapted styles/logic
@@ -26,16 +23,18 @@ MyPulse's dashboard and desktop visual language are derived from the open-source
 - Reference commit: `35caa4f1ea4230c263fc13045da1cb2287f0adb0` (v0.117.0)
 - License: MIT
 
-Design tokens and interaction patterns in `crates/mypulse-server/static/tokens.css`
-and parts of `static/app.css`, as well as flow-graph styling and layout/port/bezier
-logic adapted into `crates/mypulse-server/static/js/flow-graph.js` and
-`crates/mypulse-desktop/ui/js/flow-graph.js`, are adapted from Token Monitor's
-MIT-licensed renderer under the same license above.
+Design tokens, running-state border sweep / sheen / port-flash keyframes, rail and
+port styles, and the categorical member color palette (`fallbackModelColors`) in
+`shared/live-flow/tokens.css`, `shared/live-flow/flow-graph.css`,
+`shared/live-flow/flow-graph.js` (synced verbatim via `scripts/sync_live_flow.py` to
+both Web `static/` and Desktop `ui/`) and parts of `static/app.css` are derived from
+Token Monitor's MIT-licensed `themePresets.js`, `styles.css`, `dashboard.css`,
+`dashboard.js`, and `usageCharts.js`; they follow the same MIT license above.
 
 For the Tauri desktop shell (`crates/mypulse-desktop/`), the following design
-parameters were studied and adapted: colour palette and alpha values, card
-radius/padding/grid values, type scale and weights, and the macOS vibrancy material
-configuration, documented in `docs/design/token-monitor-reference.md` and
+parameters were also studied and adapted: glass material configuration,
+radius/padding/grid values and type weights, documented in
+`docs/design/token-monitor-reference.md` and
 `docs/design/mypulse-desktop-design-system.md`. Screenshots under
 `docs/design/reference/` are taken from Token Monitor's repository showcase for
 comparison purposes with attribution.

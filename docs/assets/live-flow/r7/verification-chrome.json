@@ -1,0 +1,819 @@
+{
+  "browser": "Chrome headless (Chromium 160)",
+  "dpr": 2,
+  "viewport": [
+    1360,
+    900
+  ],
+  "scenarios": {
+    "1_all_offline": {
+      "dark": {
+        "nodeCount": 24,
+        "nonFoldTitleColors": [
+          "rgb(236, 235, 232)"
+        ],
+        "allNodeOpacityOne": true,
+        "offlineStateKinds": [
+          "offline"
+        ],
+        "offlineRightTexts": [
+          "离线"
+        ],
+        "isActiveCards": 0,
+        "livePorts": 0,
+        "activeRails": 0,
+        "sweepCount": 0,
+        "railStrokeOpacity": [
+          "0.17"
+        ],
+        "railStrokeWidths": [
+          "1.58px",
+          "2px",
+          "1.26px",
+          "1.29px"
+        ],
+        "beamNonZeroPixels": 0,
+        "backendPoisonedWorkspaceActiveCount": 10
+      },
+      "dark_ok": true
+    },
+    "2_partial_active": {
+      "dark": {
+        "stateKinds": {
+          "executing": 11,
+          "idle": 6,
+          "offline": 2,
+          "paused": 1,
+          "recent": 2,
+          "completed": 1,
+          "blocked": 1
+        },
+        "hasAllSixKinds": true,
+        "nonFoldTitleColors": [
+          "rgb(236, 235, 232)"
+        ],
+        "allNonFocusOpacityOne": true,
+        "recentCardsClean": true,
+        "repoR1MultiGradient": {
+          "multi": true,
+          "wg": "linear-gradient(115deg, color-mix(in srgb, #d97bc4 54%, transparent), color-mix(in srgb, #5fbf8a 54%, transparent))",
+          "bandColors": [
+            "#d97bc4",
+            "#5fbf8a"
+          ]
+        },
+        "repoR2SingleColor": {
+          "active": true,
+          "sweep": true,
+          "multi": false,
+          "accent": "#d97bc4"
+        },
+        "memberColors": [
+          {
+            "id": "member:m1",
+            "canon": "#d97bc4",
+            "accent": "#d97bc4"
+          },
+          {
+            "id": "member:m2",
+            "canon": "#a57df0",
+            "accent": "#a57df0"
+          },
+          {
+            "id": "member:m3",
+            "canon": "#5fbf8a",
+            "accent": "#5fbf8a"
+          },
+          {
+            "id": "member:m4",
+            "canon": "#6ab4f0",
+            "accent": "#6ab4f0"
+          },
+          {
+            "id": "member:m5",
+            "canon": "#f06a7b",
+            "accent": "#f06a7b"
+          }
+        ],
+        "pureRailColors": [
+          "rgb(217, 123, 196)",
+          "rgb(165, 125, 240)",
+          "rgb(95, 191, 138)",
+          "rgb(106, 180, 240)"
+        ],
+        "lineAlphaVars": {
+          "line": "0.129",
+          "strong": "0.238",
+          "control": "0.049",
+          "glass": "0.35"
+        }
+      },
+      "dark_ok": true
+    },
+    "3_all_active": {
+      "dark": {
+        "sessionCount": 7,
+        "sessionsAllExecuting": true,
+        "sweepAnims": [
+          "fgSweepEmit",
+          "fgSweepPass",
+          "fgSweepBranch"
+        ],
+        "wsSweepCount": 3,
+        "activeRepoCount": 3,
+        "multiRepoCount": 3,
+        "repoSweepsRun": true,
+        "sweepDur": [
+          "2.9s"
+        ],
+        "sweepTf": [
+          "cubic-bezier(0.35, 0.05, 0.25, 1)"
+        ],
+        "portAnims": {
+          ".fg-member .fg-port-out.is-live": {
+            "name": "fgPortEmit",
+            "dur": "2.9s",
+            "timing": "ease-in-out"
+          },
+          ".fg-device .fg-port-in.is-live": {
+            "name": "fgPortHubIn",
+            "dur": "2.9s",
+            "timing": "ease-in-out"
+          },
+          ".fg-device .fg-port-out.is-live": {
+            "name": "fgPortHubOut",
+            "dur": "2.9s",
+            "timing": "ease-in-out"
+          },
+          ".fg-repository .fg-port-in.is-live": {
+            "name": "fgPortArrive",
+            "dur": "2.9s",
+            "timing": "ease-in-out"
+          },
+          ".fg-repository .fg-port-out.is-live": {
+            "name": "fgPortBranchOut",
+            "dur": "2.9s",
+            "timing": "ease-in-out"
+          },
+          ".fg-session .fg-port-in.is-live": {
+            "name": "fgPortBranchIn",
+            "dur": "2.9s",
+            "timing": "ease-in-out"
+          }
+        },
+        "activeEdges": 40
+      },
+      "dark_ok": true
+    },
+    "4_single_session_executing": {
+      "dark": {
+        "activeIds": [
+          "device:d0_0",
+          "member:m1",
+          "repo:r1",
+          "session:s0"
+        ],
+        "execSessions": [
+          "session:s0"
+        ],
+        "livePortKeys": [
+          "in:device:d0_0",
+          "in:repo:r1",
+          "in:session:s0",
+          "out:device:d0_0",
+          "out:member:m1",
+          "out:repo:r1"
+        ],
+        "activeRailIds": [
+          "edge:dev:d0_0:r1:ws-d0_0-r1",
+          "edge:member:m1:device:d0_0",
+          "edge:repo:r1:session:s0"
+        ],
+        "repoSweepAnim": "fgSweepArrive",
+        "inspectActive": [
+          "edge:dev:d0_0:r1:ws-d0_0-r1",
+          "edge:member:m1:device:d0_0",
+          "edge:repo:r1:session:s0"
+        ]
+      },
+      "dark_ok": true
+    },
+    "5_multi_sessions_executing": {
+      "dark": {
+        "dom": {
+          "executingSessions": 6,
+          "executingMembers": 3,
+          "activeEdgesCount": 20,
+          "colorMatchesOwnerAccent": true
+        },
+        "maxBeamPixels": 3058,
+        "beamSamplesSummary": [
+          {
+            "wallMs": 11,
+            "nz": 0,
+            "meanX": null,
+            "brightMeanX": null
+          },
+          {
+            "wallMs": 293,
+            "nz": 0,
+            "meanX": null,
+            "brightMeanX": null
+          },
+          {
+            "wallMs": 560,
+            "nz": 0,
+            "meanX": null,
+            "brightMeanX": null
+          },
+          {
+            "wallMs": 833,
+            "nz": 2220,
+            "meanX": 1154.436936936937,
+            "brightMeanX": 1152.317548746518
+          },
+          {
+            "wallMs": 1102,
+            "nz": 1162,
+            "meanX": 1177.7951807228915,
+            "brightMeanX": 1182.6697247706422
+          },
+          {
+            "wallMs": 1369,
+            "nz": 0,
+            "meanX": null,
+            "brightMeanX": null
+          },
+          {
+            "wallMs": 1635,
+            "nz": 0,
+            "meanX": null,
+            "brightMeanX": null
+          },
+          {
+            "wallMs": 1901,
+            "nz": 0,
+            "meanX": null,
+            "brightMeanX": null
+          },
+          {
+            "wallMs": 2170,
+            "nz": 2275,
+            "meanX": 1642.0597802197801,
+            "brightMeanX": 1808.7235494880547
+          },
+          {
+            "wallMs": 2440,
+            "nz": 2769,
+            "meanX": 1097.2791621524016,
+            "brightMeanX": 1119.3415841584158
+          }
+        ]
+      },
+      "dark_ok": true
+    },
+    "6_shared_project_lineage_isolation": {
+      "check": {
+        "sharedRepoR1Related": true,
+        "badRunsCount": 0,
+        "badRuns": [],
+        "m3RunsRelatedToM1Count": 0,
+        "relEdgeIds": [
+          "edge:member:m1:device:d0_0",
+          "edge:member:m1:device:d0_1",
+          "edge:dev:d0_0:r1:ws-d0_0-r1",
+          "edge:repo:r1:session:s0",
+          "edge:repo:r1:session:s1",
+          "edge:dev:d0_1:r2:ws-d0_1-r2",
+          "edge:repo:r2:session:s2"
+        ]
+      },
+      "check_ok": true
+    },
+    "7_hover_member": {
+      "check": {
+        "focus": "true",
+        "relCount": 9,
+        "unrelCount": 15,
+        "relIds": [
+          "member:m1",
+          "device:d0_0",
+          "device:d0_1",
+          "repo:r1",
+          "repo:r2",
+          "session:s1",
+          "session:s0",
+          "session:s2",
+          "group:col:session"
+        ],
+        "relRailW": [
+          "2.1px"
+        ],
+        "relRailOp": [
+          "0.86"
+        ],
+        "relLinkOpacity": [
+          "1"
+        ],
+        "unrelLinkOpacity": [
+          "0.12"
+        ],
+        "unrelNodeOpacity": [
+          "0.24"
+        ],
+        "relNodeOpacity": [
+          "1"
+        ],
+        "railTransition": "stroke-opacity 0.18s, stroke-width 0.18s",
+        "linkTransition": "opacity 0.18s",
+        "tipVisible": true,
+        "tipBackdrop": "blur(28px) saturate(1.25)",
+        "tipRadius": "13px",
+        "lineageOk": true
+      },
+      "check_ok": true
+    },
+    "8_hover_device": {
+      "check": {
+        "focus": "true",
+        "relCount": 5,
+        "unrelCount": 19,
+        "relIds": [
+          "member:m1",
+          "device:d0_0",
+          "repo:r1",
+          "session:s1",
+          "session:s0"
+        ],
+        "relRailW": [
+          "2.1px"
+        ],
+        "relRailOp": [
+          "0.86"
+        ],
+        "relLinkOpacity": [
+          "1"
+        ],
+        "unrelLinkOpacity": [
+          "0.12"
+        ],
+        "unrelNodeOpacity": [
+          "0.24"
+        ],
+        "relNodeOpacity": [
+          "1"
+        ],
+        "railTransition": "stroke-opacity 0.18s, stroke-width 0.18s",
+        "linkTransition": "opacity 0.18s",
+        "tipVisible": true,
+        "tipBackdrop": "blur(28px) saturate(1.25)",
+        "tipRadius": "13px",
+        "lineageOk": true
+      },
+      "check_ok": true
+    },
+    "9_hover_project": {
+      "check": {
+        "focus": "true",
+        "relCount": 16,
+        "unrelCount": 8,
+        "relIds": [
+          "member:m1",
+          "member:m2",
+          "member:m3",
+          "member:m4",
+          "device:d0_0",
+          "device:d1_0",
+          "device:d2_0",
+          "group:col:device",
+          "repo:r1",
+          "session:s1",
+          "session:s0",
+          "session:s8",
+          "session:s4",
+          "session:s5",
+          "session:s9",
+          "group:col:session"
+        ],
+        "relRailW": [
+          "2.1px"
+        ],
+        "relRailOp": [
+          "0.86"
+        ],
+        "relLinkOpacity": [
+          "1"
+        ],
+        "unrelLinkOpacity": [
+          "0.12"
+        ],
+        "unrelNodeOpacity": [
+          "0.24"
+        ],
+        "relNodeOpacity": [
+          "1"
+        ],
+        "railTransition": "stroke-opacity 0.18s, stroke-width 0.18s",
+        "linkTransition": "opacity 0.18s",
+        "tipVisible": true,
+        "tipBackdrop": "blur(28px) saturate(1.25)",
+        "tipRadius": "13px",
+        "lineageOk": true
+      },
+      "check_ok": true
+    },
+    "10_hover_session": {
+      "check": {
+        "focus": "true",
+        "relCount": 4,
+        "unrelCount": 20,
+        "relIds": [
+          "member:m1",
+          "device:d0_0",
+          "repo:r1",
+          "session:s0"
+        ],
+        "relRailW": [
+          "2.1px"
+        ],
+        "relRailOp": [
+          "0.86"
+        ],
+        "relLinkOpacity": [
+          "1"
+        ],
+        "unrelLinkOpacity": [
+          "0.12"
+        ],
+        "unrelNodeOpacity": [
+          "0.24"
+        ],
+        "relNodeOpacity": [
+          "1"
+        ],
+        "railTransition": "stroke-opacity 0.18s, stroke-width 0.18s",
+        "linkTransition": "opacity 0.18s",
+        "tipVisible": true,
+        "tipBackdrop": "blur(28px) saturate(1.25)",
+        "tipRadius": "13px",
+        "lineageOk": true
+      },
+      "check_ok": true
+    },
+    "11_hover_leave_recovery": {
+      "check": {
+        "immediate": {
+          "focus": null,
+          "relCount": 0
+        },
+        "after300ms": {
+          "focus": null,
+          "relatedAttrCount": 0,
+          "allNodeOpacityOne": true,
+          "noRailAt21": true,
+          "railOps": [
+            "0.17",
+            "0.22"
+          ],
+          "tipHidden": true
+        }
+      },
+      "check_ok": true
+    },
+    "12_dark_theme_tokens": {
+      "check": {
+        "glassRgb": "18, 18, 18",
+        "text": "#ecebe8",
+        "muted": "#a3a19f",
+        "accent": "#ecebe8",
+        "success": "#b7ead4",
+        "blue": "rgb(115, 189, 245)",
+        "overlayRgb": "236, 235, 232",
+        "lineRgb": "236, 235, 232",
+        "lineAlpha": "0.129",
+        "lineStrongAlpha": "0.238",
+        "controlAlpha": "0.049",
+        "fontUi": "-apple-system, BlinkMacSystemFont, \"Segoe UI\", Roboto, sans-serif",
+        "bodyFontSize": "11px",
+        "bodyBg": "rgba(0, 0, 0, 0)",
+        "shellTransparent": true
+      },
+      "check_ok": true
+    },
+    "13_light_theme_dynamic_switch": {
+      "check": {
+        "computed": {
+          "canonicalAfter": [
+            [
+              "member:m1",
+              "#d97bc4"
+            ],
+            [
+              "member:m2",
+              "#a57df0"
+            ],
+            [
+              "member:m3",
+              "#5fbf8a"
+            ],
+            [
+              "member:m4",
+              "#6ab4f0"
+            ],
+            [
+              "member:m5",
+              "#f06a7b"
+            ]
+          ],
+          "lightAccent": [
+            "#ae3293",
+            "#40a06b"
+          ],
+          "colorScheme": "light",
+          "text": "#1f1e1c",
+          "glassRgb": "255, 255, 255",
+          "muted": "#54524e",
+          "success": "#18794e",
+          "titleColors": [
+            "rgb(31, 30, 28)",
+            "color(srgb 0.283686 0.276706 0.262745)"
+          ],
+          "railStrokeOpacity": [
+            "0.22",
+            "0.17"
+          ],
+          "nonFoldOpacityOne": true
+        },
+        "canonicalUnchanged": true,
+        "hueCheck": {
+          "maxHueErrorDeg": 0.34,
+          "diffs": [
+            0.34,
+            0
+          ]
+        },
+        "lightBeamMaxPixels": 1509
+      },
+      "check_ok": true
+    },
+    "14_large_graph_internal_scroll": {
+      "check": {
+        "initial": {
+          "totalGraphNodes": 131,
+          "renderedCards": 26,
+          "foldCards": 2,
+          "rootHeight": "520px",
+          "rootRectHeight": 520,
+          "scrollClientH": 496,
+          "scrollHeight": 496,
+          "hasInternalVerticalScroll": false,
+          "overflowY": "auto",
+          "expandBtnVisible": true
+        },
+        "afterExpandAndScroll": {
+          "renderedAfterExpand": 68,
+          "scrollTopAfterSet": 180,
+          "scrollHeightAfter": 1504,
+          "windowScrollUnchanged": true,
+          "scrollHeightGtClient": true
+        },
+        "screenAnchorCtmCheck": {
+          "maxNonFoldPortErrPx": 0.105,
+          "maxFoldCardEdgeErrPx": 0.346,
+          "checkedNonFoldEnds": 121,
+          "foldEndsChecked": 3,
+          "viewBox": "0 0 1226 1504",
+          "svgCssW": "1226px",
+          "svgCssH": "1503.77px"
+        }
+      },
+      "check_ok": true
+    }
+  },
+  "checks": {
+    "before_round6_offline": {
+      "minOpacity": 1,
+      "opacities": [
+        "1"
+      ],
+      "railW": "1.3px"
+    },
+    "recent_vs_executing_separation": {
+      "executingSessions": [
+        "session:s0"
+      ],
+      "recentCount": 8,
+      "recentIds": [
+        "member:m2",
+        "device:d0_1",
+        "device:d1_0",
+        "device:d1_1",
+        "session:s1",
+        "session:s4",
+        "session:s5",
+        "session:s2"
+      ],
+      "recentAllStatic": true,
+      "m2State": "recent",
+      "m1State": "executing",
+      "ok": true
+    },
+    "beamSamples": [
+      {
+        "wallMs": 11,
+        "nz": 0,
+        "meanX": null,
+        "brightMeanX": null
+      },
+      {
+        "wallMs": 116,
+        "nz": 0,
+        "meanX": null,
+        "brightMeanX": null
+      },
+      {
+        "wallMs": 203,
+        "nz": 0,
+        "meanX": null,
+        "brightMeanX": null
+      },
+      {
+        "wallMs": 293,
+        "nz": 0,
+        "meanX": null,
+        "brightMeanX": null
+      },
+      {
+        "wallMs": 383,
+        "nz": 0,
+        "meanX": null,
+        "brightMeanX": null
+      },
+      {
+        "wallMs": 469,
+        "nz": 0,
+        "meanX": null,
+        "brightMeanX": null
+      },
+      {
+        "wallMs": 560,
+        "nz": 0,
+        "meanX": null,
+        "brightMeanX": null
+      },
+      {
+        "wallMs": 652,
+        "nz": 1523,
+        "meanX": 1107.7977675640184,
+        "brightMeanX": 1103.71
+      },
+      {
+        "wallMs": 742,
+        "nz": 2284,
+        "meanX": 1123.0665499124343,
+        "brightMeanX": 1124.5125348189415
+      },
+      {
+        "wallMs": 833,
+        "nz": 2220,
+        "meanX": 1154.436936936937,
+        "brightMeanX": 1152.317548746518
+      },
+      {
+        "wallMs": 924,
+        "nz": 1907,
+        "meanX": 1167.7126376507604,
+        "brightMeanX": 1170.917378917379
+      },
+      {
+        "wallMs": 1011,
+        "nz": 1469,
+        "meanX": 1173.6991150442477,
+        "brightMeanX": 1178.4539007092199
+      },
+      {
+        "wallMs": 1102,
+        "nz": 1162,
+        "meanX": 1177.7951807228915,
+        "brightMeanX": 1182.6697247706422
+      },
+      {
+        "wallMs": 1190,
+        "nz": 1059,
+        "meanX": 1179.2389046270066,
+        "brightMeanX": 1184.4816753926702
+      },
+      {
+        "wallMs": 1278,
+        "nz": 509,
+        "meanX": 1186.762278978389,
+        "brightMeanX": 1196.7857142857142
+      },
+      {
+        "wallMs": 1369,
+        "nz": 0,
+        "meanX": null,
+        "brightMeanX": null
+      },
+      {
+        "wallMs": 1460,
+        "nz": 0,
+        "meanX": null,
+        "brightMeanX": null
+      },
+      {
+        "wallMs": 1546,
+        "nz": 0,
+        "meanX": null,
+        "brightMeanX": null
+      },
+      {
+        "wallMs": 1635,
+        "nz": 0,
+        "meanX": null,
+        "brightMeanX": null
+      },
+      {
+        "wallMs": 1726,
+        "nz": 0,
+        "meanX": null,
+        "brightMeanX": null
+      },
+      {
+        "wallMs": 1811,
+        "nz": 0,
+        "meanX": null,
+        "brightMeanX": null
+      },
+      {
+        "wallMs": 1901,
+        "nz": 0,
+        "meanX": null,
+        "brightMeanX": null
+      },
+      {
+        "wallMs": 1992,
+        "nz": 873,
+        "meanX": 1767.7365406643758,
+        "brightMeanX": 1760.6944444444443
+      },
+      {
+        "wallMs": 2082,
+        "nz": 1764,
+        "meanX": 1786.7857142857142,
+        "brightMeanX": 1783.4569536423842
+      },
+      {
+        "wallMs": 2170,
+        "nz": 2275,
+        "meanX": 1642.0597802197801,
+        "brightMeanX": 1808.7235494880547
+      },
+      {
+        "wallMs": 2260,
+        "nz": 2788,
+        "meanX": 1318.2410329985653,
+        "brightMeanX": 1290.4779874213837
+      },
+      {
+        "wallMs": 2349,
+        "nz": 3058,
+        "meanX": 1126.8665794637018,
+        "brightMeanX": 1155.7828054298643
+      },
+      {
+        "wallMs": 2440,
+        "nz": 2769,
+        "meanX": 1097.2791621524016,
+        "brightMeanX": 1119.3415841584158
+      },
+      {
+        "wallMs": 2528,
+        "nz": 2447,
+        "meanX": 1129.4916223947691,
+        "brightMeanX": 1124.032786885246
+      },
+      {
+        "wallMs": 2620,
+        "nz": 1348,
+        "meanX": 848.1127596439169,
+        "brightMeanX": 579.1898734177215
+      }
+    ],
+    "bezierControlPoints": {
+      "totalEdges": 62,
+      "mismatchesFromTMFormula": 0,
+      "nonHorizontalTangentEndpoints": 0
+    },
+    "sharedPorts": {
+      "sharedPortViolations": 0,
+      "perLinkPortElements": 0,
+      "titlePrefixStatusDots": 0
+    }
+  },
+  "summary": {
+    "totalChecks": 30,
+    "failures": [],
+    "allPassed": true
+  }
+}

@@ -2,6 +2,38 @@
   "$id": "https://mypulse.dev/schemas/v1/models.schema.json",
   "$schema": "http://json-schema.org/draft-07/schema#",
   "definitions": {
+    "ActivityGraphResponse": {
+      "description": "Full graph snapshot. `revision` equals the server stream cursor that produced it, so clients can dedupe and resume after reconnects.",
+      "properties": {
+        "edges": {
+          "items": {
+            "$ref": "#/definitions/GraphEdge"
+          },
+          "type": "array"
+        },
+        "generated_at": {
+          "format": "date-time",
+          "type": "string"
+        },
+        "nodes": {
+          "items": {
+            "$ref": "#/definitions/GraphNode"
+          },
+          "type": "array"
+        },
+        "revision": {
+          "format": "int64",
+          "type": "integer"
+        }
+      },
+      "required": [
+        "edges",
+        "generated_at",
+        "nodes",
+        "revision"
+      ],
+      "type": "object"
+    },
     "ActivityItem": {
       "description": "One entry in the human-facing activity timeline. Merges protocol events and GitHub activity. Raw file saves, heartbeats and tool calls never appear.",
       "properties": {
@@ -390,6 +422,156 @@
         "updated_at"
       ],
       "type": "object"
+    },
+    "GraphConfidence": {
+      "oneOf": [
+        {
+          "description": "Confirmed by a recent first-hand event (heartbeat, session update, workspace activity within the freshness window).",
+          "enum": [
+            "observed"
+          ],
+          "type": "string"
+        },
+        {
+          "description": "Derived but not recently confirmed (e.g. workspace still flagged active, yet no file/git activity inside the freshness window).",
+          "enum": [
+            "inferred"
+          ],
+          "type": "string"
+        },
+        {
+          "description": "Explicitly expired by the server (session marked stale) or silent far past the timeout.",
+          "enum": [
+            "stale"
+          ],
+          "type": "string"
+        }
+      ]
+    },
+    "GraphEdge": {
+      "description": "One directed edge between adjacent layers.",
+      "properties": {
+        "active": {
+          "description": "True only when something is really happening right now: the device is `working`, the workspace has fresh activity or open sessions, the session is `active`/`blocked`. A `workspace` edge to a repository without AI sessions still renders, but is never animated.",
+          "type": "boolean"
+        },
+        "confidence": {
+          "anyOf": [
+            {
+              "$ref": "#/definitions/GraphConfidence"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "detail": {
+          "default": null,
+          "description": "Edge attributes. `workspace` edges carry `workspace_id`, `branch`, `has_uncommitted_changes`, `last_activity_at`; `runs` edges carry the session's `source`."
+        },
+        "from": {
+          "description": "`edge:member:<id>:device:<id>`, `edge:device:…:repo:…`, `edge:repo:…:session:…`.",
+          "type": "string"
+        },
+        "id": {
+          "description": "Stable id: `edge:<from_id>:<to_id>[:<workspace_id>]`. The workspace id suffix keeps multiple clones of one repository on the same device distinct.",
+          "type": "string"
+        },
+        "kind": {
+          "allOf": [
+            {
+              "$ref": "#/definitions/GraphEdgeKind"
+            }
+          ],
+          "description": "`owns` (member → device), `workspace` (device → repository), `runs` (repository → session)."
+        },
+        "to": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "active",
+        "from",
+        "id",
+        "kind",
+        "to"
+      ],
+      "type": "object"
+    },
+    "GraphEdgeKind": {
+      "enum": [
+        "owns",
+        "workspace",
+        "runs"
+      ],
+      "type": "string"
+    },
+    "GraphNode": {
+      "description": "One node of the activity graph.",
+      "properties": {
+        "confidence": {
+          "anyOf": [
+            {
+              "$ref": "#/definitions/GraphConfidence"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "How much the server trusts this node's state: `observed` (recent first-hand event), `inferred` (derived from older data, e.g. a workspace without recent activity) or `stale` (explicitly expired, e.g. a session marked stale)."
+        },
+        "detail": {
+          "default": null,
+          "description": "Kind-specific attributes. Only fields the viewer may see are present. Session nodes carry `member_id`, `device_id`, `repository_id`, `workspace_id`, `branch` and `updated_at`; repository nodes carry `active_members` and `open_sessions` counts (over visible data only)."
+        },
+        "id": {
+          "description": "Stable id, prefixed by kind: `member:<id>`, `device:<id>`, `repo:<repository_id>`, `session:<session_id>`.",
+          "type": "string"
+        },
+        "kind": {
+          "$ref": "#/definitions/GraphNodeKind"
+        },
+        "label": {
+          "description": "Human label (member name, device name, repository name).",
+          "type": "string"
+        },
+        "source": {
+          "description": "Reporting tool for session nodes (`claude-code`, `codex`, `session-cli`, …).",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "status": {
+          "description": "Presence or session status string. Members/devices carry one of `working | idle | stopped | unknown | offline`; sessions carry `active | blocked | completed | stale`.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "sublabel": {
+          "description": "Secondary line (handle, os/arch, branch…). Optional.",
+          "type": [
+            "string",
+            "null"
+          ]
+        }
+      },
+      "required": [
+        "id",
+        "kind",
+        "label"
+      ],
+      "type": "object"
+    },
+    "GraphNodeKind": {
+      "enum": [
+        "member",
+        "device",
+        "repository",
+        "session"
+      ],
+      "type": "string"
     },
     "MemberSummary": {
       "properties": {
@@ -1278,6 +1460,39 @@
     }
   },
   "properties": {
+    "ActivityGraphResponse": {
+      "description": "Full graph snapshot. `revision` equals the server stream cursor that produced it, so clients can dedupe and resume after reconnects.",
+      "properties": {
+        "edges": {
+          "items": {
+            "$ref": "#/definitions/GraphEdge"
+          },
+          "type": "array"
+        },
+        "generated_at": {
+          "format": "date-time",
+          "type": "string"
+        },
+        "nodes": {
+          "items": {
+            "$ref": "#/definitions/GraphNode"
+          },
+          "type": "array"
+        },
+        "revision": {
+          "format": "int64",
+          "type": "integer"
+        }
+      },
+      "required": [
+        "edges",
+        "generated_at",
+        "nodes",
+        "revision"
+      ],
+      "title": "ActivityGraphResponse",
+      "type": "object"
+    },
     "ActivityResponse": {
       "properties": {
         "cursor": {
@@ -1315,6 +1530,17 @@
         "cursor": {
           "format": "int64",
           "type": "integer"
+        },
+        "graph": {
+          "anyOf": [
+            {
+              "$ref": "#/definitions/ActivityGraphResponse"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "Server-built activity graph (`Developer → Device → Repository → Coding Session`), ACL-filtered for the viewer. Present since protocol v1.2; older clients ignore it via `#[serde(default)]` semantics."
         },
         "members": {
           "items": {
@@ -1420,6 +1646,116 @@
         "workspaces"
       ],
       "title": "DeviceStateSnapshotPayload",
+      "type": "object"
+    },
+    "GraphEdge": {
+      "description": "One directed edge between adjacent layers.",
+      "properties": {
+        "active": {
+          "description": "True only when something is really happening right now: the device is `working`, the workspace has fresh activity or open sessions, the session is `active`/`blocked`. A `workspace` edge to a repository without AI sessions still renders, but is never animated.",
+          "type": "boolean"
+        },
+        "confidence": {
+          "anyOf": [
+            {
+              "$ref": "#/definitions/GraphConfidence"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "detail": {
+          "default": null,
+          "description": "Edge attributes. `workspace` edges carry `workspace_id`, `branch`, `has_uncommitted_changes`, `last_activity_at`; `runs` edges carry the session's `source`."
+        },
+        "from": {
+          "description": "`edge:member:<id>:device:<id>`, `edge:device:…:repo:…`, `edge:repo:…:session:…`.",
+          "type": "string"
+        },
+        "id": {
+          "description": "Stable id: `edge:<from_id>:<to_id>[:<workspace_id>]`. The workspace id suffix keeps multiple clones of one repository on the same device distinct.",
+          "type": "string"
+        },
+        "kind": {
+          "allOf": [
+            {
+              "$ref": "#/definitions/GraphEdgeKind"
+            }
+          ],
+          "description": "`owns` (member → device), `workspace` (device → repository), `runs` (repository → session)."
+        },
+        "to": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "active",
+        "from",
+        "id",
+        "kind",
+        "to"
+      ],
+      "title": "GraphEdge",
+      "type": "object"
+    },
+    "GraphNode": {
+      "description": "One node of the activity graph.",
+      "properties": {
+        "confidence": {
+          "anyOf": [
+            {
+              "$ref": "#/definitions/GraphConfidence"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "How much the server trusts this node's state: `observed` (recent first-hand event), `inferred` (derived from older data, e.g. a workspace without recent activity) or `stale` (explicitly expired, e.g. a session marked stale)."
+        },
+        "detail": {
+          "default": null,
+          "description": "Kind-specific attributes. Only fields the viewer may see are present. Session nodes carry `member_id`, `device_id`, `repository_id`, `workspace_id`, `branch` and `updated_at`; repository nodes carry `active_members` and `open_sessions` counts (over visible data only)."
+        },
+        "id": {
+          "description": "Stable id, prefixed by kind: `member:<id>`, `device:<id>`, `repo:<repository_id>`, `session:<session_id>`.",
+          "type": "string"
+        },
+        "kind": {
+          "$ref": "#/definitions/GraphNodeKind"
+        },
+        "label": {
+          "description": "Human label (member name, device name, repository name).",
+          "type": "string"
+        },
+        "source": {
+          "description": "Reporting tool for session nodes (`claude-code`, `codex`, `session-cli`, …).",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "status": {
+          "description": "Presence or session status string. Members/devices carry one of `working | idle | stopped | unknown | offline`; sessions carry `active | blocked | completed | stale`.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "sublabel": {
+          "description": "Secondary line (handle, os/arch, branch…). Optional.",
+          "type": [
+            "string",
+            "null"
+          ]
+        }
+      },
+      "required": [
+        "id",
+        "kind",
+        "label"
+      ],
+      "title": "GraphNode",
       "type": "object"
     },
     "MembersResponse": {

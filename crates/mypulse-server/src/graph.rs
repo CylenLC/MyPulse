@@ -35,7 +35,11 @@ use crate::views;
 /// Freshness window for "observed" state, in seconds. Derived from the device
 /// offline timeout so operators tune one knob.
 fn freshness_secs(offline_timeout: u64) -> i64 {
-    let t = if offline_timeout == 0 { 180 } else { offline_timeout } as i64;
+    let t = if offline_timeout == 0 {
+        180
+    } else {
+        offline_timeout
+    } as i64;
     t.max(30)
 }
 
@@ -50,7 +54,10 @@ fn observed_within(now: DateTime<Utc>, at: Option<DateTime<Utc>>, window: i64) -
 fn member_status(devices: &[&mypulse_protocol::models::DeviceView]) -> &'static str {
     // Priority mirrors the dashboard's member aggregation:
     // working > idle > unknown > stopped > offline.
-    if devices.iter().any(|d| d.presence == mypulse_protocol::models::DevicePresence::Working) {
+    if devices
+        .iter()
+        .any(|d| d.presence == mypulse_protocol::models::DevicePresence::Working)
+    {
         "working"
     } else if devices.iter().any(|d| d.online) {
         "idle"
@@ -79,9 +86,7 @@ fn device_confidence(
         Working | Idle | Stopped => GraphConfidence::Observed,
         Unknown => GraphConfidence::Inferred,
         Offline => {
-            if device.revoked_at.is_some()
-                || !observed_within(now, device.last_seen_at, window)
-            {
+            if device.revoked_at.is_some() || !observed_within(now, device.last_seen_at, window) {
                 GraphConfidence::Stale
             } else {
                 GraphConfidence::Inferred
@@ -111,9 +116,14 @@ pub fn build_activity_graph(
     // Layer 1 — members (the whole team; presence from their devices).
     let member_rows: Vec<(String, String, Option<String>)> = {
         let mut out = Vec::new();
-        if let Ok(mut stmt) = conn.prepare("SELECT id, name, handle FROM members ORDER BY name, id") {
+        if let Ok(mut stmt) = conn.prepare("SELECT id, name, handle FROM members ORDER BY name, id")
+        {
             if let Ok(rows) = stmt.query_map([], |r| {
-                Ok((r.get::<_, String>(0)?, r.get::<_, String>(1)?, r.get::<_, Option<String>>(2)?))
+                Ok((
+                    r.get::<_, String>(0)?,
+                    r.get::<_, String>(1)?,
+                    r.get::<_, Option<String>>(2)?,
+                ))
             }) {
                 for row in rows.flatten() {
                     out.push(row);
@@ -125,7 +135,10 @@ pub fn build_activity_graph(
     let mut devices_by_member: HashMap<String, Vec<&mypulse_protocol::models::DeviceView>> =
         HashMap::new();
     for d in &devices {
-        devices_by_member.entry(d.member_id.clone()).or_default().push(d);
+        devices_by_member
+            .entry(d.member_id.clone())
+            .or_default()
+            .push(d);
     }
     // Members with at least one visible repository/workspace/session so a
     // member invisible everywhere still never shows up through the graph.
@@ -227,8 +240,7 @@ pub fn build_activity_graph(
         let node_id = format!("repo:{}", r.repository_id);
         repo_node_ids.insert(r.repository_id.clone(), node_id.clone());
         let fresh_ws = worktrees.iter().any(|w| {
-            w.repository_id == r.repository_id
-                && observed_within(now, w.last_activity_at, window)
+            w.repository_id == r.repository_id && observed_within(now, w.last_activity_at, window)
         });
         let conf = if r.open_sessions > 0 || fresh_ws {
             GraphConfidence::Observed
@@ -286,10 +298,7 @@ pub fn build_activity_graph(
             (false, GraphConfidence::Stale)
         };
         edges.push(GraphEdge {
-            id: format!(
-                "edge:device:{}:{repo_node}:{}",
-                w.device_id, w.workspace_id
-            ),
+            id: format!("edge:device:{}:{repo_node}:{}", w.device_id, w.workspace_id),
             from: device_node,
             to: repo_node.clone(),
             kind: GraphEdgeKind::Workspace,
