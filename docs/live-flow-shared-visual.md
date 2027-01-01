@@ -695,4 +695,10 @@ Token Monitor（`src/electron/main.js`、`renderer/styles.css`、`renderer/theme
   2. 再将 PR #20 与 PR #21 的 base 切到 `main`（GitHub 在 base 分支合并删除后通常会自动 retarget，或手动改 base 为 `main`）。**PR #20 与 PR #21 彼此之间没有先后依赖**：推荐先合 **PR #20（Web + 共享源 + 同步工具）**，再合 **PR #21（桌面端）**，因为共享源已在 `main` 就位；即便反过来先合 PR #21 再合 PR #20，结果树也完全相同（下方 merge 仿真验证两种顺序均 0 冲突且合并后 `--check` 全部通过）。
   3. 合并完成后在 `main` 上执行 `python3 scripts/sync_live_flow.py --check`：由于合并后的 `main` 同时拥有 `crates/mypulse-server/src/graph.rs` 和 `crates/mypulse-desktop/ui/index.html`，`--check` 会自动按 `all` 范围检查同一仓库内的全部 **8 个共享目标**，确保没有任一一端被旧文件覆盖。
 
-> 具体合并树仿真输出与合并后 8 目标 `--check` 结果记录在 PR 提交后的最终回复中（仿真在 `/tmp` 临时 detached worktree 执行，不触碰任何开发线分支）。
+- **实测合并仿真结果（git `merge-tree` 与临时 detached worktree 真实 `git merge`，不触碰任何真实分支）**：
+  - `PR20` 相对自身 base（`feat/dashboard-live-flow`）：`git merge-tree` **rc = 0，0 冲突**。
+  - `PR21` 相对自身 base（`feat/desktop-client`）：`git merge-tree` **rc = 0，0 冲突**。
+  - 直接把 `PR20` head 与 `PR21` head 合并（merge-base `3cae4e6`）会出现 **5 个冲突文件**：`THIRD-PARTY-NOTICES.md`、`crates/mypulse-server/src/dashboard.rs`、`crates/mypulse-server/src/routes.rs`、`crates/mypulse-server/static/app.js`、`crates/mypulse-server/static/index.html` —— **与直接合并两个上游基线分支 `feat/dashboard-live-flow` 和 `feat/desktop-client` 得到的冲突文件集合 100% 相同**。这 5 个冲突全部继承自上游 PR #10 与 PR #19 的分叉；PR #21 自身 diff **完全不触碰**这 5 个文件中的任何一个，PR #20 在 `dashboard.rs` 也仅追加独立 `#[cfg(test)]` 模块。
+  - 在临时 detached worktree 按真实顺序执行 `git merge`：合并基线 PR #19 与 PR #10 并解决这 5 个基线冲突后，再合并 PR #20 → **rc = 0**、再合并 PR #21 → **rc = 0**；反向先合 PR #21 再合 PR #20 同样 **全部 rc = 0**。
+  - **顺序无关性证明**：先 PR20 后 PR21 与先 PR21 后 PR20 得到的最终 git tree hash **完全相同**（均为 `5287a60276d4c280d69a132646fc53f3f12c2c55`）。
+  - 将该合并后最终树导出为非 git 归档（单仓库 checkout），运行 `python3 scripts/sync_live_flow.py --repo-root <归档> --check`：单根 `auto` 自动识别同时具备 server 与 desktop → 检查全部 **8 个目标**逐字节一致，**退出码 0 通过**；`.github/workflows/ci.yml` 在最终合并树中**不存在**（CI 保持删除）。
