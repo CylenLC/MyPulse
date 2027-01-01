@@ -702,3 +702,128 @@ Token Monitor（`src/electron/main.js`、`renderer/styles.css`、`renderer/theme
   - 在临时 detached worktree 按真实顺序执行 `git merge`：合并基线 PR #19 与 PR #10 并解决这 5 个基线冲突后，再合并 PR #20 → **rc = 0**、再合并 PR #21 → **rc = 0**；反向先合 PR #21 再合 PR #20 同样 **全部 rc = 0**。
   - **顺序无关性证明**：先 PR20 后 PR21 与先 PR21 后 PR20 得到的最终 git tree hash **完全相同**（均为 `5287a60276d4c280d69a132646fc53f3f12c2c55`）。
   - 将该合并后最终树导出为非 git 归档（单仓库 checkout），运行 `python3 scripts/sync_live_flow.py --repo-root <归档> --check`：单根 `auto` 自动识别同时具备 server 与 desktop → 检查全部 **8 个目标**逐字节一致，**退出码 0 通过**；`.github/workflows/ci.yml` 在最终合并树中**不存在**（CI 保持删除）。
+
+---
+
+## 13. Round 8 — 字体清晰度、信息密度与实时流向原生滚动精简（关联 Issue #22，独立 PR，暂不合并）
+
+> - 基线：最新 `origin/main` = `7a5b2da`（PR #10/#19/#20/#21 全部合并后的稳定视觉基线）。
+> - 分支与 worktree：`refactor/live-flow-typography-density` @ `/Users/cylenlc/work/MyPulse-typography`（独立 worktree，未触碰 `main` 工作区与 `feat/coding-activity` 开发线 D）。
+> - 变更边界：**Rust `src/` 与后端协议零改动**；只修改 `shared/live-flow/`（JS/CSS）、两端 `app.css` 的 `.nav-item` 与面板标题规则、同步脚本的分支发现规则及对应测试。Issue #22 采用 `Refs #22` 关联（本 PR 覆盖字号/字重/透明度文字层级与流向密度部分，#22 中“执行路径颜色一致性规范”等更广议题仍留后续单独迭代）。
+> - GitHub Actions：`.github/` 在分支上不存在，推送未触发任何 Actions run，保持删除不变。
+
+### 13.1 真实运行环境字体与缩放诊断（Electron vs Tauri WKWebView vs main）
+
+诊断手段：在真实 Token Monitor Electron（`--remote-debugging-port` 连接 dashboard 窗口）与真实 Tauri `MyPulse.app` 的 WKWebView（临时环境变量门控 IPC 诊断桥，**验收后已 100% 还原 `main.rs` 并重新编译正式 release 二进制，经二进制字节扫描确认不含任何诊断标记**）中采集 `getComputedStyle`、`getBoundingClientRect`、字体宽度匹配、祖先 `transform`/`zoom` 与样式表规则。
+
+| 检查项 | Token Monitor 真实 Electron | MyPulse `main` 真实 WKWebView（优化前） | 本轮优化后（真实 WebKit / Chromium 实测） |
+|---|---|---|---|
+| UA / 引擎 | Electron Chromium | `AppleWebKit/605.1.15`（Tauri WKWebView） | 同左（同一引擎） |
+| `font-family` 栈 | `-apple-system, "system-ui", "Segoe UI", Roboto, sans-serif` | `-apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif` | 完全保持 Token Monitor 体系不变 |
+| 西文/中文实际字体 | 西文 `BlinkMacSystemFont`（SF Pro），中文 `-apple-system` 系统回退（苹方）——字形宽度匹配误差 `0px` | 西文 `-apple-system`（SF Pro），中文系统苹方回退（误差 `0px`） | 同左（字体族完全未变，不涉及回退切换） |
+| `devicePixelRatio` / `visualViewport.scale` | `2` / `1` | `2` / `1`（系统屏 `1728×1117` Retina，`matchMedia('(resolution: 2dppx)') = true`） | `2` / `1` |
+| WebView / 全局缩放 | `zoom: 1`（body 与 html） | `zoom: 1`，根 `font-size: 16px`（无 text zoom），无 `body` transform | `zoom: 1`、根 `16px`、无全局 zoom/scale |
+| 字体平滑与抗锯齿 | `-webkit-font-smoothing: antialiased`、`text-rendering: auto` | `antialiased`、`auto` | 保持 `antialiased`、`auto`；未使用 `text-shadow`、`-webkit-text-stroke` 或任何 transform scale |
+| 节点/标题祖先 transform（稳态） | 0 个（仅端口自身 `translateY(-50%)`） | 稳态 0 个（SSE 触发的 300ms FLIP 平移期间卡片短暂 `translate`，播完归位 `none`） | 同左（保留 TM FLIP，稳态 `transform: none`） |
+| 节点主标题 | `11.5px / 600`（行高 normal ≈ `13.5px`），`color rgb(236,235,232)`，`opacity 1` | `calc(11.5px * 1)` = `11.5px`，`line-height: 14.95px`（非整数行高），`font-weight 600` | **`13px` / `600` / `line-height: 18px` / `letter-spacing: 0`**，`color: var(--text)`，`opacity: 1` |
+| 节点状态文字 `.fg-state` | 卡片值 `.topo-node-val` 与副标题 `.topo-node-sub` `10px / 400`（`--readable-muted`） | **`10px` / `500`**，`letter-spacing: 0.1px`；非活跃用 `--fg-faint`（alpha `0.72`） | **`11.5px`**，`line-height: 16px`，`letter-spacing: 0`；live `500`，近期活跃/非活跃 `400`（**用字重区分层级而非透明度**），muted 用实色 `--muted` / `--fg-muted`，`opacity: 1` |
+| 列标题 `.fg-col-head` | `9.5px / 600` + `0.76px` 字距 + `opacity: 0.72` | 同 TM：`9.5px` + `0.76px` 字距 + `opacity: 0.72` + `text-transform: uppercase`（中文松散发灰） | **`12px` / `500`** / `line-height: 16px` / `letter-spacing: 0` / `color: var(--fg-muted)` / **`opacity: 1`** / `text-transform: none` |
+| 列数量 `.fg-col-n` | 继承列头 `9.5px` 并受父级 `0.72` 透明层影响 | `9.5px` monospace，`rgba(163,161,159,0.72)` 且父级再乘 `0.72`（双重变暗） | **`12px` / `500`** / `line-height: 16px` / `color: var(--fg-muted)` / `opacity: 1` / `tabular-nums` |
+| 卡片计数 `.fg-num` | — | `11px` mono / `600` / **`opacity: 0.9`** | `12px / 500` / `line-height: 16px` / **`opacity: 1`** / `var(--fg-muted)` |
+| 节点图标 | `10px` 工具标识 | `14px × 14px` | 保持 **`14px`**（试验目标一致） |
+| 面板标题 | — | 桌面 `.card-title` `12px / 600` 且 **`opacity: 0.92`**；Web `.card-head h2` `12px / 600`、`opacity: 0.92`、`color: var(--muted)` 且存在**重复的 `font-weight` 与 `letter-spacing` 声明**（旧 CSS 冗余） | 桌面 `.card-title` 与 Web `.card-head h2` 统一 **`14px` / `600`** / `line-height: 20px` / `color: var(--text)` / **`opacity: 1`**，清理 Web 重复属性 |
+| 侧边栏导航 `.nav-item` | — | `11.5px / 500`（两端） | **`13px` / `500`**（桌面高度 `30px → 32px` 适配 13px 字高） |
+
+**字体发虚的真实根因（机制层面，非主观审美补偿）**：
+1. 元素上的 `opacity < 1`（`0.72` / `0.9` / `0.92`）迫使 WebKit 创建离屏 alpha 合成层，抗锯齿变虚且叠加时二次衰减；本轮全部改为 `opacity: 1` + 明确的前景/次级文字 `color`。
+2. 非整数行高 `14.95px` 与半像素字号下汉字笔画细；改用整数 `13px` 字号配 `18px` 行高。
+3. `9.5px` 小字号叠 `0.76px`（`0.08em`）宽字距使中文列标题笔画稀疏散开。
+
+### 13.2 降低实时流向信息密度与会话语义（协议核对结果）
+
+**协议源码核对**（`crates/mypulse-protocol/src/events.rs:218-240`、`crates/mypulse-server/src/graph.rs:326-365`、`projection.rs:1783-1798`）：
+- `SessionStatus` 仅有 `Active | Blocked | Completed | Stale` 四种；`SessionStatus::is_open()` **只对 `Active | Blocked` 返回 `true`**（`projection.rs` 仅对 `Completed` 写入 `ended_at` 完成时间，对 `Stale` 产生“会话已过期（近期无活动）”事件、后端 `is_open()` 同样判 `false`）。
+- 而“暂停（`paused` / `stopped`）”“离线（`offline`）”“静默（成员/设备 `unknown` 心跳静默或 `confidence: stale`）”属于**成员/设备侧状态**：一个设备即使离线、暂停或心跳静默，它上面 `status === "active" | "blocked"` 的会话在协议里依然是**开放会话**。
+- 因此本轮**严格以 `n.status === "active" || n.status === "blocked"` 作为“开放会话”判据**（导出纯函数 `MyPulseFlowGraph.isOpenSession`）：
+  - **绝不**把处于离线、暂停或心跳静默设备上的开放会话当成“已结束”剔除（实测全部保留，右侧如实显示 `近期活跃` 且不亮执行扫光）。
+  - 排除 `completed`（已结束）与后端判为非开放的守护进程过期 `stale`（非 `is_open`）会话，不再混入实时流向。历史会话继续在现有活动/记录页查看（本轮未改后端协议）。
+- **展示优先级（确定性排序，同输入不抖动）**：
+  1. **正在执行**（`sessionExec`：open `active` 且 `confidence === "observed"` 且设备非离线/暂停/静默，严格沿用 `main` 已验收的真实执行判据，绝不伪造执行态）→ 序号 `0`；
+  2. **近期活跃且仍开放**（开放 `active` 但不在执行新鲜窗口内）→ 序号 `1`；
+  3. **其他符合实时展示条件的开放会话**（如开放 `blocked` 受阻会话）→ 序号 `2`。
+  - 同级内按项目 → 成员 → 设备重心与标题稳定排序，不用历史顺序覆盖优先级。
+- **数量限制**：成员、设备、项目**全部取消硬性数量上限与按父节点折叠**（实测单成员 8 台设备全量列出、无折叠卡、列头计数为真实总数 `10`）。工作会话只按上述开放条件过滤，不设人为截断上限。
+
+### 13.3 移除显式折叠，改为原生单容器纵向滚动
+
+**已删除的 UI 与代码**（已用正则扫描确认 JS/CSS 零残留）：
+- `+N` 折叠节点（`foldList`、`columnCap`、`groupNodes`、`groupMeta`、`collapsedCount`、`fg-fold`、`edge:agg:` 聚合连线与 `.fg-rail.is-agg` 虚线样式）。
+- 「展开全部 / 展开更多 / 收起」按钮（`expand-all`、`collapse-all`、`colQuota`、`expanded`、`updateFoldButton`、`.fg-linkbtn` 等）。
+- 右下角冗余节点总数（`.fg-foot`、`.fg-foot-count`、`.fg-foot` 整行 DOM 与 CSS，连同多出的一行垂直占位一并释放给流图）。
+- 折叠专用的状态文字、`onNodeEnter`/`activateNode` 折叠分支与 `lineageForNode` 的 `group` 分支。
+
+**滚动与布局机制（实测验证）**：
+- **单一滚动坐标系**：`.fg-scroll` 是唯一 `overflow-y: auto` 容器，四列、SVG `.fg-edges`、Canvas `.fg-beams` 均在 `.fg-space` 内；`.fg-col` 与 `.fg-col-list` 强制 `overflow: visible`（断言计算样式为 `visible`，禁止各列独立滚动）。支持鼠标滚轮与触控板自然滚动（`-webkit-overflow-scrolling: touch`、`overscroll-behavior: contain`），无任何画布缩放、拖拽平移或新增设置项。
+- **视口与居中规则**：`.fg-root` 高度 `clamp(400px, 50vh, 520px)` 随窗口自适应（在 1280×820 默认窗口下 `50vh = 410px`，配合 `50px` 卡高 + `10px` 间距自然放下约 5–6 张会话卡且 6 张完整可见；实测窗口变大至可用上限 `1600×1021` 时 `50vh = 510.5px`、小窗口 `1040×680` 时 `400px`）。采用 `.fg-grid { align-content: center }` + `.fg-col-block { margin: 0 }`：**内容未超出视口时四列整体垂直居中且四列列标题严格共线**（稀疏小图实测上留白 ~`164px`、下留白 ~`170px` 对称，`canScroll = false`）；**内容超出视口时四列列头在同一顶线对齐、整块画布自然纵向滚动**，短列不再漂浮到长列中间。
+- **滚动条风格**：保持原生低干扰细滚动条（`scrollbar-width: thin`、`8px` 透明轨道 + 半透明圆角滑块），网格右侧内边距 `10px` 避免列数量贴到滑块。
+- **SSE/实时刷新滚动位置保持**：`.fg-scroll` 设置 `overflow-anchor: none` 阻止浏览器自动锚定跳变；`renderColumnsDom` 在 DOM 更新前记录 `scrollTop`、设置 `minHeight` 后立即恢复，并在下一帧 `measureAndDraw` 再次兜底恢复一次（`restoreScrollTop` 单次消费，绝不覆盖用户后续手动滚动）。
+  - 真实 WebKit 实测：滚到 `scrollTop = 3600` 后连续 8 次 SSE 模拟刷新（间隔 110ms），整个过程中 `scrollTop` 最小值与最大值**全程精确为 `3600`**（0 偏差）。
+  - Chromium 实测：滚到 `1900` 连续 8 次刷新采样 16 次全部为 `1900`；随后用户手动滚到 `2450` 再连刷 4 次也保持 `2450`（不会把用户拽回旧位置）。
+- **端口与曲线锚点（滚动与虚拟窗口下不失真）**：
+  - 连线 `d` 与 `[data-port]` 测量均以 `svg`/`gridEl` 坐标为基准，滚动偏移自然抵消；`computePorts` 只查询 `gridEl`（排除 FLIP ghost 上的 `data-port` 干扰）。
+  - 三次贝塞尔两端控制点与起终点同 `y`（曲线 `y` 严格介于两端点 `y` 之间），因此窗口化只绘制已挂载端点的曲线时，视口外未挂载的曲线**数学上不可能进入可视区域**，无断线。
+  - 实测滚动后 `getScreenCTM` 屏幕坐标对齐最大误差：**WebKit `0.025px`、Chromium `0.041px`**。滚动后悬停仍为 `2.1px / 0.86`、无关节点 `0.24`、tooltip 正常显示、动画持续运行（实测滚动态下 162 个动画 `running`）。
+
+### 13.4 大列表渲染性能（不挂载数千历史会话，开放会话窗口化）
+
+- **历史会话零挂载**：先过滤再构建 `colItems`，历史会话不创建 DOM。实测注入 **2500 条 `completed` + 500 条 `stale`（共 3000 条非开放历史）+ 9 条开放会话**：实时流只挂载 **9 张**会话卡、列头计数为 `9`，根容器内总 DOM 元素仅约 **243 个**（`< 400` 断言通过）。
+- **开放会话窗口化（单滚动容器内虚拟窗口）**：单列条目 `> 48` 时只挂载可视区 + 上下各 10 张 overscan 卡片；上下占位使用 `<div class="fg-virt-spacer">`（`display: none` 时不产生 flex gap；显示时高度精确补偿 `row-gap`：`H = n*60 - 10`），使浏览器原生排版把每张卡片放在精确的逻辑偏移处，**列表总高度与全量未窗口化时逐像素相等**（滚动条比例准确、拖动不跳）。实测 **324 个开放会话**：
+  - 顶部时只挂载 `17` 张会话卡（总计约 625 个流图内部 DOM 元素），滚动中间位置挂载约 `27` 张；列头数量始终显示真实总数 `324`。
+  - 总滚动高度 `19470px` 与公式 `324*60 - 10 + 头/内边距` 精确吻合。
+- **波导 Canvas 纹理尺寸保护**：正常高度（`layoutH ≤ 2400px`）下 Canvas 与 Token Monitor 原版完全相同（`top`/`height` 内联清空，CSS `100%` 铺满 `.fg-space`）；仅在超大会话列表导致舞台高于 `2400px` 时，Canvas 使用有界滑动窗口（高度 ≤ `2×视口` 且 ≤ `2400px`，绘制坐标减去 `beamBaseY`），避免数千像素高的 Canvas 超出 GPU 纹理上限或内存膨胀。`topology-beams.js` 引擎文件本身**未改一字节**（哈希仍为 `ba5d9ba99cfb`）。
+
+### 13.5 严格保护项核查（第 4 节清单逐项确认未改）
+
+| 保护项 | 本轮状态 |
+|---|---|
+| 原生 Liquid Glass 材质、窗口背景与 tint 参数 | 未改 Rust `bridge.rs` / `tauri.conf.json`；运行日志确认 `glass appearance=DarkAqua tint=#121212@0.20`、`body`/`.app` 透明、SSE 正常连接 |
+| 深浅主题基础 Design Tokens | `shared/live-flow/tokens.css` 零改动（同步哈希仍为 `8a2b75af1b46`） |
+| 卡片圆角、基础边框与透明背景 | `border-radius: 10px`、`1px solid var(--fg-card-border)`、`background: transparent` 原样保留 |
+| 贝塞尔控制点 `dx = max(24, (p2.x-p1.x)*0.48)` | `pathD` 函数逐字未改 |
+| 连线线宽与透明度公式 | `swNum = 1.15 + share*0.85`（仅权重计数改为按开放会话 O(1) 统计，公式不变）；`stroke-opacity` `0.17` / `0.22` / 悬停 `0.86` 与父 `<g>` `0.12` 未改 |
+| 共享端口尺寸与锚点 | `5.5px`、`left/right: -3px`、`top: 50%`、每侧最多 1 个共享端口未改 |
+| 悬停聚焦机制 | `pointerover` 立即 lineage、`350ms` 冷延迟 / `500ms` 暖窗口 tooltip、`pointerout` 按 `relatedTarget` 离开判定全部未改 |
+| 动态边框扫光 / `topology-beams` / 动画时序缓动 | `SWEEP_HTML`、所有 `fgSweep*`/`fgPort*`/`fgWorkspaceSweep` keyframes、`--topo-dur: 2.9s`、`cubic-bezier(0.35, 0.05, 0.25, 1)` 及 `vendor/topology-beams.js` **全部零改动** |
+
+### 13.6 截图与运行验收清单（`docs/assets/live-flow/r8/`）
+
+> **截图性质如实说明**：macOS「屏幕录制」系统权限仍未授予（`CGPreflightScreenCaptureAccess() = False`），无法获取含原生 AppKit 玻璃层的真实整窗截图。下列并排像素图为在相同视口（`1280×820 @2x`）、相同 `devicePixelRatio=2`、相同主题与**完全相同确定性 graph JSON** 下，用 `origin/main` (`7a5b2da`) 固化静态文件与本轮共享文件分别在 Chromium 渲染的结果（玻璃底色 `#121212` / `#ffffff`），其中 Token Monitor 对照图来自**真实运行的 Token Monitor Electron 进程 CDP 截图**（裁剪其流图卡片区域，明确标注 TM 业务列结构差异）；字体与动态参数在**真实 Tauri WKWebView 进程**与真实 Electron 中单独实测。未将模拟背景图冒充原生窗口截图。
+
+- `compare-before-tm-after-dark.png`：当前 `main` / Token Monitor 真实 Electron / 本轮优化后（深色三并排）。
+- `compare-scenarios-before-after.png`：5 类场景（全离线、部分执行、全部活跃、单成员多设备、多成员共享项目）修改前后 2×5 对比。
+- `compare-density-and-window-sizes.png`：大量开放会话、大量历史会话、小窗口 `1024×680`、大窗口 `1680×1080` 修改前后对比。
+- `compare-light-before-tm-after.png`：浅色三并排对比。
+- `compare-desktop-overview-dark-before-after.png`：桌面完整 Overview 修改前后对比（含侧边栏与面板标题）。
+- `scroll-hover-lineage-evidence.png`：滚动前悬停、滚动后视口、连续 SSE 刷新保持位置后再次悬停 4 帧证据。
+- `live-web-dashboard-after-dark.png`：由本分支**正式 release `mypulse-server` 进程**（PID 在 8805 上经 `proc_pidpath` 核验为本 worktree 二进制）提供的实时 Web Dashboard 页面浏览器截图。
+- 机器可读验收 JSON：`verification-webkit.json`（真实 Tauri WKWebView 13 项全部 PASS）、`verification-browser.json`（Chromium 场景全部 PASS）。
+- 标题截断检查：完整桌面 Overview 同数据实测截断会话标题数 `before 0/8（含折叠隐藏大量会话）` → `after 0/10`；单卡内放不下的超长描述保留单行省略号并通过悬停玻璃 tooltip 完整展示标题与分支。
+
+### 13.7 全量测试与同步结果
+
+- `python3 scripts/sync_live_flow.py --check`（不带参数默认运行）：**通过**（`scope=auto` 在本 worktree 自动识别双端共 8 个目标；Web 与桌面 `flow-graph.js`、`tokens.css`、`vendor/topology-beams.js` 及 `app.css` 标记块逐字节一致，标记外无孤儿 `.fg-*`）。
+  - 顺带修复了同步脚本 `FLOW_WORKTREE_BRANCHES` 硬编码 `"main"` 与已删除分支名的问题：由于 git 不允许两个 worktree 检出同一分支，`"main"` 在 `main` 内运行时永不匹配，只会在未合并功能分支内运行时错误匹配合并前的 `main` worktree，导致跨分支误报甚至同步覆盖 `main` 工作区。现改为按 live-flow 分支前缀匹配并新增负向单测，默认检查只作用于当前分支工作流，绝不污染 `main`。
+- `cargo +1.97.0 fmt --all -- --check`：通过。
+- `cargo +1.97.0 clippy --workspace --all-targets -- -D warnings`：通过（0 warning）。
+- Schema 检查：`schemas up to date (42 files)`；跨语言 fixtures：`20 fixtures, 20 schema branches, 0 failure(s)`。
+- `cargo test --workspace`：**120 个测试全部通过，0 失败**。
+- 同步 Python 测试（含负向与新增分支发现测试）：**22 项 OK**；Node `node --test`：**9 项通过**（新增 `isOpenSession` 协议语义、`sessionPriorityRank`、字体/透明度/50px 卡高/原生滚动/零折叠残留/CSS-JS 步长一致断言）；模拟器 Python 测试：**17 项 OK**；5 个 JS 文件 `node --check` 语法检查通过。
+- **编译产物验证（非浏览器预览或磁盘推断）**：
+  1. 在真实 Tauri `MyPulse.app` 的 WKWebView 内对 Tauri 协议内嵌的 6 个文件（`js/flow-graph.js`、`css/tokens.css`、`css/app.css`、`vendor/topology-beams.js`、`js/app.js`、`shared/mypulse-shared.js`）执行 `fetch` 并分块 base64 回传，与磁盘及 `shared/` 源 **6/6 逐字节相等**。
+  2. 用本 worktree 干净 release 重新组装并重签（`codesign --verify --deep --strict` 通过）的正式 `MyPulse.app` 经 `open` 启动，确认唯一运行进程来自该 bundle；二进制字节扫描确认不含任何临时诊断标记。
+  3. 本 worktree 干净 release `mypulse-server` 在 8805 运行，HTTP 输出 6 个静态资源与磁盘逐字节相等；实时 Web Dashboard 在浏览器实测为 `13px/600` 标题、`50px` 卡高、0 折叠与底部控件、`14px/600` 面板标题、`13px/500` 导航。
+
+### 13.8 供人工验收的运行环境
+
+- 桌面 App：本分支干净 release 重签的 `/Users/cylenlc/work/MyPulse-typography/target/release/bundle/macos/MyPulse.app`（已启动在前台）。
+- 实时模拟器：`http://127.0.0.1:8805/dashboard`（workdir `/tmp/mpsim-r8`，场景 `collaborative`）。停止命令：`python3 scripts/simulate_team.py stop --workdir /tmp/mpsim-r8`。

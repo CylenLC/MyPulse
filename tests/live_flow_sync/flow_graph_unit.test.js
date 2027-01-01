@@ -92,3 +92,94 @@ test('shared CSS contains Token Monitor sweep/port/rail parameters and role-mapp
   assert.ok(!/\.fg-node[^{]*\.fg-stale[^{]*\{[^}]*opacity\s*:/.test(css), 'stale must not reduce card opacity');
   assert.ok(!/\.fg-status-offline[^{]*\{[^}]*opacity\s*:\s*0\./.test(css), 'offline must not reduce card opacity');
 });
+
+test('isOpenSession matches backend SessionStatus::is_open() and never conflates device offline/paused/silent with ended', () => {
+  const { api } = loadFlow();
+  assert.equal(typeof api.isOpenSession, 'function');
+  // Backend protocol: Active | Blocked are open (is_open() == true).
+  assert.equal(api.isOpenSession({ kind: 'session', status: 'active' }), true);
+  assert.equal(api.isOpenSession({ kind: 'session', status: 'blocked' }), true);
+  // Completed (ended_at set) and daemon-expired Stale are non-open.
+  assert.equal(api.isOpenSession({ kind: 'session', status: 'completed' }), false);
+  assert.equal(api.isOpenSession({ kind: 'session', status: 'stale' }), false);
+  assert.equal(api.isOpenSession(null), false);
+  assert.equal(api.isOpenSession({ kind: 'device', status: 'idle' }), false);
+  // Open sessions on offline, paused or silent (unknown) devices MUST remain open.
+  for (const devState of ['offline', 'stopped', 'paused', 'unknown']) {
+    assert.equal(api.isOpenSession({ kind: 'session', status: 'active', deviceStatus: devState, paused: true, confidence: 'inferred' }), true,
+      `open session must not be dropped on device state ${devState}`);
+    assert.equal(api.isOpenSession({ kind: 'session', status: 'blocked', deviceStatus: devState, paused: true }), true);
+  }
+});
+
+test('sessionPriorityRank orders executing (0) -> open active recent (1) -> other open (2)', () => {
+  const { api } = loadFlow();
+  assert.equal(typeof api.sessionPriorityRank, 'function');
+  assert.equal(api.sessionPriorityRank({ kind: 'session', status: 'active' }, { s1: true }, 's1'), 0);
+  assert.equal(api.sessionPriorityRank({ kind: 'session', status: 'active' }, { s1: true }, 's2'), 1); // active but not executing
+  assert.equal(api.sessionPriorityRank({ kind: 'session', status: 'active', confidence: 'inferred' }, {}, 's3'), 1);
+  assert.equal(api.sessionPriorityRank({ kind: 'session', status: 'blocked' }, {}, 's4'), 2);
+});
+
+test('typography, 50px card spacing, native single-scroll and zero fold/footer remnants in shared CSS/JS', () => {
+  const css = fs.readFileSync(path.join(ROOT, 'shared/live-flow/flow-graph.css'), 'utf8');
+  const js = fs.readFileSync(path.join(ROOT, 'shared/live-flow/flow-graph.js'), 'utf8');
+  function ruleBlock(sel) {
+    const m = new RegExp(sel.replace(/[.*+?^${}()|[\]\\]/g, '\\$&') + '\\s*\\{([^}]*)\\}').exec(css);
+    assert.ok(m, `missing CSS rule for ${sel}`);
+    return m[1];
+  }
+  // Font clarity specs (no text-shadow / stroke / zoom / scale hacks).
+  const title = ruleBlock('.fg-title');
+  assert.match(title, /font-size:\s*13px/);
+  assert.match(title, /font-weight:\s*600/);
+  assert.match(title, /line-height:\s*18px/);
+  assert.match(title, /color:\s*var\(--text\)/);
+  assert.match(title, /opacity:\s*1/);
+
+  const state = ruleBlock('.fg-state');
+  assert.match(state, /font-size:\s*11\.5px/);
+  assert.match(state, /opacity:\s*1/);
+
+  const colHead = ruleBlock('.fg-col-head');
+  assert.match(colHead, /font-size:\s*12px/);
+  assert.match(colHead, /font-weight:\s*500/);
+  assert.match(colHead, /opacity:\s*1/);
+  assert.ok(!/text-transform:\s*uppercase/.test(colHead));
+
+  const colN = ruleBlock('.fg-col-n');
+  assert.match(colN, /font-size:\s*12px/);
+  assert.match(colN, /font-weight:\s*500/);
+  assert.match(colN, /opacity:\s*1/);
+
+  const node = ruleBlock('.fg-node');
+  assert.match(node, /height:\s*50px/);
+  assert.match(node, /border-radius:\s*10px/);
+  assert.match(node, /background:\s*transparent/);
+
+  const list = ruleBlock('.fg-col-list');
+  assert.match(list, /row-gap:\s*10px/);
+  assert.match(list, /overflow:\s*visible/);
+  const col = ruleBlock('.fg-col');
+  assert.match(col, /overflow:\s*visible/);
+
+  const scroll = ruleBlock('.fg-scroll');
+  assert.match(scroll, /overflow-y:\s*auto/);
+  assert.match(scroll, /overflow-anchor:\s*none/);
+  assert.ok(css.includes('height: clamp(400px, 50vh, 520px);'));
+
+  // No font-rendering hacks.
+  for (const bad of ['text-shadow', '-webkit-text-stroke', 'zoom:']) {
+    assert.ok(!css.includes(bad), `forbidden font clarity hack present: ${bad}`);
+  }
+  // Zero fold / footer UI selectors or JS handlers.
+  for (const dead of ['.fg-fold', '.fg-foot', '.fg-linkbtn', 'fg-collapse-btn', 'fg-expand-btn']) {
+    assert.ok(!css.includes(dead), `dead fold CSS still present: ${dead}`);
+  }
+  for (const deadJs of ['expand-all', 'collapse-all', 'collapsedCount', 'groupMeta', 'foldList', 'fg-foot']) {
+    assert.ok(!js.includes(deadJs), `dead fold JS still present: ${deadJs}`);
+  }
+  // JS stride constants match CSS geometry exactly (keeps virtualized spacers pixel-exact).
+  assert.ok(js.includes('var CARD_H = 50;') && css.includes('height: 50px;'));
+  assert.ok(js.includes('var CARD_GAP = 10;') && css.includes('row-gap: 10px;'));
+});

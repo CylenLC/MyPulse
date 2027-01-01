@@ -1,0 +1,330 @@
+{
+  "engine": "Tauri WKWebView (real release binary, worktree build)",
+  "checks": {
+    "embedded_release_binary_assets_match_disk": {
+      "js/flow-graph.js": {
+        "httpStatus": 200,
+        "bytes": 81777,
+        "byteIdenticalToDiskAndShared": true,
+        "sha256": "c87143581e559975"
+      },
+      "css/tokens.css": {
+        "httpStatus": 200,
+        "bytes": 9199,
+        "byteIdenticalToDiskAndShared": true,
+        "sha256": "8a2b75af1b460706"
+      },
+      "css/app.css": {
+        "httpStatus": 200,
+        "bytes": 78910,
+        "byteIdenticalToDiskAndShared": true,
+        "sha256": "4c5d1799beacb505"
+      },
+      "vendor/topology-beams.js": {
+        "httpStatus": 200,
+        "bytes": 15515,
+        "byteIdenticalToDiskAndShared": true,
+        "sha256": "ba5d9ba99cfb5566"
+      },
+      "js/app.js": {
+        "httpStatus": 200,
+        "bytes": 122276,
+        "byteIdenticalToDiskAndShared": true,
+        "sha256": "29aa63103f1219fe"
+      },
+      "shared/mypulse-shared.js": {
+        "httpStatus": 200,
+        "bytes": 25349,
+        "byteIdenticalToDiskAndShared": true,
+        "sha256": "6049dcb44980c61d"
+      },
+      "ok": true
+    },
+    "live_app_real_webkit_typography_and_scale": {
+      "sampledAfterAttempts": 1,
+      "dpr": 2,
+      "visualScale": 1,
+      "bodyZoom": "1",
+      "rootFontSize": "16px",
+      "title": {
+        "font-family": "-apple-system, BlinkMacSystemFont, Segoe UI, Roboto, sans-serif",
+        "font-size": "13px",
+        "font-weight": "600",
+        "line-height": "18px",
+        "letter-spacing": "normal",
+        "color": "rgb(236, 235, 232)",
+        "opacity": "1",
+        "-webkit-font-smoothing": "antialiased",
+        "text-rendering": "auto",
+        "transform": "none",
+        "zoom": "1",
+        "text-shadow": "none"
+      },
+      "state": {
+        "font-family": "-apple-system, BlinkMacSystemFont, Segoe UI, Roboto, sans-serif",
+        "font-size": "11.5px",
+        "font-weight": "400",
+        "line-height": "16px",
+        "letter-spacing": "normal",
+        "color": "rgb(163, 161, 159)",
+        "opacity": "1",
+        "-webkit-font-smoothing": "antialiased",
+        "text-rendering": "auto",
+        "transform": "none",
+        "zoom": "1",
+        "text-shadow": "none"
+      },
+      "colHead": {
+        "font-family": "-apple-system, BlinkMacSystemFont, Segoe UI, Roboto, sans-serif",
+        "font-size": "12px",
+        "font-weight": "500",
+        "line-height": "16px",
+        "letter-spacing": "normal",
+        "color": "color(srgb 0.702196 0.695216 0.68651)",
+        "opacity": "1",
+        "-webkit-font-smoothing": "antialiased",
+        "text-rendering": "auto",
+        "transform": "none",
+        "zoom": "1",
+        "text-shadow": "none"
+      },
+      "colN": {
+        "font-family": "-apple-system, BlinkMacSystemFont, Segoe UI, Roboto, sans-serif",
+        "font-size": "12px",
+        "font-weight": "500",
+        "line-height": "16px",
+        "letter-spacing": "normal",
+        "color": "color(srgb 0.702196 0.695216 0.68651)",
+        "opacity": "1",
+        "-webkit-font-smoothing": "antialiased",
+        "text-rendering": "auto",
+        "transform": "none",
+        "zoom": "1",
+        "text-shadow": "none"
+      },
+      "toolBox": {
+        "width": "14px",
+        "height": "14px"
+      },
+      "cardTitle": {
+        "font-family": "-apple-system, BlinkMacSystemFont, Segoe UI, Roboto, sans-serif",
+        "font-size": "14px",
+        "font-weight": "600",
+        "line-height": "20px",
+        "letter-spacing": "0.14px",
+        "color": "rgb(236, 235, 232)",
+        "opacity": "1",
+        "-webkit-font-smoothing": "antialiased",
+        "text-rendering": "auto",
+        "transform": "none",
+        "zoom": "1",
+        "text-shadow": "none"
+      },
+      "navItem": {
+        "font-family": "-apple-system, BlinkMacSystemFont, Segoe UI, Roboto, sans-serif",
+        "font-size": "13px",
+        "font-weight": "500",
+        "line-height": "18.85px",
+        "letter-spacing": "normal",
+        "color": "rgb(236, 235, 232)",
+        "opacity": "1",
+        "-webkit-font-smoothing": "antialiased",
+        "text-rendering": "auto",
+        "transform": "none",
+        "zoom": "1",
+        "text-shadow": "none"
+      },
+      "transformAncestorsOnTitles": 0,
+      "allTitleColorText": [
+        "rgb(236, 235, 232)"
+      ],
+      "allCardOpacityOne": true,
+      "foldElements": 0,
+      "ok": true
+    },
+    "wk_s1_all_offline_truthful": {
+      "sessionTitles": [
+        "未完成的存储重构（设备离线）"
+      ],
+      "completedShown": false,
+      "isActiveCards": 0,
+      "livePorts": 0,
+      "sweeps": 0,
+      "activeRails": 0,
+      "titleColors": [
+        "rgb(236, 235, 232)"
+      ],
+      "allOpacityOne": true,
+      "anchor": {
+        "maxAnchorErrPx": 0.025,
+        "checkedEndpoints": 20
+      },
+      "ok": true
+    },
+    "wk_s2_partial_headers_and_fonts": {
+      "colHeadTops": [
+        16,
+        16,
+        16,
+        16
+      ],
+      "headersAligned": true,
+      "sessionStateSeq": [
+        "executing",
+        "executing",
+        "executing",
+        "executing",
+        "recent",
+        "recent",
+        "recent",
+        "recent",
+        "blocked"
+      ],
+      "titleSize": "13px",
+      "cardH": "50px",
+      "rowGap": "10px",
+      "anchor": {
+        "maxAnchorErrPx": 0.025,
+        "checkedEndpoints": 58
+      },
+      "ok": true
+    },
+    "wk_s3_all_active_motion_and_beams": {
+      "executingCards": 31,
+      "sessionCount": 13,
+      "runningFgAnims": 106,
+      "distinctSweepTransforms": 4,
+      "beamSampledPixels": 12957,
+      "ok": true
+    },
+    "wk_s4_single_member_multi_device_no_cap": {
+      "devices": 10,
+      "members": 2,
+      "foldCards": 0,
+      "deviceHeaderCount": "10",
+      "ok": true
+    },
+    "wk_s5_shared_project_hover": {
+      "r1MultiGradient": true,
+      "wgColors": 5,
+      "hoveredM2": true,
+      "relSessionsCount": 2,
+      "relSessionAllM2": true,
+      "focus": "true",
+      "relRailW": [
+        "2.1px"
+      ],
+      "tipVisible": true,
+      "badRunsCount": 0,
+      "afterLeaveFocus": null,
+      "ok": true
+    },
+    "wk_s6_many_open_scroll_and_sse_preservation": {
+      "moInit": {
+        "logical": 324,
+        "mounted": 17,
+        "scrollClientH": 410,
+        "scrollHeightTotal": 19470
+      },
+      "topAtScroll": 3600,
+      "afterSseTop": 3600,
+      "minTopDuring": 3600,
+      "maxTopDuring": 3600,
+      "anchorAfterScroll": {
+        "maxAnchorErrPx": 0.025,
+        "checkedEndpoints": 150
+      },
+      "mountedAfterScroll": 27,
+      "hoverAfterScroll": {
+        "focus": "true",
+        "relW": [
+          "2.1px"
+        ],
+        "tipVisible": true
+      },
+      "ok": true
+    },
+    "wk_s7_many_history_excluded": {
+      "openMounted": 9,
+      "logicalOpen": 9,
+      "headerCount": "9",
+      "totalDomInsideRoot": 243,
+      "elapsedMs": 445,
+      "ok": true
+    },
+    "wk_s8_small_viewport_and_s9_large_container": {
+      "small": {
+        "scene": "partial",
+        "rootCssH": 360,
+        "viewClientH": 360,
+        "scrollHeight": 630,
+        "canScroll": true,
+        "headerTopsAligned": true,
+        "anchor": {
+          "maxAnchorErrPx": 0.047,
+          "checkedEndpoints": 58
+        }
+      },
+      "large": {
+        "scene": "partial",
+        "rootCssH": 680,
+        "viewClientH": 680,
+        "scrollHeight": 680,
+        "canScroll": false,
+        "headerTopsAligned": true,
+        "anchor": {
+          "maxAnchorErrPx": 0.047,
+          "checkedEndpoints": 58
+        }
+      },
+      "ok": true
+    },
+    "wk_s10_light_theme_webkit": {
+      "colorScheme": "light",
+      "titleColors": [
+        "rgb(31, 30, 28)"
+      ],
+      "allOpacityOne": true,
+      "railOp": [
+        "0.22",
+        "0.17"
+      ],
+      "ok": true
+    },
+    "wk_s11_vertically_centered_when_fits": {
+      "canScroll": false,
+      "topMargin": 164,
+      "bottomMargin": 170,
+      "headsAligned": true,
+      "ok": true
+    },
+    "real_webkit_native_window_resize_adaptive": {
+      "small": {
+        "innerW": 1040,
+        "innerH": 680,
+        "rootH": 400,
+        "scrollH": 400,
+        "totalScrollH": 450,
+        "headsAligned": true
+      },
+      "large": {
+        "innerW": 1600,
+        "innerH": 1021,
+        "rootH": 510.5,
+        "scrollH": 511,
+        "totalScrollH": 511,
+        "headsAligned": true
+      },
+      "smallWindow": {
+        "w": 1040,
+        "h": 680
+      },
+      "largeWindow": {
+        "w": 1600,
+        "h": 1021
+      },
+      "ok": true
+    }
+  },
+  "failures": []
+}
