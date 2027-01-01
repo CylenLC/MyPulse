@@ -51,8 +51,14 @@ pub fn build_router(state: AppState) -> Router {
         .route("/dashboard/app.js", get(crate::dashboard::script))
         .route("/dashboard/app.css", get(crate::dashboard::style))
         .route("/dashboard/tokens.css", get(crate::dashboard::tokens))
-        .route("/dashboard/js/flow-graph.js", get(crate::dashboard::flow_script))
-        .route("/dashboard/vendor/topology-beams.js", get(crate::dashboard::beams_script))
+        .route(
+            "/dashboard/js/flow-graph.js",
+            get(crate::dashboard::flow_script),
+        )
+        .route(
+            "/dashboard/vendor/topology-beams.js",
+            get(crate::dashboard::beams_script),
+        )
         .route("/api/v1/mypulse/devices/register", post(register_device))
         .route("/api/v1/mypulse/events/batch", post(ingest_batch))
         .route("/api/v1/mypulse/snapshots", post(ingest_snapshot))
