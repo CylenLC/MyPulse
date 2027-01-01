@@ -114,9 +114,14 @@
     var d = new Date(ts);
     return isNaN(d.getTime()) ? null : d;
   }
+
+  // Relative-time formatting is shared with the desktop client (web/shared/mypulse-shared.js).
+  var SharedClient = window.MyPulseShared || null;
+
   function ago(ts) {
     var d = parseTs(ts);
     if (!d) return "从未";
+    if (SharedClient && SharedClient.format) return SharedClient.format.relativeTime(d);
     var s = Math.max(0, Math.round((Date.now() - d.getTime()) / 1000));
     if (s < 10) return "刚刚";
     if (s < 60) return s + " 秒前";

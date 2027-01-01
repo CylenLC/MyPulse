@@ -7,6 +7,7 @@ members = [
     "crates/mypulse-cli",
     "crates/mypulse-server",
     "crates/mypulse-test-support",
+    "crates/mypulse-desktop",
 ]
 
 [workspace.package]
