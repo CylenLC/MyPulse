@@ -3529,7 +3529,7 @@ async fn activity_graph_contract_layering_and_stability() {
             .map(|e| e["active"].as_bool().unwrap())
             .unwrap()
     };
-    assert!(edge_active(&"edge:repo:repo_x:session:sess_x"));
+    assert!(edge_active("edge:repo:repo_x:session:sess_x"));
     let ws_edge = edges
         .iter()
         .find(|e| e.starts_with("edge:device:") && e.contains("ws_x"))
