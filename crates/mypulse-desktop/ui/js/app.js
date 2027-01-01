@@ -299,7 +299,26 @@
         return;
       }
     }
-    if (view !== "settings") render();
+    if (view === "overview") scheduleOverviewRender();
+    else if (view !== "settings") render();
+  }
+
+  /* Coalesce stream-driven overview updates so innerHTML refreshes of
+   * non-flow cards cannot starve scrolling inside the flow graph. */
+  function scheduleOverviewRender() {
+    var now = Date.now();
+    var last = scheduleOverviewRender._last || 0;
+    if (!last || now - last >= 600) {
+      scheduleOverviewRender._last = now;
+      if (view === "overview") render();
+      return;
+    }
+    if (scheduleOverviewRender._t) return;
+    scheduleOverviewRender._t = setTimeout(function () {
+      scheduleOverviewRender._t = null;
+      scheduleOverviewRender._last = Date.now();
+      if (view === "overview") render();
+    }, Math.max(60, 600 - (now - last)));
   }
 
   function onStreamEvent(payload) {
@@ -576,7 +595,10 @@
     var recent = activity.slice().sort(function (a, b) { return (b.cursor || 0) - (a.cursor || 0); }).slice(0, 7).map(function (a) { return tlRow(a); }).join("");
     if (!recent) recent = '<div class="empty"><strong>暂无工作事件</strong>提交、分支切换或会话开始后会实时显示。</div>';
 
-    root.innerHTML =
+    ensureOverviewShell(root);
+    var ovTop = root.querySelector("#ovTop");
+    var ovBottom = root.querySelector("#ovBottom");
+    ovTop.innerHTML =
       '<section class="hero-band">' +
         '<div class="card hero-card">' +
           '<div class="hero-eyebrow"><span class="eyebrow">团队今日活跃度</span><span class="live-inline"><span class="status-dot ' + (conn.status === "live" ? "is-online" : "is-offline") + '"></span>' + (conn.status === "live" ? "实时" : "未连接") + " · 同步于 " + esc(Fmt.clockTime(state.server_time)) + "</span></div>" +
@@ -607,13 +629,9 @@
         kpi("开放会话", ov.openSessions, ov.blockedSessions ? ov.blockedSessions + " 受阻" : "") +
         kpi("待处理重叠", ov.overlaps, "", ov.overlaps > 0 ? "warn" : "") +
         kpi("今日事件", ov.todayEvents, "", "accent") +
-      "</section>" +
+      "</section>";
 
-      '<section class="card flow-card">' +
-        '<div class="card-head"><div class="card-title">' + icon("pulse") + 'Live Activity · 实时流向<span class="card-sub">成员 → 设备 → 项目 → 会话 · 点击节点跳转详情 · 滚轮缩放 · 拖拽平移</span></div></div>' +
-        '<div id="flowMount"></div>' +
-      "</section>" +
-
+    ovBottom.innerHTML =
       '<section class="grid-main">' +
         '<div class="card skyline-card">' +
           '<div class="card-head"><div class="card-title">' + icon("pulse") + '活动天际线<span class="card-sub" style="font-weight:400;margin-left:2px">' + esc(skySub) + '</span></div>' +
@@ -643,17 +661,27 @@
     animateHeroNumber(ov.todayEvents);
   }
 
-  /* Live flow graph: preserve the instance across innerHTML rebuilds.
-   * Revision dedup mirrors the web client (applyGraph) — frequent state
-   * frames must not re-run layout/beams when nothing changed. */
+  /* Overview shell: hero/KPI blocks and bottom cards update in place while
+   * the Live Flow card stays permanently mounted (never detached by
+   * innerHTML, never re-created on data refresh -> smooth scrolling). */
+  function ensureOverviewShell(root) {
+    if (root.querySelector("#ovTop") && root.querySelector("#flowMount")) return;
+    destroyFlow();
+    root.innerHTML =
+      '<div id="ovTop"></div>' +
+      '<section class="card flow-card">' +
+        '<div class="card-head"><div class="card-title">' + icon("pulse") + 'Live Activity · 实时流向<span class="card-sub">成员 → 设备 → 项目 → 会话 · 上下滚动查看更多 · 点击卡片跳转详情</span></div></div>' +
+        '<div id="flowMount"></div>' +
+      "</section>" +
+      '<div id="ovBottom"></div>';
+  }
+
   function mountFlow(state) {
     var mount = document.getElementById("flowMount");
     if (!mount) return;
     var graph = state.graph;
     if (!window.MyPulseFlowGraph || !graph) return;
     if (flow && flowRootEl) {
-      // Re-attach the preserved DOM root (beams canvas keeps its rAF loop).
-      mount.appendChild(flowRootEl);
       if (graph.revision !== undefined && graph.revision === mountFlow._rev) return;
       mountFlow._rev = graph.revision;
       flow.update(graph);
@@ -2069,7 +2097,7 @@
       var mqReduce = window.matchMedia("(prefers-reduced-transparency: reduce)");
       if (mqReduce.addEventListener) mqReduce.addEventListener("change", applyMaterials);
     }
-    window.addEventListener("resize", function () { if (started && view === "overview") scheduleRender(); });
+    window.addEventListener("resize", function () { if (started && view === "overview" && !flow) scheduleRender(); });
     window.addEventListener("focus", function () { if (started) refreshAgent(); });
     document.addEventListener("visibilitychange", function () { if (!document.hidden && started) refreshAgent(); });
   }
