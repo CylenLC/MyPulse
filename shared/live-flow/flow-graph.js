@@ -6,22 +6,29 @@
  * Sync via scripts/sync_live_flow.py (source lives in shared/live-flow/).
  *
  * Adapted from Token Monitor (MIT, https://github.com/Javis603/token-monitor):
- *   - layoutTopologyLinks / buildPathLut: cubic bezier dx = max(24, dx*0.48)
- *     so SVG rails and topology-beams.js waveguide pulses share one curve.
- *   - Port elements on card edges (Token Monitor `.topo-port` + [data-port]):
- *     anchor positions read from real DOM rects, multiple links per node
- *     fan out across the edge so they never overlap.
- *   - layoutTopologyBeams: active-only waveguide pulses, hop delay clock
- *     (0.16 / 0.62 / 1.08 of --topo-dur), edgeAlpha callback dims pulses of
- *     unrelated links during focus (never random rates — rate=0, activity only).
- *   - topologyLineage / applyTopologyFocus: focus state drives CSS classes only
- *     (zero layout mutation on hover, ~200ms transitions), with MyPulse's
- *     membership-aware attribution so shared repositories never pull another
- *     member's sessions into a single member's path.
- *   - captureListSnapshot / animateListSnapshot FLIP: cards glide on rank
- *     changes (300ms cubic-bezier(0.22,1,0.36,1)), entering cards fade in.
- *   - Member palette & low-saturation identity colors: color follows the
- *     member_id across every layer and refresh, independent of online state.
+ *   - layoutTopologyLinks (dashboard.js): cubic bezier dx = max(24, dx*0.48),
+ *     dx rounded toFixed(1), viewBox "0 0 round(w) round(h)", stroke-width
+ *     attribute sw = 1.15 + clamp(share,0,1)*0.85 (CSS leaves width to the attribute).
+ *   - Port anchors measured from real [data-port] DOM rects relative to the SVG
+ *     rect (pr.left + pr.width/2 - rect.left) — one shared .fg-port per node side,
+ *     rails and beams land on the exact same port center in WebKit and Chromium.
+ *   - topologyBeams.js (vendored verbatim): waveguide pulses on active links only,
+ *     width = rail swNum, rate = 0 when no token rate exists (never fabricated),
+ *     hop delays {1:0.16, 2:0.62, 3:1.08}, edgeAlpha unrelated = 0.12 on focus.
+ *   - topologySweepHtml / topoPort* / topoWorkspace* (dashboard.css): running-state
+ *     border + sheen sweep and role-matched port flashes on one document clock
+ *     (startTime = 0, --topo-dur = 2.9s), shared multi-member repository uses
+ *     has-tool-gradient + fg-workspace-border with 115deg band gradient.
+ *   - topologyLineage / applyTopologyFocus / previewTopologyNode / leaveTopologyNode:
+ *     immediate lineage focus on pointerover, clear only when leaving a card to
+ *     outside (relatedTarget has no card), 350ms cold tooltip delay / 500ms warm
+ *     window; membership-exact attribution so shared repositories never pull
+ *     another member's sessions into a member's path.
+ *   - Member palette = Token Monitor usageCharts.js fallbackModelColors (pure,
+ *     non-vendor hues). Canonical memberColor(memberId) is identical across
+ *     refreshes, devices, themes and Web/Desktop; rails/ports/borders/pulses all
+ *     use one同源 display color per theme (displayColor on dark, HSL lightness
+ *     ceiling on light for yellow legibility — hue & saturation preserved).
  */
 (function () {
   "use strict";
@@ -31,12 +38,17 @@
   var ICON_CODEX = "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAACQAAAAkCAYAAADhAJiYAAAAAXNSR0IArs4c6QAAAHhlWElmTU0AKgAAAAgABAEaAAUAAAABAAAAPgEbAAUAAAABAAAARgEoAAMAAAABAAIAAIdpAAQAAAABAAAATgAAAAAAAABIAAAAAQAAAEgAAAABAAOgAQADAAAAAQABAACgAgAEAAAAAQAAACSgAwAEAAAAAQAAACQAAAAAGYHXywAAAAlwSFlzAAALEwAACxMBAJqcGAAABR5JREFUWAnNmF9sVEUUxr/+WxootBZaKGijqYgkFlOD0igaTRRfjCZGJcqrie8mvtTEqO8++25iojFqjCQkUgFR5I8i0SAFKwq1qQWKtLSlpdvt+vv27u3e7u7t7jaRepLZOztzZuabc75zZu6V8iSdTrdRdlN6Kf+VeG6v0Za3fO4vnXWUNynDlFslXstr1uWQUKMhQfmQslzitRPzoPjTs1xIIuv2GFAVDRt4nqasdUO5kkpJU1PSHM/ECqm+vtyRsXoj9HTW8rOTUjaYaUD0n5P+HgwApeekWhjQ2CR13CNtvD12wVId64ylam4ufbCqSo+X0nb/VfZw7Ih0fUyqqcG8VTS6pLEUwFzv2Cy1bZQMvIbtNjZKTbdldVEpIQfsMqYrLePjUu9+6cYNqRowBrFAosDcne03qLXYv3MbQE2OElI2oG++lf74E/fYyZUIwFJYr7pa2vGgtAW3LiZlTX/psnRhkF0z6axdU6lkxx05Ia1eDc/i02EmyvKNP7/c2HXpxClpYAggs2XzYH58fsWR2bZeenZXYLH8fv+PtdDwFWnfIWl8AiVzJssRD1qyYKkh5h25JrXGxHVRQJNEyL7D0rUsGIyTIfEsO7RkAAbVin+TTDYyWiGgk79KlxiUAO5s1qFzPO9uD8L97AWettgSxPMZVJwUWMjKfRezBM6OMibnnEe3S81ryEdwa4ictBRLpZinYWUcHLiV3zVOnhmdJFTpSHo3FO9qCqA/kaENbGfXwv5Qr5yn5/ptMH/V3P8CQObJDKFtq3pwWBzyx/uk4X9w3R3SZtw3jVLYX+7T8xw9I50byIGI1goA1SewAlHlfBNdJAW4iRnpqx+DY+KJB3AZZ1howahuqXqSub+Hp2E2jwIq4NBq/NvCQdmPWRdwBFelsMgoR4gJvorTnSYlk4Ebo5OWqhvIAMl2gmj2elEpAGSOdG+VzpxnB1gqc4AywpO4PE36N9D9PxC+uC+BlSxOesV27PE+iKNivUk25/RSEpAHbuuQHroXs/6cs5Kjr7uTswjuDAxLh0+iiOmTBkK1lRO9YZVHL5QJAuQyidDWDMX6Tsk1BYTJNIdquad3ZVCHTrAYA70jt+3aEeh89jUZHNfZOr52rGmQXt8jrSxySZu6Kb39vjRGkvUBa7E1m8jUjYzLlwKXhQpO7zcxaeamCyCDOnicXTHil75gcpPT7b4f9R7FSs3h6NzzCm4doz+T5dmULTUNyPu7c+7OacdYyAq17CbJwGoWDWXvgaBWB6hIs+C1PtobahU+rW8g/nEQbGiRngRQMYm10KZWxrPqDKBCYmfI4kkJ//kLWmYldLBUIVGCtln0fdW9CZgWrPjabtzFNaSYxAJq3yS1c8M7e764aYtNFtdmnplvD3dJLz/HfYjNxsmiN8ZTp6V33gt4UvTaGjdrpN0cW8FbybtvEKEESikpEni5IV33Sa++Erhokqiy+8yrsguucjRud7ooA4xXjnVZCOuZpwISfvAx508/PACQ6RLmkLpsYgz1o88ZOLMeAu95Idq6eL3s1yDzoB8+XfwLUOy8mUR4jHPt8y8DlxpYhvyg9aV+Bp277pTewlVbtywOItKbeQ0y/k8ijRVVD30nffqF9Dtgp6aDY6J1nfTYI9JLz/MKVCQ3LbLAiyY1sVT5q3T+pCNXSZDwxdHUAiATuUIZQR+2IYBa9o8NqVS6JwMmC+j/9TkmC8ofrGypW/rBCssUfrCaNxUVAC3rJ71/AWCg43Jl8rlQAAAAAElFTkSuQmCC";
   var ICON_TERM = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="m5 7 5 5-5 5M13 17h6"/></svg>';
 
-  var PALETTE = ["#20B69E", "#489FB5", "#CC9276", "#9382C8", "#7298C6", "#91A77C"];
-  var NEUTRAL = "#8C96A8";
+  // Token Monitor usageCharts.js fallbackModelColors — verbatim palette, non-vendor hues.
+  var PALETTE = ["#6ab4f0", "#5fbf8a", "#a57df0", "#d97bc4", "#f0d66a", "#f06a7b"];
+  var NEUTRAL = "#6ab4f0"; // Token Monitor charts.clientColors.default
   var COLS = ["member", "device", "repository", "session"];
   var COL_TITLES = { member: "成员", device: "设备", repository: "项目", session: "工作会话" };
-  var TOPO_DUR = 2900;
-  var HOP_DELAY = { owns: 0.16, workspace: 0.62, runs: 1.08 };
+  var TOPO_DUR = 2900; // fallback when --topo-dur cannot be parsed (TM --topo-dur: 2.9s)
+  var TRAVEL_END = 0.22; // topologyBeams.js TRAVEL_END (crest arrival = delay + 0.22)
+  var HOP_DELAY = { owns: 0.16, workspace: 0.62, runs: 1.08 }; // TM TOPOLOGY_HOP_DELAY {1,2,3}
+  void TRAVEL_END;
+  var SWEEP_HTML = '<span class="fg-sweep-border" aria-hidden="true"><span class="fg-sweep-gradient"></span></span>'
+    + '<span class="fg-sweep-sheen" aria-hidden="true"><span class="fg-sweep-gradient"></span></span>';
 
   var DEVICE_FOLD = 6;
   var SESSION_FOLD = 6;
@@ -58,8 +70,70 @@
     if (!memberId) return NEUTRAL;
     return PALETTE[hash32(String(memberId)) % PALETTE.length];
   }
+  // Token Monitor dashboard.js displayColor (verbatim): lift very dark hexes on glass.
+  function displayColor(hex) {
+    var m = /^#([0-9a-fA-F]{6})$/.exec(String(hex || ""));
+    if (!m) return hex || "#6ab4f0";
+    var r = parseInt(m[1].slice(0, 2), 16), g = parseInt(m[1].slice(2, 4), 16), b = parseInt(m[1].slice(4, 6), 16);
+    var lum = 0.2126 * r + 0.7152 * g + 0.0722 * b;
+    if (lum >= 42) return hex;
+    var lift = function (c) { return Math.round(c + (205 - c) * 0.62); };
+    return "rgb(" + lift(r) + ", " + lift(g) + ", " + lift(b) + ")";
+  }
+  function rgbToHsl(r, g, b) {
+    r /= 255; g /= 255; b /= 255;
+    var max = Math.max(r, g, b), min = Math.min(r, g, b);
+    var h = 0, s = 0, l = (max + min) / 2;
+    if (max !== min) {
+      var d = max - min;
+      s = l > 0.5 ? d / (2 - max - min) : d / (max + min);
+      if (max === r) h = (g - b) / d + (g < b ? 6 : 0);
+      else if (max === g) h = (b - r) / d + 2;
+      else h = (r - g) / d + 4;
+      h /= 6;
+    }
+    return [h, s, l];
+  }
+  function hslToHex(h, s, l) {
+    function hue2rgb(p, q, t) {
+      if (t < 0) t += 1;
+      if (t > 1) t -= 1;
+      if (t < 1 / 6) return p + (q - p) * 6 * t;
+      if (t < 1 / 2) return q;
+      if (t < 2 / 3) return p + (q - p) * (2 / 3 - t) * 6;
+      return p;
+    }
+    var r, g, b;
+    if (s === 0) { r = g = b = l; } else {
+      var q = l < 0.5 ? l * (1 + s) : l + s - l * s;
+      var p = 2 * l - q;
+      r = hue2rgb(p, q, h + 1 / 3);
+      g = hue2rgb(p, q, h);
+      b = hue2rgb(p, q, h - 1 / 3);
+    }
+    function hex2(v) { var x = Math.max(0, Math.min(255, Math.round(v * 255))).toString(16); return x.length < 2 ? "0" + x : x; }
+    return "#" + hex2(r) + hex2(g) + hex2(b);
+  }
+  // One source color per theme for rails, ports, borders, sweeps and pulses.
+  // Dark: TM displayColor unchanged (all palette hexes have lum >= 126).
+  // Light: hue & saturation preserved exactly; lightness capped at 0.44 so bright
+  // hues (especially palette gold #f0d66a at l=0.68) stay legible on white glass.
+  function effectiveColor(hex) {
+    var base = displayColor(hex);
+    if (isDark()) return base;
+    var m = /^#([0-9a-fA-F]{6})$/.exec(String(base));
+    if (!m) return base;
+    var r = parseInt(m[1].slice(0, 2), 16), g = parseInt(m[1].slice(2, 4), 16), b = parseInt(m[1].slice(4, 6), 16);
+    var hsl = rgbToHsl(r, g, b);
+    if (hsl[2] <= 0.44) return base;
+    return hslToHex(hsl[0], hsl[1], 0.44);
+  }
+  function memberDisplayColor(memberId) {
+    return effectiveColor(memberColor(memberId));
+  }
   function hexToRgbTuple(hex) {
-    var h = hex.replace("#", "");
+    var h = String(hex || "").replace("#", "");
+    if (h.length !== 6) return "236,235,232";
     return parseInt(h.slice(0, 2), 16) + "," + parseInt(h.slice(2, 4), 16) + "," + parseInt(h.slice(4, 6), 16);
   }
   function rgba(hex, a) {
@@ -82,7 +156,8 @@
     return Math.round(s / 86400) + " 天前";
   }
   function isDark() {
-    return document.documentElement.getAttribute("data-theme") !== "light";
+    // Exact Token Monitor check (dashboard.js layoutTopologyBeams): computed color-scheme.
+    return getComputedStyle(document.documentElement).colorScheme.trim() !== "light";
   }
   function statusLabel(st) {
     return {
@@ -109,9 +184,9 @@
     var onSelect = options.onSelect || function () {};
     var filters = options.filters || { member: "", project: "", device: "", status: "" };
     var reduceMotion = function () {
-      return options.reduceMotion
-        ? options.reduceMotion()
-        : !!(window.matchMedia && window.matchMedia("(prefers-reduced-motion: reduce)").matches);
+      if (options.reduceMotion) return !!options.reduceMotion();
+      // Animations are enabled by default (explicit opt-out attribute only).
+      return document.documentElement.getAttribute("data-reduce-motion") === "on";
     };
 
     var root = document.createElement("div");
@@ -169,10 +244,11 @@
 
     var beams = BEAMS && BEAMS.createTopologyBeamRenderer
       ? BEAMS.createTopologyBeamRenderer(canvas, {
-          paused: reduceMotion,
+          paused: function () { return reduceMotion() || document.hidden; }, // TM layoutTopologyBeams
           edgeAlpha: function (id) {
+            // Read live per frame (never rebuild LUTs on hover). Unrelated = 0.12 like TM.
             if (!focusState) return 1;
-            return focusState.edges.has(id) ? 1 : 0;
+            return focusState.edges.has(id) ? 1 : 0.12;
           },
         })
       : null;
@@ -202,7 +278,14 @@
     var measureQueued = false;
     var followUntil = 0;
     var resizeObserver = null;
+    var themeObserver = null;
     var layoutTimer = 0;
+    var needClockSync = false;
+    var nodeFlow = {};     // node/fold id -> visual & flow state
+    var edgeFlow = {};     // edge id -> { active, swNum, swAttr, color }
+    var sessionExec = {};  // session id -> bool (fresh active session on non-offline/paused device)
+    var tooltipTimer = null;
+    var tipWarmUntil = 0;
 
     // ---- attribution indexes -------------------------------------------
     function buildIndex() {
@@ -395,20 +478,15 @@
 
     function applyFocus(nextFocus) {
       focusState = nextFocus;
+      // Beams read focusState inside their per-frame edgeAlpha callback — no
+      // beams.update() call on hover (zero LUT rebuilds, identical to Token Monitor).
       if (!focusState) {
         stageEl.removeAttribute("data-focus");
-        stageEl.style.removeProperty("--fg-focus-rgb");
         Object.keys(nodeEls).forEach(function (id) { nodeEls[id].removeAttribute("data-related"); });
         Object.keys(linkEls).forEach(function (id) { linkEls[id].removeAttribute("data-related"); });
-        if (beams) refreshBeams();
         return;
       }
       stageEl.setAttribute("data-focus", "true");
-      // Shared repository ports take the focused member's identity color while
-      // a member path is focused (neutral otherwise).
-      var focusMember = focusState.focusMember || (focusState.hoverNodeId ? nodeMemberId(focusState.hoverNodeId) : null);
-      if (focusMember) stageEl.style.setProperty("--fg-focus-rgb", hexToRgbTuple(memberColor(focusMember)));
-      else stageEl.style.removeProperty("--fg-focus-rgb");
       var nSet = new Set(focusState.nodes), eSet = new Set(focusState.edges);
       // Fold cards light up when they contain hidden items belonging to the focus path.
       Object.keys(groupMeta).forEach(function (gid) {
@@ -529,7 +607,237 @@
       return out;
     }
 
+    // ---- truthful execution / recent / online state model ----------------
+    // Six business states (all cards keep opacity:1 when not hovered):
+    //   executing (正在执行/工作中/执行中): fresh confirmed open work, dynamic sweep + beams
+    //   recent    (近期活跃): open session/device work present, last server confirmation
+    //                         outside the freshness window -> static, no sweep/beams
+    //   idle      (在线): online heartbeat, no executing session -> static
+    //   stale     (静默): status stale or heartbeat overdue (unknown) -> static
+    //   paused    (已暂停): stopped or device paused -> static
+    //   offline   (离线): offline -> static
+    // (blocked = 受阻 red status text; completed = clean card.)
+    function computeFlowStates() {
+      sessionExec = {};
+      nodeFlow = {};
+      var ids = Object.keys(nodeById);
+
+      function baseFlow(kind, accent) {
+        return {
+          kind: kind, executing: false, stateKind: "", statusText: null, statusCls: "",
+          accent: accent, activeColors: [], multi: false, inLive: false, outLive: false,
+        };
+      }
+
+      // Pass 1 — sessions.
+      ids.forEach(function (id) {
+        var n = nodeById[id];
+        if (n.kind !== "session") return;
+        var d = n.detail || {};
+        var st = n.status || "";
+        var devId = idx.sessionDevice[id] || (d.device_id ? "device:" + d.device_id : null);
+        var devNode = devId && nodeById[devId];
+        var devUnavailable = !!(devNode && (
+          devNode.status === "offline" || devNode.status === "stopped" || devNode.status === "unknown"
+          || (devNode.detail && devNode.detail.paused === true)
+        ));
+        var om = idx.sessionMember[id] || d.member_id || null;
+        var flow = baseFlow("session", om ? memberDisplayColor(om) : memberDisplayColor(null));
+        if (st === "blocked") {
+          flow.stateKind = "blocked"; flow.statusText = "受阻"; flow.statusCls = "is-blocked";
+        } else if (st === "stale") {
+          flow.stateKind = "stale"; flow.statusText = "静默"; flow.statusCls = "is-muted";
+        } else if (st === "completed") {
+          flow.stateKind = "completed";
+        } else if (st === "active" && n.confidence === "observed" && !devUnavailable) {
+          // Exact backend graph.rs runs.active predicate: status_open && fresh,
+          // additionally guarded against offline/stopped/paused/unknown device.
+          flow.stateKind = "executing"; flow.executing = true;
+          flow.statusText = "执行中"; flow.statusCls = "is-live";
+          sessionExec[id] = true;
+        } else if (st === "active") {
+          flow.stateKind = "recent"; flow.statusText = "近期活跃"; flow.statusCls = "is-recent";
+        } else {
+          flow.stateKind = "recent";
+        }
+        nodeFlow[id] = flow;
+      });
+
+      // Pass 2 — devices (working presence + non-paused + at least one executing session).
+      ids.forEach(function (id) {
+        var n = nodeById[id];
+        if (n.kind !== "device") return;
+        var d = n.detail || {};
+        var st = n.status || "";
+        var om = idx.deviceMember[id] ? idx.deviceMember[id].slice(7) : (d.member_id || null);
+        var flow = baseFlow("device", om ? memberDisplayColor(om) : memberDisplayColor(null));
+        if (st === "offline") { flow.stateKind = "offline"; flow.statusText = "离线"; flow.statusCls = "is-muted"; }
+        else if (st === "idle") { flow.stateKind = "idle"; flow.statusText = "在线"; flow.statusCls = "is-muted"; }
+        else if (st === "stopped" || d.paused === true) { flow.stateKind = "paused"; flow.statusText = "已暂停"; flow.statusCls = "is-muted"; }
+        else if (st === "unknown") { flow.stateKind = "stale"; flow.statusText = "静默"; flow.statusCls = "is-muted"; }
+        else if (st === "working") {
+          var hasExec = false;
+          for (var sid in sessionExec) {
+            if (sessionExec.hasOwnProperty(sid) && sessionExec[sid] && idx.sessionDevice[sid] === id) { hasExec = true; break; }
+          }
+          if (hasExec) { flow.executing = true; flow.stateKind = "executing"; flow.statusText = "工作中"; flow.statusCls = "is-live"; }
+          else { flow.stateKind = "recent"; flow.statusText = "近期活跃"; flow.statusCls = "is-recent"; }
+        }
+        nodeFlow[id] = flow;
+      });
+
+      // Pass 3 — members (working presence + at least one executing device).
+      ids.forEach(function (id) {
+        var n = nodeById[id];
+        if (n.kind !== "member") return;
+        var st = n.status || "";
+        var mid = id.slice(7);
+        var flow = baseFlow("member", memberDisplayColor(mid));
+        if (st === "offline") { flow.stateKind = "offline"; flow.statusText = "离线"; flow.statusCls = "is-muted"; }
+        else if (st === "idle") { flow.stateKind = "idle"; flow.statusText = "在线"; flow.statusCls = "is-muted"; }
+        else if (st === "stopped") { flow.stateKind = "paused"; flow.statusText = "已暂停"; flow.statusCls = "is-muted"; }
+        else if (st === "unknown") { flow.stateKind = "stale"; flow.statusText = "静默"; flow.statusCls = "is-muted"; }
+        else if (st === "working") {
+          var hasExec = false;
+          Object.keys(idx.memberDevices[id] || {}).forEach(function (did) {
+            if (nodeFlow[did] && nodeFlow[did].executing) hasExec = true;
+          });
+          if (hasExec) { flow.executing = true; flow.stateKind = "executing"; flow.statusText = "工作中"; flow.statusCls = "is-live"; }
+          else { flow.stateKind = "recent"; flow.statusText = "近期活跃"; flow.statusCls = "is-recent"; }
+        }
+        nodeFlow[id] = flow;
+      });
+
+      // Pass 4 — repositories: executing iff >=1 executing session runs in this repo.
+      // Shared repositories with multiple executing members use TM's multi-band
+      // has-tool-gradient; single member uses single-color sweep; colors ordered by
+      // sorted memberId so refresh never shuffles band order.
+      ids.forEach(function (id) {
+        var n = nodeById[id];
+        if (n.kind !== "repository") return;
+        var memberIds = {};
+        Object.keys(sessionExec).forEach(function (sid) {
+          if (!sessionExec[sid]) return;
+          if (idx.sessionRepo[sid] !== id) return;
+          var om = nodeMemberId(sid);
+          if (om) memberIds[om] = true;
+        });
+        var mids = Object.keys(memberIds).sort();
+        var flow = baseFlow("repository", "rgba(var(--overlay-rgb), 0.45)");
+        var colors = [];
+        mids.forEach(function (m) { var c = memberDisplayColor(m); if (colors.indexOf(c) < 0) colors.push(c); });
+        flow.activeColors = colors;
+        if (colors.length > 0) {
+          flow.executing = true;
+          flow.stateKind = "executing";
+          flow.accent = colors[0];
+          flow.multi = colors.length > 1;
+        }
+        nodeFlow[id] = flow;
+      });
+    }
+
+    function sessionMatchesWorkspaceEdge(sid, e) {
+      var sd = (nodeById[sid] && nodeById[sid].detail) || {};
+      var ews = (e.detail && e.detail.workspace_id) || null;
+      if (sd.workspace_id && ews) return sd.workspace_id === ews;
+      return idx.sessionDevice[sid] === e.from && idx.sessionRepo[sid] === e.to;
+    }
+
+    function computeFoldAndEdgeFlows() {
+      // Fold cards summarize hidden children — live iff hidden children are executing.
+      Object.keys(groupMeta).forEach(function (gid) {
+        var m = groupMeta[gid];
+        var colors = {};
+        var execCount = 0;
+        m.children.forEach(function (cid) {
+          if (sessionExec[cid] || (nodeFlow[cid] && nodeFlow[cid].executing)) {
+            execCount++;
+            var om = nodeMemberId(cid) || nodeMemberId(m.parentId);
+            if (om) colors[memberDisplayColor(om)] = true;
+          }
+        });
+        var ac = Object.keys(colors).sort();
+        var pColor = (m.parentId && nodeFlow[m.parentId]) ? nodeFlow[m.parentId].accent : memberDisplayColor(null);
+        nodeFlow[gid] = {
+          kind: (groupNodes[gid] && groupNodes[gid].kind) || "session",
+          executing: execCount > 0, stateKind: execCount > 0 ? "executing" : "idle",
+          statusText: null, statusCls: "", accent: ac[0] || pColor, activeColors: ac, multi: false,
+          inLive: false, outLive: false,
+        };
+      });
+
+      // Structural weights (independent of active state) for TM width formula sw = 1.15 + share*0.85.
+      function edgeWeight(e) {
+        if (e.aggregate) {
+          var m = groupMeta[e.to.replace(/^edge:agg:/, "")] || groupMeta[(e.id || "").replace(/^edge:agg:/, "")];
+          return m ? Math.max(1, m.children.length) : 1;
+        }
+        if (e.kind === "runs") return 1;
+        if (e.kind === "owns") {
+          var c = 0;
+          Object.keys(idx.sessionDevice).forEach(function (sid) { if (idx.sessionDevice[sid] === e.to) c++; });
+          return c;
+        }
+        if (e.kind === "workspace") {
+          var cw = 0;
+          Object.keys(idx.sessionDevice).forEach(function (sid) {
+            if (idx.sessionDevice[sid] === e.from && idx.sessionRepo[sid] === e.to) cw++;
+          });
+          return cw;
+        }
+        return 1;
+      }
+
+      var allForWeights = allEdges.concat(aggEdges);
+      var denomByKey = {};
+      allForWeights.forEach(function (e) {
+        var gk = (e.aggregate ? "agg" : e.kind) + "|" + e.from;
+        denomByKey[gk] = (denomByKey[gk] || 0) + edgeWeight(e);
+      });
+
+      // Reset per-side port liveness, then derive from flowing drawn edges below.
+      Object.keys(nodeFlow).forEach(function (id) { nodeFlow[id].inLive = false; nodeFlow[id].outLive = false; });
+
+      edgeFlow = {};
+      var visibleSet = {};
+      visibleIds.forEach(function (id) { visibleSet[id] = true; });
+
+      allForWeights.forEach(function (e) {
+        var om = edgeMemberId(e);
+        var color = om ? memberDisplayColor(om) : memberDisplayColor(null);
+        if (e.aggregate && nodeFlow[e.to] && nodeFlow[e.to].activeColors.length) color = nodeFlow[e.to].activeColors[0];
+        var active = false;
+        if (e.aggregate) {
+          active = !!(nodeFlow[e.from] && nodeFlow[e.from].executing && nodeFlow[e.to] && nodeFlow[e.to].executing);
+        } else if (e.kind === "owns") {
+          active = !!(nodeFlow[e.from] && nodeFlow[e.from].executing && nodeFlow[e.to] && nodeFlow[e.to].executing);
+        } else if (e.kind === "workspace") {
+          if (nodeFlow[e.from] && nodeFlow[e.from].executing && nodeFlow[e.to] && nodeFlow[e.to].executing) {
+            for (var sid in sessionExec) {
+              if (sessionExec.hasOwnProperty(sid) && sessionExec[sid] && sessionMatchesWorkspaceEdge(sid, e)) { active = true; break; }
+            }
+          }
+        } else if (e.kind === "runs") {
+          active = !!sessionExec[e.to] && (!idx.sessionRepo[e.to] || idx.sessionRepo[e.to] === e.from);
+        }
+        var w = edgeWeight(e);
+        var gk = (e.aggregate ? "agg" : e.kind) + "|" + e.from;
+        var denom = denomByKey[gk] || 0;
+        var share = denom > 0 ? Math.max(0, Math.min(1, w / denom)) : 0;
+        var swNum = Math.round((1.15 + share * 0.85) * 100) / 100; // TM layoutTopologyLinks exact formula
+        edgeFlow[e.id] = { active: active, swNum: swNum, swAttr: swNum.toFixed(2), color: color, share: share };
+
+        var drawn = e.aggregate ? (visibleSet[e.from] && visibleSet[e.to]) : !!visEdgeIdsMap[e.id];
+        if (active && drawn) {
+          if (nodeFlow[e.from]) nodeFlow[e.from].outLive = true;
+          if (nodeFlow[e.to]) nodeFlow[e.to].inLive = true;
+        }
+      });
+    }
+
     function buildColumns() {
+      computeFlowStates();
       groupNodes = {};
       groupMeta = {};
       foldCount = 0;
@@ -597,8 +905,8 @@
       // Active sessions first (Token Monitor surfaces live sessions), then rank by
       // repo -> owning member -> device to keep same-color runs non-crossing.
       var sessionsSorted = sortStable("session", sessions, sessions.slice().sort(function (a, b) {
-        var sa = nodeById[a].status === "active" ? 0 : 1;
-        var sb = nodeById[b].status === "active" ? 0 : 1;
+        var sa = sessionExec[a] ? 0 : (nodeById[a].status === "active" ? 1 : 2);
+        var sb = sessionExec[b] ? 0 : (nodeById[b].status === "active" ? 1 : 2);
         if (sa !== sb) return sa - sb;
         var ra = sessionRank(a), rb = sessionRank(b);
         for (var i = 0; i < 3; i++) if (ra[i] !== rb[i]) return ra[i] - rb[i];
@@ -713,6 +1021,7 @@
           detail: { source: m.kind === "session" ? "session-cli" : null },
         });
       });
+      computeFoldAndEdgeFlows();
     }
     var visEdgeIdsMap = {};
     var aggEdges = [];
@@ -723,10 +1032,15 @@
     // side; a session has a single left (in) port. All in-edges share the left
     // anchor and all out-edges share the right anchor, both at the vertical
     // center of the card edge — no per-edge port fan-out.
-    function portsHtml(kind) {
-      if (kind === "member") return '<span class="fg-port fg-port-out" aria-hidden="true"></span>';
-      if (kind === "device" || kind === "repository") return '<span class="fg-port fg-port-in" aria-hidden="true"></span><span class="fg-port fg-port-out" aria-hidden="true"></span>';
-      if (kind === "session") return '<span class="fg-port fg-port-in" aria-hidden="true"></span>';
+    function portsHtml(kind, id) {
+      var flow = nodeFlow[id] || {};
+      var inCls = "fg-port fg-port-in" + (flow.inLive ? " is-live" : "");
+      var outCls = "fg-port fg-port-out" + (flow.outLive ? " is-live" : "");
+      var inSpan = '<span class="' + inCls + '" data-port="in:' + esc(id) + '" aria-hidden="true"></span>';
+      var outSpan = '<span class="' + outCls + '" data-port="out:' + esc(id) + '" aria-hidden="true"></span>';
+      if (kind === "member") return outSpan;
+      if (kind === "device" || kind === "repository") return inSpan + outSpan;
+      if (kind === "session") return inSpan;
       return "";
     }
 
@@ -737,27 +1051,46 @@
       return "";
     }
 
-    // Only meaningful / abnormal state text stays on the card; normal states
-    // (idle, completed, unknown) stay clean. Details live in the tooltip.
-    function statusHint(kind, status) {
-      if (kind === "session") {
-        if (status === "active") return { text: "活跃", cls: "is-live" };
-        if (status === "blocked") return { text: "受阻", cls: "is-blocked" };
-        if (status === "stale") return { text: "静默", cls: "is-muted" };
-        return null;
+    function nodeAccentOf(n) {
+      var flow = nodeFlow[n.id];
+      if (flow && flow.accent) return flow.accent;
+      var om = nodeMemberId(n.id);
+      return om ? memberDisplayColor(om) : "rgba(var(--overlay-rgb), 0.45)";
+    }
+
+    function workspaceGradientOf(n) {
+      var flow = nodeFlow[n.id];
+      if (flow && flow.multi && flow.activeColors.length > 1) {
+        // Exact Token Monitor hub multi-tool gradient syntax (dashboard.js hubsHtml).
+        return "linear-gradient(115deg, " + flow.activeColors.map(function (c) {
+          return "color-mix(in srgb, " + c + " 54%, transparent)";
+        }).join(", ") + ")";
       }
-      if (kind === "member" || kind === "device") {
-        if (status === "working") return { text: "工作中", cls: "is-live" };
-        if (status === "stopped") return { text: "已暂停", cls: "is-muted" };
-        if (status === "offline") return { text: "离线", cls: "is-muted" };
-        if (status === "blocked") return { text: "受阻", cls: "is-blocked" };
+      return "";
+    }
+
+    function applyNodeVars(el, n) {
+      var accent = nodeAccentOf(n);
+      el.style.setProperty("--node-accent", accent);
+      el.style.setProperty("--node-color", accent);
+      if (accent.charAt(0) === "#") el.style.setProperty("--node-rgb", hexToRgbTuple(accent));
+      else el.style.setProperty("--node-rgb", "236,235,232");
+      var wg = workspaceGradientOf(n);
+      if (wg) {
+        el.style.setProperty("--workspace-gradient", wg);
+        el.setAttribute("data-workspace-gradient", wg);
+      } else {
+        el.style.removeProperty("--workspace-gradient");
+        el.removeAttribute("data-workspace-gradient");
       }
-      return null;
+      el.setAttribute("data-state-kind", (nodeFlow[n.id] && nodeFlow[n.id].stateKind) || "idle");
     }
 
     function cardInnerHtml(n) {
       var kind = n.kind;
+      var id = n.id;
       var isFold = !!n.collapsedCount;
+      var flow = nodeFlow[id];
       var iconHtml = "";
       if (!isFold) {
         if (kind === "session") {
@@ -768,8 +1101,7 @@
       }
       var rightHtml = "";
       if (!isFold) {
-        var hint = statusHint(kind, n.status);
-        if (hint) rightHtml = '<span class="fg-state ' + hint.cls + '">' + esc(hint.text) + "</span>";
+        if (flow && flow.statusText) rightHtml = '<span class="fg-state ' + flow.statusCls + '">' + esc(flow.statusText) + "</span>";
         else if (kind === "repository" && n.detail && n.detail.open_sessions) rightHtml = '<span class="fg-num">' + n.detail.open_sessions + "</span>";
       }
       var titleText;
@@ -778,16 +1110,21 @@
       } else {
         titleText = n.label || "";
       }
-      return portsHtml(isFold ? "" : kind) +
+      var sweep = flow && flow.executing
+        ? (flow.multi ? '<span class="fg-workspace-border" aria-hidden="true"></span>' : SWEEP_HTML)
+        : "";
+      return portsHtml(isFold ? "" : kind, id) +
         '<div class="fg-line1">' + iconHtml +
         '<span class="fg-title">' + esc(titleText) + "</span>" + rightHtml +
-        "</div>";
+        "</div>" + sweep;
     }
 
     function nodeClass(data, id) {
       var cls = "fg-node fg-" + data.kind;
-      var active = data.status === "working" || data.status === "active";
+      var flow = nodeFlow[id];
+      var active = flow ? flow.executing : (data.status === "working" || data.status === "active");
       if (active) cls += " is-active";
+      if (flow && flow.multi) cls += " has-tool-gradient";
       if (data.status) cls += " fg-status-" + data.status;
       if (data.collapsedCount) cls += " fg-fold";
       if (selectedId === id) cls += " fg-selected";
@@ -796,18 +1133,14 @@
     }
 
     function nodeHtml(n) {
-      var om = n.group ? null : (nodeMemberId(n.id));
-      var color = om ? memberColor(om) : NEUTRAL;
-      var rgb = hexToRgbTuple(color);
       var el = document.createElement("div");
       el.className = nodeClass(n, n.id);
-      el.style.setProperty("--node-rgb", rgb);
-      el.style.setProperty("--node-color", color);
       el.setAttribute("data-node-id", n.id);
       el.setAttribute("data-kind", n.kind);
+      applyNodeVars(el, n);
       el.setAttribute("role", "listitem");
       el.tabIndex = 0;
-      el.setAttribute("aria-label", (n.label || n.id) + "，" + statusLabel(n.status || (n.collapsedCount ? "折叠" : "")));
+      el.setAttribute("aria-label", (n.label || n.id) + "，" + (nodeFlow[n.id] && nodeFlow[n.id].statusText ? nodeFlow[n.id].statusText : statusLabel(n.status || (n.collapsedCount ? "折叠" : ""))));
       el.innerHTML = cardInnerHtml(n);
       return el;
     }
@@ -818,10 +1151,13 @@
       var data = groupNodes[id] || nodeById[id];
       if (!data) return null;
       var cur = nodeEls[id];
+      var flow = nodeFlow[id] || {};
       var sig = (data.label || "") + "|" + (data.status || "") + "|" + (data.collapsedCount || 0)
         + "|" + (data.source || "") + "|" + (data.kind || "")
         + "|" + (data.detail && data.detail.open_sessions || 0)
-        + "|" + (nodeMemberId(id) || "");
+        + "|" + (flow.executing ? 1 : 0) + "|" + (flow.stateKind || "")
+        + "|" + (flow.statusText || "") + "|" + (flow.inLive ? 1 : 0) + "|" + (flow.outLive ? 1 : 0)
+        + "|" + (flow.multi ? 1 : 0) + "|" + (flow.activeColors || []).join(",");
       if (!cur) {
         cur = nodeHtml(data);
         cur._sig = sig;
@@ -829,13 +1165,12 @@
       } else if (cur._sig !== sig) {
         cur.className = nodeClass(data, id);
         cur.innerHTML = cardInnerHtml(data);
-        var om2 = data.group ? null : nodeMemberId(id);
-        var c2 = om2 ? memberColor(om2) : NEUTRAL;
-        cur.style.setProperty("--node-rgb", hexToRgbTuple(c2));
-        cur.style.setProperty("--node-color", c2);
+        applyNodeVars(cur, data);
         cur._sig = sig;
-        cur.setAttribute("aria-label", (data.label || id) + "，" + statusLabel(data.status || (data.collapsedCount ? "折叠" : "")));
+        cur.setAttribute("aria-label", (data.label || id) + "，" + (flow.statusText || statusLabel(data.status || "")));
+        needClockSync = true;
       }
+      applyNodeVars(cur, data);
       if (selectedId === id) cur.classList.add("fg-selected");
       else cur.classList.remove("fg-selected");
       void force;
@@ -899,7 +1234,9 @@
       countEl.textContent = total + " 节点";
       updateFoldButton();
       if (focusState) applyFocus(focusState);
+      needClockSync = true;
       scheduleMeasure();
+      syncFlowAnimationClock();
       playFlip(prevPos, leaving);
     }
 
@@ -990,39 +1327,52 @@
       return out;
     }
 
-    function measureAndDraw() {
-      if (!graph) return;
-      var spaceW = spaceEl.clientWidth;
-      var spaceH = spaceEl.offsetHeight;
-      // Grid fills at least the visible viewport height so columns center.
-      var scrollH = scrollEl.clientHeight;
-      gridEl.style.minHeight = Math.max(scrollH, 260) + "px";
-      spaceH = spaceEl.offsetHeight;
+    // Token Monitor topologyDurationMs (verbatim logic, parsed from --topo-dur).
+    function topologyDurationMs() {
+      var m = /^\s*([\d.]+)(ms|s)\s*$/.exec(getComputedStyle(stageEl).getPropertyValue("--topo-dur"));
+      return m ? Number(m[1]) * (m[2] === "s" ? 1000 : 1) : TOPO_DUR;
+    }
 
+    // Token Monitor syncTopologyAnimationClock: join the document clock even when
+    // a card or link appears mid-cycle, so CSS sweeps and canvas beams hand over.
+    function syncFlowAnimationClock() {
+      needClockSync = false;
+      var anims = stageEl.getAnimations ? stageEl.getAnimations({ subtree: true }) : [];
+      for (var i = 0; i < anims.length; i++) {
+        var a = anims[i];
+        if (a.animationName && a.animationName.indexOf("fg") === 0 && a.startTime !== 0) {
+          try { a.startTime = 0; } catch (e) { /* ignore detached animation */ }
+        }
+      }
+    }
+
+    function measurePositions() {
+      var svgRect = svg.getBoundingClientRect();
       positions = {};
-      var rectsById = {};
       visibleIds.forEach(function (id) {
         var el = nodeEls[id];
         if (!el || !el.parentNode) return;
         var r = el.getBoundingClientRect();
-        var sx = scrollEl.scrollLeft, sy = scrollEl.scrollTop;
-        var sRect = spaceEl.getBoundingClientRect();
-        // Rect relative to spaceEl content (scroll-independent):
-        var x = (r.left - sRect.left) + sx;
-        var y = (r.top - sRect.top) + sy;
-        positions[id] = { x: x, y: y, w: r.width, h: r.height };
-        rectsById[id] = positions[id];
+        // SVG content coordinates — scroll offsets cancel because both rects move together.
+        positions[id] = { x: r.left - svgRect.left, y: r.top - svgRect.top, w: r.width, h: r.height };
       });
+    }
 
-      layoutW = spaceW;
-      layoutH = Math.max(spaceH, scrollH, 260);
-      svg.setAttribute("viewBox", "0 0 " + layoutW.toFixed(1) + " " + layoutH.toFixed(1));
-      svg.setAttribute("width", layoutW);
-      svg.setAttribute("height", layoutH);
-      svg.style.height = layoutH + "px";
-      canvas.style.width = layoutW + "px";
-      canvas.style.height = layoutH + "px";
+    function measureAndDraw() {
+      if (!graph) return;
+      var scrollH = scrollEl.clientHeight;
+      // Grid fills at least the visible viewport height so columns center.
+      gridEl.style.minHeight = Math.max(scrollH, 260) + "px";
+      var svgRect = svg.getBoundingClientRect();
+      // TM viewBox: "0 0 round(w) round(h)", CSS box controls width/height (inset:0; 100%).
+      layoutW = Math.max(1, Math.round(svgRect.width || spaceEl.clientWidth));
+      layoutH = Math.max(1, Math.round(svgRect.height || Math.max(spaceEl.offsetHeight, scrollH, 260)));
+      var vb = "0 0 " + layoutW + " " + layoutH;
+      if (svg.getAttribute("viewBox") !== vb) svg.setAttribute("viewBox", vb);
+      svg.removeAttribute("width");
+      svg.removeAttribute("height");
 
+      measurePositions();
       drawLinks();
       refreshBeams();
 
@@ -1040,18 +1390,12 @@
       requestAnimationFrame(function () {
         measureFollowQueued = false;
         if (graph) {
-          // Skip resetting grid minHeight every frame; just recompute positions.
-          var sRect = spaceEl.getBoundingClientRect();
-          var sx = scrollEl.scrollLeft, sy = scrollEl.scrollTop;
-          positions = {};
-          visibleIds.forEach(function (id) {
-            var el = nodeEls[id];
-            if (!el || !el.parentNode) return;
-            var r = el.getBoundingClientRect();
-            positions[id] = { x: (r.left - sRect.left) + sx, y: (r.top - sRect.top) + sy, w: r.width, h: r.height };
-          });
-          layoutH = Math.max(spaceEl.offsetHeight, scrollEl.clientHeight, 260);
-          svg.setAttribute("height", layoutH);
+          var svgRect = svg.getBoundingClientRect();
+          layoutW = Math.max(1, Math.round(svgRect.width || layoutW));
+          layoutH = Math.max(1, Math.round(svgRect.height || layoutH));
+          var vb = "0 0 " + layoutW + " " + layoutH;
+          if (svg.getAttribute("viewBox") !== vb) svg.setAttribute("viewBox", vb);
+          measurePositions();
           drawLinks();
           refreshBeams();
         }
@@ -1068,23 +1412,37 @@
       });
     }
 
-    // Node-level shared anchors: every out-edge starts at the right edge
-    // center of its source card, every in-edge ends at the left edge center of
-    // its target card. SVG rails, beam pulses and DOM ports all derive from
-    // these exact two points.
+    // Token Monitor anchor model: measure real DOM [data-port] rect centers relative
+    // to the SVG rect. One shared port per node side — all links on that side start
+    // or end at the exact port center (verified identical in WebKit and Chromium).
     function computePorts(edges) {
       ports = {};
+      var svgRect = svg.getBoundingClientRect();
+      var sxScale = svgRect.width > 0 ? layoutW / svgRect.width : 1;
+      var syScale = svgRect.height > 0 ? layoutH / svgRect.height : 1;
+      var portAnchors = {};
+      var els = spaceEl.querySelectorAll("[data-port]");
+      for (var i = 0; i < els.length; i++) {
+        var pr = els[i].getBoundingClientRect();
+        if (pr.width <= 0 && pr.height <= 0) continue;
+        portAnchors[els[i].getAttribute("data-port")] = {
+          x: (pr.left + pr.width / 2 - svgRect.left) * sxScale,
+          y: (pr.top + pr.height / 2 - svgRect.top) * syScale,
+        };
+      }
       edges.forEach(function (e) {
         var a = positions[e.from], b = positions[e.to];
-        if (!a || !b) return;
-        ports[e.id] = {
-          p1: { x: a.x + a.w, y: a.y + a.h / 2 },
-          p2: { x: b.x, y: b.y + b.h / 2 },
-        };
+        var p1 = portAnchors["out:" + e.from];
+        var p2 = portAnchors["in:" + e.to];
+        if (!p1 && a) p1 = { x: (a.x + a.w + 0.25) * sxScale, y: (a.y + a.h / 2) * syScale };
+        if (!p2 && b) p2 = { x: (b.x - 0.25) * sxScale, y: (b.y + b.h / 2) * syScale };
+        if (p1 && p2) ports[e.id] = { p1: p1, p2: p2 };
       });
     }
 
     function pathD(p1, p2) {
+      // Exact Token Monitor control point formula (dashboard.js layoutTopologyLinks
+      // and topologyBeams.js buildPathLut): dx = max(24, (p2.x - p1.x) * 0.48).
       var dx = Math.max(24, (p2.x - p1.x) * 0.48);
       return "M" + p1.x.toFixed(1) + "," + p1.y.toFixed(1) + " C" + (p1.x + dx).toFixed(1) + "," + p1.y.toFixed(1) + " " + (p2.x - dx).toFixed(1) + "," + p2.y.toFixed(1) + " " + p2.x.toFixed(1) + "," + p2.y.toFixed(1);
     }
@@ -1094,18 +1452,17 @@
       var g = document.createElementNS(NS, "g");
       g.setAttribute("class", "fg-link");
       g.setAttribute("data-edge-id", e.id);
-      var hit = document.createElementNS(NS, "path");
-      hit.setAttribute("class", "fg-rail-hit");
-      hit.setAttribute("fill", "none");
+      g.setAttribute("data-from", e.from);
+      g.setAttribute("data-to", e.to);
       var rail = document.createElementNS(NS, "path");
       rail.setAttribute("class", "fg-rail");
       rail.setAttribute("fill", "none");
-      g.appendChild(hit);
       g.appendChild(rail);
       return g;
     }
 
     function drawLinks() {
+      computeEdgeFlowsSafe();
       var edges = visibleEdges();
       computePorts(edges);
       var seen = {};
@@ -1114,52 +1471,59 @@
         if (!pp) return;
         seen[e.id] = true;
         var g = linkEls[e.id];
-        var created = false;
         if (!g) {
           g = linkHtml(e);
           svg.appendChild(g);
           linkEls[e.id] = g;
-          created = true;
+          needClockSync = true;
         }
-        var stroke = e.aggregate && !e.ownerMember ? NEUTRAL : memberColor(edgeMemberId(e));
-        var path = g.children[1];
+        var ef = edgeFlow[e.id] || { active: false, swAttr: "1.30", color: memberDisplayColor(null) };
+        var path = g.children[0];
         var d = pathD(pp.p1, pp.p2);
-        if (path.getAttribute("d") !== d) path.setAttribute("d", d);
-        var hit = g.children[0];
-        if (hit.getAttribute("d") !== d) hit.setAttribute("d", d);
-        path.style.stroke = stroke;
-        var cls = "fg-rail" + (e.aggregate ? " is-agg" : "") + (e.active ? " is-active" : "");
-        if (path.getAttribute("class") !== cls) path.setAttribute("class", cls);
-        void created;
+        if (path.getAttribute("d") !== d) { path.setAttribute("d", d); needClockSync = true; }
+        if (path.getAttribute("stroke") !== ef.color) path.setAttribute("stroke", ef.color);
+        if (path.getAttribute("stroke-width") !== ef.swAttr) path.setAttribute("stroke-width", ef.swAttr);
+        var cls = "fg-rail" + (e.aggregate ? " is-agg" : "") + (ef.active ? " is-active" : "");
+        if (path.getAttribute("class") !== cls) { path.setAttribute("class", cls); needClockSync = true; }
       });
       Object.keys(linkEls).forEach(function (id) {
-        if (!seen[id]) { linkEls[id].remove(); delete linkEls[id]; }
+        if (!seen[id]) { linkEls[id].remove(); delete linkEls[id]; needClockSync = true; }
       });
       if (focusState) applyFocus(focusState);
+      if (needClockSync) syncFlowAnimationClock();
+    }
+
+    function computeEdgeFlowsSafe() {
+      // Recompute edge flows against latest visible positions/aggEdges without
+      // rebuilding columns (positions may have updated during FLIP follow frames).
+      if (graph && idx) computeFoldAndEdgeFlows();
     }
 
     function refreshBeams() {
       if (!beams) return;
+      var dur = topologyDurationMs();
+      var dark = isDark();
       if (reduceMotion()) {
-        beams.update([], { width: layoutW, height: layoutH, durationMs: TOPO_DUR, dark: isDark() });
+        beams.update([], { width: layoutW, height: layoutH, durationMs: dur, dark: dark, dpr: window.devicePixelRatio || 1 });
         return;
       }
       var list = [];
       visibleEdges().forEach(function (e) {
-        if (!e.active) return;
+        var ef = edgeFlow[e.id];
+        if (!ef || !ef.active) return;
         var pp = ports[e.id];
         if (!pp) return;
-        var om = edgeMemberId(e);
-        var color = om ? memberColor(om) : "#73BDF5";
+        var dly = HOP_DELAY[e.kind];
+        if (dly === undefined) dly = e.kind === "owns" ? 0.16 : 0.62;
         list.push({
           id: e.id, p1: pp.p1, p2: pp.p2,
-          color: color,
-          width: 1.5,
-          rate: 0, // 无真实 token 速率：只表达活跃状态，不伪造 tok/s
-          delay: HOP_DELAY[e.kind] || 0.62, // Token Monitor hop 时钟
+          color: ef.color,
+          width: ef.swNum, // exact rail width like TM spec.swNum (not a hardcoded constant)
+          rate: 0, // protocol has no live tok/s on edges: rate=0 -> TM baseline length 0.85, energy 0.82
+          delay: dly, // Token Monitor TOPOLOGY_HOP_DELAY (sync clock, phase offset 0)
         });
       });
-      beams.update(list, { width: layoutW, height: layoutH, durationMs: TOPO_DUR, dark: isDark(), dpr: window.devicePixelRatio || 1 });
+      beams.update(list, { width: layoutW, height: layoutH, durationMs: dur, dark: dark, dpr: window.devicePixelRatio || 1 });
     }
 
     // ---- tooltip --------------------------------------------------------
@@ -1167,7 +1531,7 @@
       var kind = n.kind;
       var d = n.detail || {};
       var om = nodeMemberId(n.id);
-      var color = om ? memberColor(om) : NEUTRAL;
+      var color = om ? memberDisplayColor(om) : memberDisplayColor(null);
       var head = esc(n.label || "");
       var meta = "";
       var stats = "";
@@ -1250,57 +1614,50 @@
       if (!tipEl.hidden) tipEl.hidden = true;
     }
 
-    // ---- interaction ----------------------------------------------------
+    // ---- interaction (Token Monitor previewTopologyNode / leaveTopologyNode) ----
     function onNodeEnter(id) {
       if (!nodeById[id] && !groupNodes[id]) return;
       var lf = lineageForNode(id);
+      // Lineage highlight is immediate on hover (no debounce).
       applyFocus({ nodes: lf.nodes, edges: lf.edges, hoverNodeId: id });
-      showTooltipFor(id);
+      // Tooltip: 350ms cold delay, instant when warm (500ms warm window after close).
+      var warm = (!tipEl.hidden) || performance.now() < tipWarmUntil;
+      if (tooltipTimer) { clearTimeout(tooltipTimer); tooltipTimer = null; }
+      if (warm) {
+        showTooltipFor(id);
+      } else {
+        tooltipTimer = setTimeout(function () {
+          tooltipTimer = null;
+          if (focusState && focusState.hoverNodeId === id) showTooltipFor(id);
+        }, 350);
+      }
     }
     function onNodeLeave() {
       applyFocus(null);
+      if (!tipEl.hidden) tipWarmUntil = performance.now() + 500;
+      if (tooltipTimer) { clearTimeout(tooltipTimer); tooltipTimer = null; }
       hideTooltip();
     }
 
     root.addEventListener("pointerover", function (ev) {
-      var linkG = ev.target.closest ? ev.target.closest(".fg-link") : null;
-      if (linkG) {
-        // Links are behind cards; highlight path of its owner member (or edge endpoints).
-        var e = edgeById[linkG.getAttribute("data-edge-id")] || null;
-        if (e) {
-          var lf = e.kind === "workspace" ? lineageForNode(e.from) : lineageForNode(e.to);
-          lf.nodes.add(e.from); lf.nodes.add(e.to);
-          applyFocus({ nodes: lf.nodes, edges: lf.edges, focusMember: edgeMemberId(e) });
-          if (focusState) focusState.edges.add(e.id);
-          Object.keys(linkEls).forEach(function (id) {
-            if (focusState.edges.has(id)) linkEls[id].setAttribute("data-related", "1");
-          });
-          hideTooltip();
-        }
-        return;
-      }
       var n = ev.target.closest ? ev.target.closest(".fg-node") : null;
-      if (n) {
-        var id = n.getAttribute("data-node-id");
-        if (!focusState || focusState.hoverNodeId !== id) {
-          onNodeEnter(id);
-          if (focusState) focusState.hoverNodeId = id;
-        }
-      }
+      if (!n) return;
+      if (ev.relatedTarget && ev.relatedTarget.closest && ev.relatedTarget.closest(".fg-node") === n) return;
+      var id = n.getAttribute("data-node-id");
+      onNodeEnter(id);
     });
 
     root.addEventListener("pointerout", function (ev) {
-      var to = ev.relatedTarget;
-      if (to && root.contains(to)) {
-        // Moving between two nodes handled by pointerover of the new node.
-        var fromNode = ev.target.closest ? ev.target.closest(".fg-node") : null;
-        var toNode = to.closest ? to.closest(".fg-node") : null;
-        if (fromNode && fromNode !== toNode) { applyFocus(null); hideTooltip(); }
-        if (!fromNode && !toNode) { applyFocus(null); hideTooltip(); }
-        return;
-      }
-      applyFocus(null);
-      hideTooltip();
+      var fromNode = ev.target.closest ? ev.target.closest(".fg-node") : null;
+      if (!fromNode) return;
+      var toNode = ev.relatedTarget && ev.relatedTarget.closest ? ev.relatedTarget.closest(".fg-node") : null;
+      // Exact Token Monitor leaveTopologyNode: only clear when leaving to non-card.
+      // Moving directly between two cards keeps focus uninterrupted (pointerover
+      // of the next card immediately re-targets lineage).
+      if (!toNode) onNodeLeave();
+    });
+    root.addEventListener("pointerleave", function () {
+      onNodeLeave();
     });
 
     scrollEl.addEventListener("scroll", function () {
@@ -1357,6 +1714,25 @@
       resizeObserver = new ResizeObserver(function () { scheduleMeasure(); });
       resizeObserver.observe(scrollEl);
     }
+    // Theme / color-scheme switches (Web or Tauri) update member display colors,
+    // beams composite mode ('lighter' vs 'source-over') and port accents automatically.
+    var lastDarkMode = isDark();
+    if (window.MutationObserver) {
+      themeObserver = new MutationObserver(function () {
+        var d = isDark();
+        var rm = document.documentElement.getAttribute("data-reduce-motion") || "";
+        if (d !== lastDarkMode || themeObserver._lastRm !== rm) {
+          lastDarkMode = d;
+          themeObserver._lastRm = rm;
+          if (graph) { renderColumnsDom(); scheduleMeasure(); }
+        }
+      });
+      themeObserver._lastRm = document.documentElement.getAttribute("data-reduce-motion") || "";
+      themeObserver.observe(document.documentElement, {
+        attributes: true,
+        attributeFilter: ["data-theme", "data-reduce-motion", "style", "class"],
+      });
+    }
 
     // ---- public API ------------------------------------------------------
     function update(nextGraph) {
@@ -1398,8 +1774,10 @@
 
     function destroy() {
       if (resizeObserver) resizeObserver.disconnect();
+      if (themeObserver) themeObserver.disconnect();
       if (beams) beams.destroy();
       clearTimeout(layoutTimer);
+      if (tooltipTimer) clearTimeout(tooltipTimer);
       tipEl.remove();
       root.remove();
     }
@@ -1407,10 +1785,19 @@
     return {
       update: update,
       setFilters: setFilters,
-      refreshTheme: function () { scheduleMeasure(); },
+      refreshTheme: function () { lastDarkMode = isDark(); if (graph) renderColumnsDom(); scheduleMeasure(); },
+      inspect: function () { return { nodeFlow: nodeFlow, edgeFlow: edgeFlow, sessionExec: sessionExec, ports: ports, positions: positions, beams: beams }; },
       destroy: destroy,
     };
   }
 
-  window.MyPulseFlowGraph = { create: createFlowGraph, memberColor: memberColor, PALETTE: PALETTE };
+  window.MyPulseFlowGraph = {
+    create: createFlowGraph,
+    memberColor: memberColor,
+    memberDisplayColor: memberDisplayColor,
+    effectiveColor: effectiveColor,
+    displayColor: displayColor,
+    PALETTE: PALETTE,
+    HOP_DELAY: HOP_DELAY,
+  };
 })();

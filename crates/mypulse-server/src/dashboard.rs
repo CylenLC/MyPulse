@@ -72,3 +72,62 @@ pub async fn beams_script() -> Response {
     )
         .into_response()
 }
+
+#[cfg(test)]
+mod shared_live_flow_tests {
+    use super::{APP_CSS, BEAMS_JS, FLOW_JS, TOKENS_CSS};
+
+    const BEGIN: &str = "/* BEGIN shared live-flow (synced by scripts/sync_live_flow.py) */";
+    const END: &str = "/* END shared live-flow */";
+
+    #[test]
+    fn embedded_flow_assets_match_shared_sources() {
+        assert_eq!(
+            FLOW_JS,
+            include_str!("../../../shared/live-flow/flow-graph.js"),
+            "embedded flow-graph.js drifted from shared source; run scripts/sync_live_flow.py"
+        );
+        assert_eq!(
+            BEAMS_JS,
+            include_str!("../../../shared/live-flow/vendor/topology-beams.js"),
+            "embedded topology-beams.js drifted from shared source"
+        );
+        assert_eq!(
+            TOKENS_CSS,
+            include_str!("../../../shared/live-flow/tokens.css"),
+            "embedded tokens.css drifted from shared source"
+        );
+        let css = include_str!("../../../shared/live-flow/flow-graph.css");
+        let want_block = format!("{BEGIN}\n{}\n{END}", css.trim());
+        assert_eq!(APP_CSS.matches(BEGIN).count(), 1);
+        assert_eq!(APP_CSS.matches(END).count(), 1);
+        let s = APP_CSS.find(BEGIN).unwrap();
+        let e = APP_CSS.find(END).unwrap() + END.len();
+        assert_eq!(
+            &APP_CSS[s..e],
+            want_block,
+            "embedded app.css flow block drifted"
+        );
+        let outside = format!("{}\n{}", &APP_CSS[..s], &APP_CSS[e..]);
+        let mut outside_clean = String::new();
+        let mut rest = outside.as_str();
+        while let Some(s_idx) = rest.find("/*") {
+            outside_clean.push_str(&rest[..s_idx]);
+            match rest[s_idx..].find("*/") {
+                Some(e_idx) => rest = &rest[s_idx + e_idx + 2..],
+                None => {
+                    rest = "";
+                    break;
+                }
+            }
+        }
+        outside_clean.push_str(rest);
+        for line in outside_clean.lines() {
+            let sel = line.trim_start();
+            assert!(
+                !sel.starts_with(".fg-"),
+                "unexpected bare .fg-* selector outside shared markers: {sel}"
+            );
+        }
+    }
+}

@@ -80,10 +80,13 @@
   --panel-rgb: 30, 30, 30;
   --sunken-rgb: 6, 6, 6;
   --glass: rgba(var(--glass-rgb), var(--glass-alpha));
-  /* Live Token Monitor computed values under native-liquid-glass (depth=0.32) */
+  /* Live Token Monitor dashboard.html computed values under native-liquid-glass.
+     dashboard.js applyAppearance() overrides --line-alpha (0.1+0.32*0.09 = 0.129)
+     and --glass-alpha (0.35); --line-strong-alpha and --control-alpha stay at
+     styles.css :root defaults (0.238 / 0.049) because dashboard.js never overrides them. */
   --line-alpha: 0.129;
-  --line-strong-alpha: 0.225;
-  --control-alpha: 0.044;
+  --line-strong-alpha: 0.238;
+  --control-alpha: 0.049;
   --surface-top-rim: rgba(255, 255, 255, 0.05);
 
   --line: rgba(var(--line-rgb), var(--line-alpha));
@@ -197,10 +200,12 @@ html[data-theme="light"] {
   --purple: #b394f4;
   --violet: #7757cf;
   --violet-rgb: 119, 87, 207;
-  --yellow: #c9a227;
-  --red: #cf4457;
-  --red-rgb: 207, 68, 87;
-  --amber: #c0782f;
+  /* themeCssVarEntries() flips ONLY --success on light themes; --yellow/--red/--orange
+     remain identical to dark (verified on live dashboard.html computed styles). */
+  --yellow: #f1d973;
+  --red: #f47788;
+  --red-rgb: 244, 119, 136;
+  --amber: #f4b06a;
   --chart: rgb(var(--chart-rgb));
 
   --status-online: #18794e;
@@ -236,19 +241,26 @@ html[data-material="solid"] .app {
   html body, html .app { background: rgb(var(--glass-rgb)); }
 }
 
-@media (prefers-reduced-motion: reduce) {
-  :root { --dur-1: 0ms; --dur-2: 0ms; --dur-3: 0ms; }
-  *, *::before, *::after {
-    animation-duration: 0.001ms !important;
-    animation-iteration-count: 1 !important;
-    transition-duration: 0.001ms !important;
-    scroll-behavior: auto !important;
-  }
+/* Liquid Glass control specular highlight (styles.css --liquid-glass-specular).
+   Reflection light stays white on both dark and light themes. */
+html.native-liquid-glass {
+  --liquid-glass-specular: inset 0 1px 0 rgba(255, 255, 255, 0.16), inset 0 -1px 0 rgba(255, 255, 255, 0.035);
 }
 
+/* Motion policy: flow and border animations are ENABLED by default (including the
+   flow graph's waveguide pulses and running-state sweeps), even when macOS system
+   "Reduce Motion" is toggled on. Only an explicit host opt-out attribute
+   (html[data-reduce-motion="on"]) disables motion. */
+html[data-reduce-motion="on"] {
+  --dur-1: 0ms;
+  --dur-2: 0ms;
+  --dur-3: 0ms;
+}
 html[data-reduce-motion="on"] *,
 html[data-reduce-motion="on"] *::before,
 html[data-reduce-motion="on"] *::after {
   animation-duration: 0.001ms !important;
+  animation-iteration-count: 1 !important;
   transition-duration: 0.001ms !important;
+  scroll-behavior: auto !important;
 }

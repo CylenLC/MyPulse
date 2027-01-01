@@ -7,9 +7,11 @@ its origin, the license, and the local path(s) where it is used.
 
 - **Source**: https://github.com/Javis603/token-monitor
   `src/electron/renderer/dashboard/topologyBeams.js` @ commit `35caa4f1`
-- **Local copy**: `crates/mypulse-server/static/vendor/topology-beams.js`
-- **Used by**: Web Dashboard live activity flow graph (`static/js/flow-graph.js`), embedded into the server binary via `include_str!`
-- **Modifications**: none — vendored verbatim with an attribution header prepended
+- **Canonical local copy**: `shared/live-flow/vendor/topology-beams.js`
+- **Synced local copies**: `crates/mypulse-server/static/vendor/topology-beams.js`,
+  `crates/mypulse-desktop/ui/vendor/topology-beams.js`
+- **Used by**: Web Dashboard and Tauri Desktop live activity flow graph (`flow-graph.js`), embedded into both binaries via `include_str!` / Tauri bundling
+- **Modifications**: none — vendored verbatim with an attribution header prepended (verified byte-identical body)
 - **License**: MIT License
 
 ```
@@ -36,9 +38,13 @@ OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 SOFTWARE.
 ```
 
-Design tokens and interaction patterns in `crates/mypulse-server/static/tokens.css`
-and parts of `static/app.css` are adapted (rewritten, not copied wholesale) from
-Token Monitor's MIT-licensed stylesheet; they follow the same license above.
+Design tokens, running-state border sweep / sheen / port-flash keyframes, rail and
+port styles, and the categorical member color palette (`fallbackModelColors`) in
+`shared/live-flow/tokens.css`, `shared/live-flow/flow-graph.css`,
+`shared/live-flow/flow-graph.js` (synced verbatim via `scripts/sync_live_flow.py` to
+both Web `static/` and Desktop `ui/`) and parts of `static/app.css` are derived from
+Token Monitor's MIT-licensed `themePresets.js`, `styles.css`, `dashboard.css`,
+`dashboard.js`, and `usageCharts.js`; they follow the same MIT license above.
 
 ---
 
