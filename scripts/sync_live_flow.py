@@ -24,7 +24,7 @@ Guarantees (Round 7 hardening, after the Round 4 silent-CSS-skip regression):
     (including orphans inside @media blocks).
   - Consecutive sync runs are byte-identical (idempotent).
   - Without --target, also checks sibling git worktrees on live-flow visual branches
-    (never touches unrelated development worktrees).
+    (never touches unrelated development worktrees or divergent main checkouts).
 
 Usage:
   python3 scripts/sync_live_flow.py                    # sync this repo (+ live-flow sibling worktrees)
@@ -69,11 +69,11 @@ TARGETS = {
 
 # Automatic cross-worktree discovery is restricted to live-flow visual branches so
 # unrelated development worktrees (e.g. feat/coding-activity) are never read or modified.
-FLOW_WORKTREE_BRANCHES = {
-    "feat/live-flow-shared-visual",
-    "feat/desktop-live-flow-visual",
-    "main",
-}
+# Prefixes of live-flow shared-component branches eligible for sibling auto-discovery.
+# "main" is deliberately excluded: git never allows two worktrees on the same branch,
+# so including "main" only ever matched a divergent main checkout when running from
+# an unmerged feature branch (causing false cross-branch drift or overwriting main).
+LIVE_FLOW_BRANCH_PREFIXES = ("feat/live-flow", "feat/desktop-live-flow", "refactor/live-flow")
 
 # Host-owned layout selectors that intentionally reference .fg-root outside the shared
 # block (fullscreen stretch inside the Web flow card). Any other bare .fg-* selector
@@ -290,7 +290,7 @@ def discover_default_roots(repo_root: Path) -> list[Path]:
                 entries.append((current_path, branch))
                 current_path = None
         for wt, br in entries:
-            if wt in roots or br not in FLOW_WORKTREE_BRANCHES or not wt.is_dir():
+            if wt in roots or not br.startswith(LIVE_FLOW_BRANCH_PREFIXES) or not wt.is_dir():
                 continue
             roots.append(wt)
     else:

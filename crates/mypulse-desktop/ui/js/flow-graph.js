@@ -25,10 +25,17 @@
  *     window; membership-exact attribution so shared repositories never pull
  *     another member's sessions into a member's path.
  *   - Member palette = Token Monitor usageCharts.js fallbackModelColors (pure,
- *     non-vendor hues). Canonical memberColor(memberId) is identical across
- *     refreshes, devices, themes and Web/Desktop; rails/ports/borders/pulses all
- *     use one同源 display color per theme (displayColor on dark, HSL lightness
- *     ceiling on light for yellow legibility — hue & saturation preserved).
+ *     non-vendor hues, 6 slots — never extended or redesigned). Member slots are
+ *     assigned by a sticky collision-free allocator (createMemberPaletteAllocator):
+ *     <=6 members always get distinct palette slots; incumbents never move on
+ *     refresh, reorder, filter, theme switch or newcomer joins. Every member id
+ *     (bare or "member:"-prefixed) normalizes to one bare canonical id; member /
+ *     device / session borders & ports, owns/workspace/runs rails, pulses and
+ *     sweeps all resolve color from that same bare member id (instance slot ->
+ *     displayColor on dark, HSL lightness ceiling on light, hue & saturation
+ *     preserved). Unattributed (null) items use NEUTRAL (--muted gray), never a
+ *     palette member hue. Shared multi-member repositories keep TM's multi-band
+ *     workspace gradient; sessions never inherit repository colors.
  */
 (function () {
   "use strict";
@@ -40,7 +47,10 @@
 
   // Token Monitor usageCharts.js fallbackModelColors — verbatim palette, non-vendor hues.
   var PALETTE = ["#6ab4f0", "#5fbf8a", "#a57df0", "#d97bc4", "#f0d66a", "#f06a7b"];
-  var NEUTRAL = "#6ab4f0"; // Token Monitor charts.clientColors.default
+  // Neutral gray for unattributed (null) items only — tokens.css dark --muted hex.
+  // Deliberately NOT in PALETTE so an unattributed session/device/edge never
+  // masquerades as whichever member was assigned palette slot 0 (blue).
+  var NEUTRAL = "#a3a19f";
   var COLS = ["member", "device", "repository", "session"];
   var COL_TITLES = { member: "成员", device: "设备", repository: "项目", session: "工作会话" };
   var TOPO_DUR = 2900; // fallback when --topo-dur cannot be parsed (TM --topo-dur: 2.9s)
@@ -50,11 +60,14 @@
   var SWEEP_HTML = '<span class="fg-sweep-border" aria-hidden="true"><span class="fg-sweep-gradient"></span></span>'
     + '<span class="fg-sweep-sheen" aria-hidden="true"><span class="fg-sweep-gradient"></span></span>';
 
-  var DEVICE_FOLD = 6;
-  var SESSION_FOLD = 6;
-  // Fit-to-height capacity (Token Monitor dashboardModel.js picks the cards
-  // that fit): each column shows at most this many cards so all four columns
-  // stay centered in view; overflow collapses into a +N fold card.
+  // Single-scroll windowing constants (must match flow-graph.css geometry):
+  // fixed card height 50px + row-gap 10px -> stride 60px.
+  var CARD_H = 50;
+  var CARD_GAP = 10;
+  var CARD_STRIDE = CARD_H + CARD_GAP;
+  var VIRT_THRESHOLD = 48;
+  var VIRT_OVERSCAN = 10;
+  var BEAM_FULL_MAX_H = 2400;
   var FLIP_MS = 300;
   var FLIP_EASE = "cubic-bezier(0.22, 1, 0.36, 1)";
 
@@ -66,9 +79,164 @@
     }
     return h >>> 0;
   }
+  function normalizeMemberId(raw) {
+    if (raw == null) return null;
+    var s = String(raw).replace(/^\s+|\s+$/g, "");
+    while (s.indexOf("member:") === 0) s = s.slice(7);
+    return s || null;
+  }
+  // Pure preferred-slot hash color (standalone helper / fallback before reconcile).
+  // Accepts bare memberId or "member:<id>" — both normalize to the same bare id.
+  // Inside a flow graph instance, colors come from the collision-free allocator's
+  // slot assignment (memberCanonicalOf / memberDisplayColorOf).
   function memberColor(memberId) {
-    if (!memberId) return NEUTRAL;
-    return PALETTE[hash32(String(memberId)) % PALETTE.length];
+    var bare = normalizeMemberId(memberId);
+    if (!bare) return NEUTRAL;
+    return PALETTE[hash32(bare) % PALETTE.length];
+  }
+
+  // Sticky collision-free allocator over Token Monitor's native 6-slot PALETTE.
+  //   - owned: injective map bareId -> slot shared by active owners and soft-held
+  //     reservations of absent members (bounded by PALETTE.length slots).
+  //   - extra: sticky overflow slots for active members beyond palette capacity
+  //     (only reachable when |active| > PALETTE.length).
+  function createMemberPaletteAllocator() {
+    var N = PALETTE.length;
+    var has = Object.prototype.hasOwnProperty;
+    function own(m, k) { return has.call(m, k); }
+    var owned = Object.create(null);
+    var extra = Object.create(null);
+
+    function probeSeq(id) {
+      var start = hash32(id) % N;
+      var seq = [];
+      for (var k = 0; k < N; k++) seq.push((start + k) % N);
+      return seq;
+    }
+
+    function reconcile(memberIds) {
+      var activeLookup = Object.create(null);
+      (memberIds || []).forEach(function (raw) {
+        var b = normalizeMemberId(raw);
+        if (b) activeLookup[b] = true;
+      });
+      var activeIds = Object.keys(activeLookup).sort(cmp);
+
+      // Keep sticky overflow slots only for surviving active members.
+      var nextExtra = Object.create(null);
+      activeIds.forEach(function (aid) { if (own(extra, aid)) nextExtra[aid] = extra[aid]; });
+      extra = nextExtra;
+
+      var nextOwned = Object.create(null);
+      var slotOwner = new Array(N);
+      for (var i = 0; i < N; i++) slotOwner[i] = null;
+
+      // Pass 1 — active incumbents keep their exact previous slots (never move).
+      activeIds.forEach(function (aid) {
+        if (own(owned, aid)) {
+          var s = owned[aid];
+          if (s >= 0 && s < N && slotOwner[s] === null) {
+            slotOwner[s] = aid;
+            nextOwned[aid] = s;
+          }
+        }
+      });
+
+      // Pass 2 — absent members' reservations survive on still-free slots (soft hold).
+      Object.keys(owned).sort(cmp).forEach(function (oid) {
+        if (activeLookup[oid] || own(nextOwned, oid)) return;
+        var s = owned[oid];
+        if (s >= 0 && s < N && slotOwner[s] === null) {
+          slotOwner[s] = oid;
+          nextOwned[oid] = s;
+        }
+      });
+
+      var pending = activeIds.filter(function (aid) { return !own(nextOwned, aid); });
+      pending.sort(function (a, b) {
+        var ha = hash32(a), hb = hash32(b);
+        return ha !== hb ? ha - hb : cmp(a, b);
+      });
+
+      // Pass 3 — newcomers take free unreserved slots first (hash-preference probing).
+      var afterFree = [];
+      pending.forEach(function (pid) {
+        var seq = probeSeq(pid);
+        for (var k = 0; k < N; k++) {
+          var s = seq[k];
+          if (slotOwner[s] === null) {
+            slotOwner[s] = pid;
+            nextOwned[pid] = s;
+            delete extra[pid];
+            return;
+          }
+        }
+        afterFree.push(pid);
+      });
+
+      // Pass 4 — active capacity pressure: only now claim slots soft-held by ABSENT
+      // members. Active incumbents are never evicted or bumped.
+      var stillUnslotted = [];
+      afterFree.forEach(function (pid) {
+        var seq = probeSeq(pid);
+        for (var k = 0; k < N; k++) {
+          var s = seq[k];
+          var occ = slotOwner[s];
+          if (occ !== null && !activeLookup[occ]) {
+            delete nextOwned[occ];
+            slotOwner[s] = pid;
+            nextOwned[pid] = s;
+            delete extra[pid];
+            return;
+          }
+        }
+        stillUnslotted.push(pid);
+      });
+
+      // Pass 5 — overflow (|active| > N): mathematically unavoidable color sharing;
+      // keep sticky overflow picks, assign new overflow picks to least-loaded slot
+      // with hash-probe tie-break so overflow never flickers on refresh either.
+      var activeLoad = new Array(N);
+      for (i = 0; i < N; i++) activeLoad[i] = 0;
+      activeIds.forEach(function (aid) { if (own(nextOwned, aid)) activeLoad[nextOwned[aid]]++; });
+      var newOverflow = [];
+      stillUnslotted.forEach(function (pid) {
+        if (own(extra, pid)) activeLoad[extra[pid]]++;
+        else newOverflow.push(pid);
+      });
+      newOverflow.forEach(function (pid) {
+        var seq = probeSeq(pid);
+        var best = seq[0], bestLoad = Infinity;
+        for (var k = 0; k < N; k++) {
+          var s = seq[k];
+          if (activeLoad[s] < bestLoad) { bestLoad = activeLoad[s]; best = s; }
+        }
+        extra[pid] = best;
+        activeLoad[best]++;
+      });
+
+      owned = nextOwned;
+    }
+
+    function slotFor(memberId) {
+      var id = normalizeMemberId(memberId);
+      if (!id) return -1;
+      if (own(owned, id)) return owned[id];
+      if (own(extra, id)) return extra[id];
+      return hash32(id) % N;
+    }
+
+    function canonicalColor(memberId) {
+      var s = slotFor(memberId);
+      return s < 0 ? NEUTRAL : PALETTE[s];
+    }
+
+    return {
+      reconcile: reconcile,
+      slotFor: slotFor,
+      canonicalColor: canonicalColor,
+      size: function () { return Object.keys(owned).length + Object.keys(extra).length; },
+    };
   }
   // Token Monitor dashboard.js displayColor (verbatim): lift very dark hexes on glass.
   function displayColor(hex) {
@@ -116,8 +284,12 @@
   }
   // One source color per theme for rails, ports, borders, sweeps and pulses.
   // Dark: TM displayColor unchanged (all palette hexes have lum >= 126).
-  // Light: hue & saturation preserved exactly; lightness capped at 0.44 so bright
-  // hues (especially palette gold #f0d66a at l=0.68) stay legible on white glass.
+  // Light: hue & saturation preserved exactly; lightness capped at 0.34 so ALL 6
+  // palette hues (including intrinsically bright gold #f0d66a and green #5fbf8a)
+  // reach >= 3.4:1 WCAG non-text contrast on white / #f5f5f4 glass (at l=0.44 gold
+  // was only 2.10:1 and green 2.98:1). Unattributed NEUTRAL (#a3a19f) also uses this
+  // rule, yielding a legible dark neutral gray on light glass.
+  var LIGHT_L_MAX = 0.34;
   function effectiveColor(hex) {
     var base = displayColor(hex);
     if (isDark()) return base;
@@ -125,8 +297,8 @@
     if (!m) return base;
     var r = parseInt(m[1].slice(0, 2), 16), g = parseInt(m[1].slice(2, 4), 16), b = parseInt(m[1].slice(4, 6), 16);
     var hsl = rgbToHsl(r, g, b);
-    if (hsl[2] <= 0.44) return base;
-    return hslToHex(hsl[0], hsl[1], 0.44);
+    if (hsl[2] <= LIGHT_L_MAX) return base;
+    return hslToHex(hsl[0], hsl[1], LIGHT_L_MAX);
   }
   function memberDisplayColor(memberId) {
     return effectiveColor(memberColor(memberId));
@@ -159,6 +331,23 @@
     // Exact Token Monitor check (dashboard.js layoutTopologyBeams): computed color-scheme.
     return getComputedStyle(document.documentElement).colorScheme.trim() !== "light";
   }
+  // Backend protocol SessionStatus::is_open() (crates/mypulse-protocol/src/events.rs):
+  // Active | Blocked are open; Completed (ended_at set) and daemon-expired Stale
+  // are non-open ("会话已过期" / completed). Device/member presence (offline,
+  // stopped/paused, unknown silent heartbeat, paused flag) is deliberately NOT
+  // consulted here: an open session on a paused, silent or offline device is
+  // still open and must never be treated as ended.
+  function isOpenSession(n) {
+    if (!n) return false;
+    if (n.kind !== undefined && n.kind !== "session") return false;
+    return n.status === "active" || n.status === "blocked";
+  }
+  function sessionPriorityRank(n, execMap, id) {
+    if (execMap && execMap[id]) return 0;            // 1. 正在执行 (truthful fresh confirmed)
+    if (n && n.status === "active") return 1;        // 2. 近期活跃且仍开放 (open active not executing)
+    return 2;                                        // 3. 其他开放会话 (open blocked etc.)
+  }
+
   function statusLabel(st) {
     return {
       working: "工作中", idle: "空闲", unknown: "未知", stopped: "已暂停", offline: "离线",
@@ -200,10 +389,7 @@
       '      <div class="fg-grid" role="list"></div>' +
       "    </div>" +
       "  </div>" +
-      '  <div class="fg-empty" hidden>当前筛选或数据下没有可展示的节点。</div>' +
-      '  <div class="fg-foot">' +
-      '    <span class="fg-foot-right"><span class="fg-foot-count"></span><button type="button" class="fg-linkbtn fg-collapse-btn" data-act="collapse-all" hidden>收起</button><button type="button" class="fg-linkbtn fg-expand-btn" data-act="expand-all" hidden>展开全部</button></span>' +
-      "  </div>" +
+      '  <div class="fg-empty" hidden>当前筛选下没有可展示的开放会话。</div>' +
       "</div>";
     container.appendChild(root);
 
@@ -214,9 +400,6 @@
     var svg = root.querySelector(".fg-edges");
     var canvas = root.querySelector(".fg-beams");
     var emptyEl = root.querySelector(".fg-empty");
-    var countEl = root.querySelector(".fg-foot-count");
-    var foldBtn = root.querySelector('[data-act="expand-all"]');
-    var collapseBtn = root.querySelector('.fg-collapse-btn');
 
     var colEls = {};
     COLS.forEach(function (kind) {
@@ -229,11 +412,17 @@
       head.innerHTML = '<span class="fg-col-name">' + COL_TITLES[kind] + '</span><span class="fg-col-n"></span>';
       var list = document.createElement("div");
       list.className = "fg-col-list";
+      var topSpacer = document.createElement("div");
+      topSpacer.className = "fg-virt-spacer";
+      topSpacer.style.display = "none";
+      var bottomSpacer = document.createElement("div");
+      bottomSpacer.className = "fg-virt-spacer";
+      bottomSpacer.style.display = "none";
       block.appendChild(head);
       block.appendChild(list);
       col.appendChild(block);
       gridEl.appendChild(col);
-      colEls[kind] = { list: list, nEl: head.querySelector(".fg-col-n") };
+      colEls[kind] = { list: list, nEl: head.querySelector(".fg-col-n"), topSpacer: topSpacer, bottomSpacer: bottomSpacer, sliceStart: -1, sliceEnd: -1 };
     });
 
     // Single tooltip instance per document (glass style, Token Monitor tt-flow).
@@ -261,29 +450,32 @@
     var edgesIn = {};   // node id -> [edges]
     var edgesOut = {};  // node id -> [edges]
     var idx = null;     // membership attribution indexes
-    var expanded = {};
-    var colQuota = { member: 0, device: 0, repository: 0, session: 0 };
-    var groupNodes = {};
-    var groupMeta = {}; // group id -> { parentId, children:[], kind }
     var visibleIds = [];
+    var liveVisibleSet = {};  // node ids in current live flow columns (open sessions only)
+    var liveSessionSet = {};  // all open session ids (structural weights)
+    var openSessByDev = {};   // device id -> open session count (for line weights)
+    var openSessByDevRepo = {}; // deviceId|repoId -> open session count
     var colItems = { member: [], device: [], repository: [], session: [] };
     var lastOrder = { member: [], device: [], repository: [], session: [] };
     var positions = {};
     var ports = {};     // edge.id -> { p1, p2 }
     var nodeEls = {};
     var linkEls = {};   // edge.id -> <g>
-    var foldCount = 0;
-    var someExpanded = false;
+    var restoreScrollTop = null; // pending scroll position to restore after layout
     var focusState = null; // { nodes:Set, edges:Set, hoverId }
     var measureQueued = false;
     var followUntil = 0;
     var resizeObserver = null;
     var themeObserver = null;
     var layoutTimer = 0;
+    var scrollSyncQueued = false;
+    var beamBaseY = 0;
+    var beamWindowH = 0;
     var needClockSync = false;
-    var nodeFlow = {};     // node/fold id -> visual & flow state
+    var nodeFlow = {};     // node id -> visual & flow state
     var edgeFlow = {};     // edge id -> { active, swNum, swAttr, color }
     var sessionExec = {};  // session id -> bool (fresh active session on non-offline/paused device)
+    var paletteAllocator = createMemberPaletteAllocator();
     var tooltipTimer = null;
     var tipWarmUntil = 0;
 
@@ -296,19 +488,32 @@
       function add(map, k, v) { (map[k] = map[k] || {})[v] = true; }
       function keys(map, k) { return Object.keys(map[k] || {}); }
 
+      // Pass A: owns edges first so deviceMember is complete regardless of edge order.
       allEdges.forEach(function (e) {
         if (e.kind === "owns") {
-          var mid = e.from.slice(7);
           add(memberDevices, e.from, e.to);
           deviceMember[e.to] = e.from;
-          memberDevices[e.from] = memberDevices[e.from] || {};
-          void mid;
-        } else if (e.kind === "workspace") {
+        }
+      });
+      // Device detail fallback when an owns edge was filtered out of the payload.
+      Object.keys(nodeById).forEach(function (id) {
+        var n = nodeById[id];
+        if (n.kind !== "device" || deviceMember[id]) return;
+        var dm = n.detail ? normalizeMemberId(n.detail.member_id) : null;
+        if (dm) {
+          var mNode = "member:" + dm;
+          deviceMember[id] = mNode;
+          add(memberDevices, mNode, id);
+        }
+      });
+
+      allEdges.forEach(function (e) {
+        if (e.kind === "workspace") {
           add(deviceRepos, e.from, e.to);
           add(repoDevices, e.to, e.from);
-          var mid2 = deviceMember[e.from] || (e.detail && e.detail.member_id);
+          var mid2 = deviceMember[e.from] || (e.detail && e.detail.member_id ? normalizeMemberId(e.detail.member_id) : null);
           if (mid2) {
-            var mKey = mid2.indexOf("member:") === 0 ? mid2 : "member:" + mid2;
+            var mKey = String(mid2).indexOf("member:") === 0 ? mid2 : "member:" + mid2;
             add(memberRepos, mKey, e.to);
           }
           if (e.detail && e.detail.workspace_id) {
@@ -324,12 +529,12 @@
         var n = nodeById[id];
         if (n.kind !== "session") return;
         var d = n.detail || {};
-        var dev = null;
-        if (d.device_id) dev = "device:" + d.device_id;
-        else if (n.device_id) dev = "device:" + n.device_id;
+        var rawDev = d.device_id || n.device_id || null;
+        var dev = rawDev ? (String(rawDev).indexOf("device:") === 0 ? String(rawDev) : "device:" + rawDev) : null;
         var repo = sessionRepo[id] || (d.repository_id ? "repo:" + d.repository_id : null);
         if (!dev && d.workspace_id && wsByWorktree[d.workspace_id]) dev = wsByWorktree[d.workspace_id].from;
-        var mid = d.member_id ? ("member:" + d.member_id) : null;
+        var dMid = normalizeMemberId(d.member_id);
+        var mid = dMid ? "member:" + dMid : null;
         if (!mid && dev && deviceMember[dev]) mid = deviceMember[dev];
         if (!dev && mid && repo && memberDevices[mid] && repoDevices[repo]) {
           // Fallback: device of that member that works on this repo.
@@ -350,27 +555,40 @@
       };
     }
 
+    // Canonical BARE member id for any node id (member:/device:/session:) — single
+    // identity key shared by member card, device card, session card and all rails.
     function nodeMemberId(id) {
-      if (!idx || !id) return null;
-      if (id.indexOf("member:") === 0) return id.slice(7);
-      if (idx.deviceMember[id]) return idx.deviceMember[id].slice(7);
-      if (idx.sessionMember[id]) return idx.sessionMember[id].slice(7);
+      if (!id) return null;
+      var s = String(id);
+      if (s.indexOf("member:") === 0) return normalizeMemberId(s);
+      if (idx) {
+        if (idx.deviceMember[s]) return normalizeMemberId(idx.deviceMember[s]);
+        if (idx.sessionMember[s]) return normalizeMemberId(idx.sessionMember[s]);
+      }
+      var n = nodeById[s];
+      if (n && n.detail && n.detail.member_id) return normalizeMemberId(n.detail.member_id);
       return null;
     }
 
     function edgeMemberId(e) {
-      if (e.ownerMember !== undefined) return e.ownerMember; // aggregate edges precomputed
+      if (e.ownerMember !== undefined) return normalizeMemberId(e.ownerMember);
       if (e.kind === "owns") return nodeMemberId(e.from);
       if (e.kind === "workspace") return nodeMemberId(e.from);
       if (e.kind === "runs") return nodeMemberId(e.to); // session's owner, not shared repo's
       return null;
     }
 
+    // Instance display color from collision-free slot assignment (theme-aware).
+    // Unattributed (null) items get NEUTRAL muted gray, never a member palette hue.
+    function memberDisplayColorOf(memberId) {
+      return effectiveColor(paletteAllocator.canonicalColor(memberId));
+    }
+
     // ---- lineage (membership-exact) ------------------------------------
     function lineageForNode(id) {
       var nodes = new Set();
       var edges = new Set();
-      var kind = id.indexOf("group:") === 0 ? "group" : (nodeById[id] ? nodeById[id].kind : null);
+      var kind = nodeById[id] ? nodeById[id].kind : null;
       if (!idx) return { nodes: nodes, edges: edges };
 
       function addEdge(e) { edges.add(e.id); }
@@ -451,29 +669,25 @@
           nodes.add(sMid);
           if (sDev) allEdges.forEach(function (e) { if (e.kind === "owns" && e.from === sMid && e.to === sDev) addEdge(e); });
         }
-      } else if (kind === "group") {
-        var meta = groupMeta[id];
-        nodes.add(id);
-        if (meta && meta.children && meta.children.length) {
-          // Show direct related nodes of hidden children (compact fold card lineage):
-          meta.children.forEach(function (cid) {
-            if (!nodeById[cid]) return;
-            nodes.add(cid);
-            allEdges.forEach(function (e) {
-              if ((e.from === cid || e.to === cid) && (e.kind === "runs" || e.kind === "workspace")) {
-                if (nodeById[e.from] && nodeById[e.to]) { nodes.add(e.from); nodes.add(e.to); edges.add(e.id); }
-              }
-            });
-          });
-        }
-        if (meta && meta.parentId) {
-          var sub = lineageForNode(meta.parentId);
-          sub.nodes.forEach(function (n) { nodes.add(n); });
-          sub.edges.forEach(function (eid) { edges.add(eid); });
-          edges.add("edge:agg:" + id);
-        }
       }
-      return { nodes: nodes, edges: edges };
+      // Closed (non-open) sessions are never rendered in the live flow: prune them
+      // from lineage sets so hover attributes only ever match live nodes.
+      var liveNodes = new Set();
+      nodes.forEach(function (nid) {
+        var nn = nodeById[nid];
+        if (nn && nn.kind === "session" && !isOpenSession(nn)) return;
+        liveNodes.add(nid);
+      });
+      var liveEdges = new Set();
+      edges.forEach(function (eid) {
+        var ee = edgeById[eid];
+        if (ee && ee.kind === "runs") {
+          var sn = nodeById[ee.to];
+          if (!sn || !isOpenSession(sn)) return;
+        }
+        liveEdges.add(eid);
+      });
+      return { nodes: liveNodes, edges: liveEdges };
     }
 
     function applyFocus(nextFocus) {
@@ -488,18 +702,6 @@
       }
       stageEl.setAttribute("data-focus", "true");
       var nSet = new Set(focusState.nodes), eSet = new Set(focusState.edges);
-      // Fold cards light up when they contain hidden items belonging to the focus path.
-      Object.keys(groupMeta).forEach(function (gid) {
-        var m = groupMeta[gid];
-        var hasRelatedChild = m.children.some(function (cid) { return nSet.has(cid); });
-        if (hasRelatedChild) {
-          nSet.add(gid);
-          eSet.add("edge:agg:" + gid);
-          if (m.kind === "device") {
-            // Its parent member -> group owns edge is already in eSet if member in focus.
-          }
-        }
-      });
       Object.keys(nodeEls).forEach(function (id) {
         if (nSet.has(id)) nodeEls[id].setAttribute("data-related", "1");
         else nodeEls[id].removeAttribute("data-related");
@@ -575,38 +777,6 @@
       return res;
     }
 
-    function foldList(items, kind, detailKey, limit) {
-      var groups = {};
-      var order = [];
-      items.forEach(function (id) {
-        var key = (nodeById[id].detail && nodeById[id].detail[detailKey]) || (idx.deviceMember[id] || "");
-        if (!groups[key]) { groups[key] = []; order.push(key); }
-        groups[key].push(id);
-      });
-      var out = [];
-      order.forEach(function (key) {
-        var list = groups[key];
-        var parentId = kind === "device" ? "member:" + key : "repo:" + key;
-        var gid = "group:" + kind + ":" + parentId;
-        if (list.length <= limit || expanded[gid]) {
-          if (list.length > limit && expanded[gid]) someExpanded = true;
-          list.forEach(function (id) { out.push({ id: id, group: false }); });
-          return;
-        }
-        list.slice(0, limit).forEach(function (id) { out.push({ id: id, group: false }); });
-        var hiddenIds = list.slice(limit);
-        foldCount += hiddenIds.length;
-        groupNodes[gid] = {
-          id: gid, kind: kind, label: "+" + hiddenIds.length,
-          sublabel: kind === "session" ? "个会话已折叠" : "台设备已折叠",
-          collapsedCount: hiddenIds.length, status: null, confidence: null,
-        };
-        groupMeta[gid] = { id: gid, kind: kind, parentId: parentId, children: hiddenIds };
-        out.push({ id: gid, group: true });
-      });
-      return out;
-    }
-
     // ---- truthful execution / recent / online state model ----------------
     // Six business states (all cards keep opacity:1 when not hovered):
     //   executing (正在执行/工作中/执行中): fresh confirmed open work, dynamic sweep + beams
@@ -629,10 +799,10 @@
         };
       }
 
-      // Pass 1 — sessions.
+      // Pass 1 — open sessions (closed/history sessions are excluded from live flow).
       ids.forEach(function (id) {
         var n = nodeById[id];
-        if (n.kind !== "session") return;
+        if (n.kind !== "session" || !isOpenSession(n)) return;
         var d = n.detail || {};
         var st = n.status || "";
         var devId = idx.sessionDevice[id] || (d.device_id ? "device:" + d.device_id : null);
@@ -641,8 +811,8 @@
           devNode.status === "offline" || devNode.status === "stopped" || devNode.status === "unknown"
           || (devNode.detail && devNode.detail.paused === true)
         ));
-        var om = idx.sessionMember[id] || d.member_id || null;
-        var flow = baseFlow("session", om ? memberDisplayColor(om) : memberDisplayColor(null));
+        var om = nodeMemberId(id); // canonical BARE member id — same key as member/device/rails
+        var flow = baseFlow("session", memberDisplayColorOf(om));
         if (st === "blocked") {
           flow.stateKind = "blocked"; flow.statusText = "受阻"; flow.statusCls = "is-blocked";
         } else if (st === "stale") {
@@ -669,8 +839,8 @@
         if (n.kind !== "device") return;
         var d = n.detail || {};
         var st = n.status || "";
-        var om = idx.deviceMember[id] ? idx.deviceMember[id].slice(7) : (d.member_id || null);
-        var flow = baseFlow("device", om ? memberDisplayColor(om) : memberDisplayColor(null));
+        var om = nodeMemberId(id); // canonical BARE member id
+        var flow = baseFlow("device", memberDisplayColorOf(om));
         if (st === "offline") { flow.stateKind = "offline"; flow.statusText = "离线"; flow.statusCls = "is-muted"; }
         else if (st === "idle") { flow.stateKind = "idle"; flow.statusText = "在线"; flow.statusCls = "is-muted"; }
         else if (st === "stopped" || d.paused === true) { flow.stateKind = "paused"; flow.statusText = "已暂停"; flow.statusCls = "is-muted"; }
@@ -691,8 +861,8 @@
         var n = nodeById[id];
         if (n.kind !== "member") return;
         var st = n.status || "";
-        var mid = id.slice(7);
-        var flow = baseFlow("member", memberDisplayColor(mid));
+        var mid = nodeMemberId(id);
+        var flow = baseFlow("member", memberDisplayColorOf(mid));
         if (st === "offline") { flow.stateKind = "offline"; flow.statusText = "离线"; flow.statusCls = "is-muted"; }
         else if (st === "idle") { flow.stateKind = "idle"; flow.statusText = "在线"; flow.statusCls = "is-muted"; }
         else if (st === "stopped") { flow.stateKind = "paused"; flow.statusText = "已暂停"; flow.statusCls = "is-muted"; }
@@ -725,7 +895,7 @@
         var mids = Object.keys(memberIds).sort();
         var flow = baseFlow("repository", "rgba(var(--overlay-rgb), 0.45)");
         var colors = [];
-        mids.forEach(function (m) { var c = memberDisplayColor(m); if (colors.indexOf(c) < 0) colors.push(c); });
+        mids.forEach(function (m) { var c = memberDisplayColorOf(m); if (colors.indexOf(c) < 0) colors.push(c); });
         flow.activeColors = colors;
         if (colors.length > 0) {
           flow.executing = true;
@@ -744,73 +914,34 @@
       return idx.sessionDevice[sid] === e.from && idx.sessionRepo[sid] === e.to;
     }
 
-    function computeFoldAndEdgeFlows() {
-      // Fold cards summarize hidden children — live iff hidden children are executing.
-      Object.keys(groupMeta).forEach(function (gid) {
-        var m = groupMeta[gid];
-        var colors = {};
-        var execCount = 0;
-        m.children.forEach(function (cid) {
-          if (sessionExec[cid] || (nodeFlow[cid] && nodeFlow[cid].executing)) {
-            execCount++;
-            var om = nodeMemberId(cid) || nodeMemberId(m.parentId);
-            if (om) colors[memberDisplayColor(om)] = true;
-          }
-        });
-        var ac = Object.keys(colors).sort();
-        var pColor = (m.parentId && nodeFlow[m.parentId]) ? nodeFlow[m.parentId].accent : memberDisplayColor(null);
-        nodeFlow[gid] = {
-          kind: (groupNodes[gid] && groupNodes[gid].kind) || "session",
-          executing: execCount > 0, stateKind: execCount > 0 ? "executing" : "idle",
-          statusText: null, statusCls: "", accent: ac[0] || pColor, activeColors: ac, multi: false,
-          inLive: false, outLive: false,
-        };
-      });
-
-      // Structural weights (independent of active state) for TM width formula sw = 1.15 + share*0.85.
+    // Structural weights (independent of active state) for TM width formula sw = 1.15 + share*0.85.
+    // Counted over real OPEN sessions only, so thousands of historical sessions
+    // never dilute live connection widths.
+    function computeEdgeFlows() {
       function edgeWeight(e) {
-        if (e.aggregate) {
-          var m = groupMeta[e.to.replace(/^edge:agg:/, "")] || groupMeta[(e.id || "").replace(/^edge:agg:/, "")];
-          return m ? Math.max(1, m.children.length) : 1;
-        }
         if (e.kind === "runs") return 1;
-        if (e.kind === "owns") {
-          var c = 0;
-          Object.keys(idx.sessionDevice).forEach(function (sid) { if (idx.sessionDevice[sid] === e.to) c++; });
-          return c;
-        }
-        if (e.kind === "workspace") {
-          var cw = 0;
-          Object.keys(idx.sessionDevice).forEach(function (sid) {
-            if (idx.sessionDevice[sid] === e.from && idx.sessionRepo[sid] === e.to) cw++;
-          });
-          return cw;
-        }
+        if (e.kind === "owns") return openSessByDev[e.to] || 0;
+        if (e.kind === "workspace") return openSessByDevRepo[e.from + "|" + e.to] || 0;
         return 1;
       }
 
-      var allForWeights = allEdges.concat(aggEdges);
       var denomByKey = {};
-      allForWeights.forEach(function (e) {
-        var gk = (e.aggregate ? "agg" : e.kind) + "|" + e.from;
+      allEdges.forEach(function (e) {
+        if (e.kind !== "owns" && e.kind !== "workspace" && e.kind !== "runs") return;
+        var gk = e.kind + "|" + e.from;
         denomByKey[gk] = (denomByKey[gk] || 0) + edgeWeight(e);
       });
 
-      // Reset per-side port liveness, then derive from flowing drawn edges below.
+      // Reset per-side port liveness, then derive from active live edges below.
       Object.keys(nodeFlow).forEach(function (id) { nodeFlow[id].inLive = false; nodeFlow[id].outLive = false; });
 
       edgeFlow = {};
-      var visibleSet = {};
-      visibleIds.forEach(function (id) { visibleSet[id] = true; });
-
-      allForWeights.forEach(function (e) {
+      allEdges.forEach(function (e) {
+        if (!visEdgeIdsMap[e.id] && !edgeById[e.id]) return;
         var om = edgeMemberId(e);
-        var color = om ? memberDisplayColor(om) : memberDisplayColor(null);
-        if (e.aggregate && nodeFlow[e.to] && nodeFlow[e.to].activeColors.length) color = nodeFlow[e.to].activeColors[0];
+        var color = memberDisplayColorOf(om);
         var active = false;
-        if (e.aggregate) {
-          active = !!(nodeFlow[e.from] && nodeFlow[e.from].executing && nodeFlow[e.to] && nodeFlow[e.to].executing);
-        } else if (e.kind === "owns") {
+        if (e.kind === "owns") {
           active = !!(nodeFlow[e.from] && nodeFlow[e.from].executing && nodeFlow[e.to] && nodeFlow[e.to].executing);
         } else if (e.kind === "workspace") {
           if (nodeFlow[e.from] && nodeFlow[e.from].executing && nodeFlow[e.to] && nodeFlow[e.to].executing) {
@@ -822,13 +953,13 @@
           active = !!sessionExec[e.to] && (!idx.sessionRepo[e.to] || idx.sessionRepo[e.to] === e.from);
         }
         var w = edgeWeight(e);
-        var gk = (e.aggregate ? "agg" : e.kind) + "|" + e.from;
+        var gk = e.kind + "|" + e.from;
         var denom = denomByKey[gk] || 0;
         var share = denom > 0 ? Math.max(0, Math.min(1, w / denom)) : 0;
         var swNum = Math.round((1.15 + share * 0.85) * 100) / 100; // TM layoutTopologyLinks exact formula
         edgeFlow[e.id] = { active: active, swNum: swNum, swAttr: swNum.toFixed(2), color: color, share: share };
 
-        var drawn = e.aggregate ? (visibleSet[e.from] && visibleSet[e.to]) : !!visEdgeIdsMap[e.id];
+        var drawn = !!visEdgeIdsMap[e.id];
         if (active && drawn) {
           if (nodeFlow[e.from]) nodeFlow[e.from].outLive = true;
           if (nodeFlow[e.to]) nodeFlow[e.to].inLive = true;
@@ -838,10 +969,24 @@
 
     function buildColumns() {
       computeFlowStates();
-      groupNodes = {};
-      groupMeta = {};
-      foldCount = 0;
-      someExpanded = false;
+      liveSessionSet = {};
+      openSessByDev = {};
+      openSessByDevRepo = {};
+      Object.keys(nodeById).forEach(function (id) {
+        var n = nodeById[id];
+        if (n.kind !== "session" || !isOpenSession(n)) return;
+        liveSessionSet[id] = true;
+        var sd = idx.sessionDevice[id];
+        var sr = idx.sessionRepo[id];
+        if (sd) {
+          openSessByDev[sd] = (openSessByDev[sd] || 0) + 1;
+          if (sr) {
+            var k = sd + "|" + sr;
+            openSessByDevRepo[k] = (openSessByDevRepo[k] || 0) + 1;
+          }
+        }
+      });
+
       var keep = computeVisibleSet();
       function ok(id) { return !keep || keep.has(id); }
 
@@ -852,22 +997,22 @@
         if (n.kind === "member") members.push(id);
         else if (n.kind === "device") devices.push(id);
         else if (n.kind === "repository") repos.push(id);
-        else if (n.kind === "session") sessions.push(id);
+        else if (n.kind === "session" && isOpenSession(n)) sessions.push(id); // exclude ended/history only
       });
       members.sort(function (a, b) { return cmp(nodeById[a].label, nodeById[b].label) || cmp(a, b); });
-      lastOrder.member = members;
+      lastOrder.member = members.slice();
       var mPos = {};
       members.forEach(function (m, i) { mPos[m] = i; });
 
-      // Devices: grouped under their member's column position so owns edges don't cross.
-      var devicesSorted = devices.slice().sort(function (a, b) {
+      // Devices: no hard count limit, no fold; grouped under their member so owns lines don't cross.
+      var devicesOrdered = sortStable("device", devices, devices.slice().sort(function (a, b) {
         var ma = mPos[idx.deviceMember[a]] !== undefined ? mPos[idx.deviceMember[a]] : 999;
         var mb = mPos[idx.deviceMember[b]] !== undefined ? mPos[idx.deviceMember[b]] : 999;
         if (ma !== mb) return ma - mb;
         return cmp(nodeById[a].label, nodeById[b].label) || cmp(a, b);
-      });
+      }));
 
-      // Repositories: barycenter of connected members -> fewer crossings.
+      // Repositories: barycenter of connected members -> fewer crossings. No count limit.
       function repoBary(r) {
         var ms = [];
         Object.keys(idx.repoDevices[r] || {}).forEach(function (d) {
@@ -878,20 +1023,16 @@
         ms.sort(function (a, b) { return a - b; });
         return ms.reduce(function (a, b) { return a + b; }, 0) / ms.length;
       }
-      var reposSorted = repos.slice().sort(function (a, b) {
+      var reposOrdered = sortStable("repository", repos, repos.slice().sort(function (a, b) {
         var ba = repoBary(a), bb = repoBary(b);
         if (ba !== bb) return ba - bb;
         return cmp(nodeById[a].label, nodeById[b].label) || cmp(a, b);
-      });
-      var reposOrdered = sortStable("repository", repos, reposSorted);
-      lastOrder.repository = reposOrdered.slice();
+      }));
       var rPos = {};
       reposOrdered.forEach(function (r, i) { rPos[r] = i; });
 
-      // Sessions: barycenter over their repository and owning device positions.
       var dPos = {};
-      // Device order hints from member order + device label (stable before devicesOrdered):
-      devicesSorted.forEach(function (d, i) { dPos[d] = i; });
+      devicesOrdered.forEach(function (d, i) { dPos[d] = i; });
       function sessionRank(s) {
         var r = idx.sessionRepo[s];
         var rp = r && rPos[r] !== undefined ? rPos[r] : 999;
@@ -899,132 +1040,49 @@
         var mp = om && mPos[om] !== undefined ? mPos[om] : 999;
         var d = idx.sessionDevice[s];
         var dp = d && dPos[d] !== undefined ? dPos[d] : 9999;
-        // Primary: repository position; secondary: owning member position; tertiary: device position.
         return [rp, mp, dp];
       }
-      // Active sessions first (Token Monitor surfaces live sessions), then rank by
-      // repo -> owning member -> device to keep same-color runs non-crossing.
-      var sessionsSorted = sortStable("session", sessions, sessions.slice().sort(function (a, b) {
-        var sa = sessionExec[a] ? 0 : (nodeById[a].status === "active" ? 1 : 2);
-        var sb = sessionExec[b] ? 0 : (nodeById[b].status === "active" ? 1 : 2);
+      // Strict display priority (deterministic, never overrides priority via previous order):
+      //   0: 正在执行 -> 1: 近期活跃且仍开放 (open active) -> 2: 其他开放会话 (blocked).
+      // Ties use barycenter (repo -> member -> device) and label so geometry stays clean.
+      var sessionsOrdered = sessions.slice().sort(function (a, b) {
+        var sa = sessionPriorityRank(nodeById[a], sessionExec, a);
+        var sb = sessionPriorityRank(nodeById[b], sessionExec, b);
         if (sa !== sb) return sa - sb;
         var ra = sessionRank(a), rb = sessionRank(b);
         for (var i = 0; i < 3; i++) if (ra[i] !== rb[i]) return ra[i] - rb[i];
         return cmp(nodeById[a].label, nodeById[b].label) || cmp(a, b);
-      }));
-      // sortStable already updates lastOrder.session for us.
+      });
+      lastOrder.session = sessionsOrdered.slice();
 
-      var devicesOrdered = sortStable("device", devices, devicesSorted);
-      lastOrder.device = devicesOrdered.slice();
-      var sessionsOrdered = sessionsSorted;
-      // lastOrder.session already maintained by sortStable above.
+      colItems = {
+        member: members.map(function (id) { return { id: id }; }),
+        device: devicesOrdered.map(function (id) { return { id: id }; }),
+        repository: reposOrdered.map(function (id) { return { id: id }; }),
+        session: sessionsOrdered.map(function (id) { return { id: id }; }),
+      };
 
-      // Fit-to-height column cap computed from the scroll viewport height.
-      var availH = (scrollEl && scrollEl.clientHeight) || 470;
-      var cap = Math.max(3, Math.min(18, Math.floor((availH - 64) / 52)));
-      lastCap = cap;
-
-      function columnCap(baseList, kind, labelRest, extraItems) {
-        // baseList: per-parent folded items ({id, group}) OR plain id objects.
-        // If expandAll quota allows more, show more items (user scrolls vertically).
-        var effCap = colQuota[kind] > cap ? colQuota[kind] : cap;
-        // Record expanded state BEFORE the early return: when everything fits
-        // after expanding, the list is returned untouched — the collapse button
-        // must still stay visible (foldCount is 0 in that case).
-        someExpanded = someExpanded || (effCap > cap);
-        if (baseList.length <= effCap) return baseList;
-        // The column overflows its visible height: merge every per-parent fold
-        // card into ONE column-level fold card so a column never shows two "+N".
-        var keepN = Math.max(1, effCap - 1);
-        var keep = [];
-        var kept = 0;
-        baseList.forEach(function (it) {
-          if (kept >= keepN) return;
-          if (it.group) return; // drop per-parent fold; its children go to the column fold
-          keep.push(it);
-          kept++;
-        });
-        var keepIds = {};
-        keep.forEach(function (it) { keepIds[it.id] = true; });
-        // Drop all per-parent fold metadata for this kind (they are replaced).
-        Object.keys(groupMeta).forEach(function (gid) {
-          if (gid.indexOf("group:" + kind + ":") === 0) {
-            if (groupNodes[gid]) foldCount -= groupNodes[gid].collapsedCount;
-            delete groupNodes[gid];
-            delete groupMeta[gid];
-          }
-        });
-        var hidden = [];
-        var seen = {};
-        (extraItems || []).forEach(function (id) {
-          if (keepIds[id] || seen[id]) return;
-          seen[id] = true;
-          hidden.push(id);
-        });
-        if (hidden.length) {
-          foldCount += hidden.length;
-          var gid2 = "group:col:" + kind;
-          groupNodes[gid2] = { id: gid2, kind: kind, label: "+" + hidden.length, sublabel: labelRest + "已折叠 · 点击展开更多", collapsedCount: hidden.length, status: null, confidence: null };
-          groupMeta[gid2] = { id: gid2, kind: kind, parentId: null, children: hidden, colFold: true };
-          keep.push({ id: gid2, group: true });
-        }
-        return keep;
-      }
-
-      var colDefs = [
-        { kind: "member", items: columnCap(members.map(function (id) { return { id: id, group: false }; }), "member", "位成员") },
-        { kind: "device", items: columnCap(foldList(devicesOrdered, "device", "member_id", DEVICE_FOLD), "device", "台设备", devicesOrdered) },
-        { kind: "repository", items: columnCap(reposOrdered.map(function (id) { return { id: id, group: false }; }), "repository", "个项目") },
-        { kind: "session", items: columnCap(foldList(sessionsOrdered, "session", "repository_id", SESSION_FOLD), "session", "个会话", sessionsOrdered) },
-      ];
-      // Note foldList keys sessions by repository_id; keep them ordered by session order.
       visibleIds = [];
-      colDefs.forEach(function (c) {
-        colItems[c.kind] = c.items;
-        c.items.forEach(function (it) { visibleIds.push(it.id); });
+      liveVisibleSet = {};
+      COLS.forEach(function (kind) {
+        colItems[kind].forEach(function (it) {
+          visibleIds.push(it.id);
+          liveVisibleSet[it.id] = true;
+        });
       });
 
-      var hidden = {};
-      Object.keys(groupMeta).forEach(function (gid) {
-        groupMeta[gid].children.forEach(function (cid) { hidden[cid] = true; });
-      });
       var visibleSet = {};
       visibleIds.forEach(function (id) { visibleSet[id] = true; });
       var visEdgeIds = [];
       allEdges.forEach(function (e) {
-        if (hidden[e.from] || hidden[e.to]) return;
         if (visibleSet[e.from] && visibleSet[e.to]) visEdgeIds.push(e.id);
       });
       visEdgeIdsMap = {};
       visEdgeIds.forEach(function (id) { visEdgeIdsMap[id] = true; });
 
-      // Aggregate edges parent -> fold card (only for per-parent folds with visible parent).
-      aggEdges = [];
-      Object.keys(groupMeta).forEach(function (gid) {
-        var m = groupMeta[gid];
-        if (!m.parentId || !visibleSet[m.parentId]) return;
-        var owners = {};
-        m.children.forEach(function (cid) {
-          var om = m.kind === "device" ? nodeMemberId(m.parentId) : nodeMemberId(cid);
-          if (om) owners[om] = true;
-        });
-        var oKeys = Object.keys(owners);
-        var ownerMember = oKeys.length === 1 ? oKeys[0] : null;
-        var active = m.children.some(function (cid) {
-          return (edgesIn[cid] || []).concat(edgesOut[cid] || []).some(function (e) { return e.active; });
-        });
-        aggEdges.push({
-          id: "edge:agg:" + gid, from: m.parentId, to: gid,
-          kind: m.kind === "device" ? "owns" : "runs",
-          active: active, confidence: null, aggregate: true,
-          ownerMember: ownerMember,
-          detail: { source: m.kind === "session" ? "session-cli" : null },
-        });
-      });
-      computeFoldAndEdgeFlows();
+      computeEdgeFlows();
     }
     var visEdgeIdsMap = {};
-    var aggEdges = [];
 
     // ---- DOM -----------------------------------------------------------
     // Node-level shared ports (Token Monitor `.topo-port` model): member has a
@@ -1054,8 +1112,7 @@
     function nodeAccentOf(n) {
       var flow = nodeFlow[n.id];
       if (flow && flow.accent) return flow.accent;
-      var om = nodeMemberId(n.id);
-      return om ? memberDisplayColor(om) : "rgba(var(--overlay-rgb), 0.45)";
+      return memberDisplayColorOf(nodeMemberId(n.id));
     }
 
     function workspaceGradientOf(n) {
@@ -1089,33 +1146,22 @@
     function cardInnerHtml(n) {
       var kind = n.kind;
       var id = n.id;
-      var isFold = !!n.collapsedCount;
       var flow = nodeFlow[id];
       var iconHtml = "";
-      if (!isFold) {
-        if (kind === "session") {
-          iconHtml = '<span class="fg-tool">' + toolIconHtml(n.source || (n.detail && n.detail.source)) + "</span>";
-        } else {
-          iconHtml = '<span class="fg-tool fg-kind-icon" aria-hidden="true">' + kindIconHtml(kind) + "</span>";
-        }
+      if (kind === "session") {
+        iconHtml = '<span class="fg-tool">' + toolIconHtml(n.source || (n.detail && n.detail.source)) + "</span>";
+      } else {
+        iconHtml = '<span class="fg-tool fg-kind-icon" aria-hidden="true">' + kindIconHtml(kind) + "</span>";
       }
       var rightHtml = "";
-      if (!isFold) {
-        if (flow && flow.statusText) rightHtml = '<span class="fg-state ' + flow.statusCls + '">' + esc(flow.statusText) + "</span>";
-        else if (kind === "repository" && n.detail && n.detail.open_sessions) rightHtml = '<span class="fg-num">' + n.detail.open_sessions + "</span>";
-      }
-      var titleText;
-      if (isFold) {
-        titleText = (n.label || "") + " " + (kind === "session" ? "会话已折叠" : kind === "device" ? "设备已折叠" : "项已折叠");
-      } else {
-        titleText = n.label || "";
-      }
+      if (flow && flow.statusText) rightHtml = '<span class="fg-state ' + flow.statusCls + '">' + esc(flow.statusText) + "</span>";
+      else if (kind === "repository" && n.detail && n.detail.open_sessions) rightHtml = '<span class="fg-num">' + n.detail.open_sessions + "</span>";
       var sweep = flow && flow.executing
         ? (flow.multi ? '<span class="fg-workspace-border" aria-hidden="true"></span>' : SWEEP_HTML)
         : "";
-      return portsHtml(isFold ? "" : kind, id) +
+      return portsHtml(kind, id) +
         '<div class="fg-line1">' + iconHtml +
-        '<span class="fg-title">' + esc(titleText) + "</span>" + rightHtml +
+        '<span class="fg-title">' + esc(n.label || "") + "</span>" + rightHtml +
         "</div>" + sweep;
     }
 
@@ -1126,7 +1172,6 @@
       if (active) cls += " is-active";
       if (flow && flow.multi) cls += " has-tool-gradient";
       if (data.status) cls += " fg-status-" + data.status;
-      if (data.collapsedCount) cls += " fg-fold";
       if (selectedId === id) cls += " fg-selected";
       if (data.confidence === "stale") cls += " fg-stale";
       return cls;
@@ -1140,7 +1185,7 @@
       applyNodeVars(el, n);
       el.setAttribute("role", "listitem");
       el.tabIndex = 0;
-      el.setAttribute("aria-label", (n.label || n.id) + "，" + (nodeFlow[n.id] && nodeFlow[n.id].statusText ? nodeFlow[n.id].statusText : statusLabel(n.status || (n.collapsedCount ? "折叠" : ""))));
+      el.setAttribute("aria-label", (n.label || n.id) + "，" + (nodeFlow[n.id] && nodeFlow[n.id].statusText ? nodeFlow[n.id].statusText : statusLabel(n.status || "")));
       el.innerHTML = cardInnerHtml(n);
       return el;
     }
@@ -1148,11 +1193,11 @@
     var selectedId = null;
 
     function syncNode(id, force) {
-      var data = groupNodes[id] || nodeById[id];
+      var data = nodeById[id];
       if (!data) return null;
       var cur = nodeEls[id];
       var flow = nodeFlow[id] || {};
-      var sig = (data.label || "") + "|" + (data.status || "") + "|" + (data.collapsedCount || 0)
+      var sig = (data.label || "") + "|" + (data.status || "")
         + "|" + (data.source || "") + "|" + (data.kind || "")
         + "|" + (data.detail && data.detail.open_sessions || 0)
         + "|" + (flow.executing ? 1 : 0) + "|" + (flow.stateKind || "")
@@ -1197,42 +1242,73 @@
       return true;
     }
 
+    // Windowed slice for one column inside the single shared .fg-scroll container.
+    // Top/bottom spacer heights include exact flex row-gap compensation so the
+    // browser's own layout places every mounted card at its exact logical offset
+    // and total scroll height equals the unwindowed height to the pixel.
+    function sliceForColumn(kind) {
+      var total = colItems[kind].length;
+      if (total <= VIRT_THRESHOLD) return { start: 0, end: total };
+      var viewH = Math.max(200, scrollEl.clientHeight || 410);
+      var top = scrollEl.scrollTop || 0;
+      var start = Math.max(0, Math.floor(top / CARD_STRIDE) - VIRT_OVERSCAN);
+      var end = Math.min(total, Math.ceil((top + viewH) / CARD_STRIDE) + VIRT_OVERSCAN);
+      return { start: start, end: end };
+    }
+
+    function updateColumnWindow(kind, force) {
+      var col = colEls[kind];
+      var items = colItems[kind];
+      var s = sliceForColumn(kind);
+      if (!force && s.start === col.sliceStart && s.end === col.sliceEnd) return false;
+      col.sliceStart = s.start;
+      col.sliceEnd = s.end;
+      var total = items.length;
+      var wanted = [];
+      if (s.start > 0) {
+        col.topSpacer.style.height = (s.start * CARD_STRIDE - CARD_GAP) + "px";
+        col.topSpacer.style.display = "block";
+        wanted.push(col.topSpacer);
+      } else {
+        col.topSpacer.style.display = "none";
+      }
+      for (var i = s.start; i < s.end; i++) {
+        var el = syncNode(items[i].id, false);
+        if (el) wanted.push(el);
+      }
+      if (s.end < total) {
+        col.bottomSpacer.style.height = ((total - s.end) * CARD_STRIDE - CARD_GAP) + "px";
+        col.bottomSpacer.style.display = "block";
+        wanted.push(col.bottomSpacer);
+      } else {
+        col.bottomSpacer.style.display = "none";
+      }
+      col.nEl.textContent = String(total);
+      reconcileList(col.list, wanted);
+      return true;
+    }
+
     function renderColumnsDom() {
+      // Preserve user's scroll position across SSE/live refreshes (never jump to top).
+      var savedTop = scrollEl.scrollTop || 0;
+      var savedLeft = scrollEl.scrollLeft || 0;
       if (graph) buildColumns();
       var prevPos = captureRects();
       var leaving = [];
-      Object.keys(nodeEls).forEach(function (id) {
-        var el = nodeEls[id];
-        if (el && !el.parentNode) leaving.push(el);
-      });
-
-      COLS.forEach(function (kind) {
-        var listEl = colEls[kind].list;
-        var wanted = [];
-        colItems[kind].forEach(function (it) {
-          var el = syncNode(it.id, false);
-          if (el) wanted.push(el);
-        });
-        colEls[kind].nEl.textContent = String(wanted.length);
-        reconcileList(listEl, wanted);
-      });
+      COLS.forEach(function (kind) { updateColumnWindow(kind, true); });
 
       Object.keys(nodeEls).forEach(function (id) {
         var el = nodeEls[id];
-        if (el && !el.parentNode) {
-          if (!reduceMotion() && !document.hidden) leaving.push(el);
-          else { el.remove(); delete nodeEls[id]; }
-        }
-      });
-      // Drop references to detached nodes.
-      Object.keys(nodeEls).forEach(function (id) {
-        if (!nodeEls[id].parentNode) delete nodeEls[id];
+        if (!el || el.parentNode || liveVisibleSet[id]) return;
+        if (!reduceMotion() && !document.hidden) leaving.push(el);
+        delete nodeEls[id];
       });
 
-      var total = visibleIds.length;
-      emptyEl.hidden = total > 0;
-      countEl.textContent = total + " 节点";
-      updateFoldButton();
+      emptyEl.hidden = visibleIds.length > 0;
+      gridEl.style.minHeight = Math.max(scrollEl.clientHeight, 260) + "px";
+      scrollEl.scrollTop = savedTop;
+      scrollEl.scrollLeft = savedLeft;
+      restoreScrollTop = savedTop;
       if (focusState) applyFocus(focusState);
       needClockSync = true;
       scheduleMeasure();
@@ -1240,15 +1316,17 @@
       playFlip(prevPos, leaving);
     }
 
-    function updateFoldButton() {
-      if (foldCount > 0) {
-        foldBtn.hidden = false;
-        foldBtn.setAttribute("data-act", "expand-all");
-        foldBtn.textContent = someExpanded ? "展开更多" : "展开全部";
-      } else {
-        foldBtn.hidden = true;
-      }
-      if (collapseBtn) collapseBtn.hidden = !(someExpanded || Object.keys(expanded).length > 0);
+    function scheduleScrollSync() {
+      if (scrollSyncQueued) return;
+      scrollSyncQueued = true;
+      requestAnimationFrame(function () {
+        scrollSyncQueued = false;
+        if (!graph) return;
+        var changed = false;
+        COLS.forEach(function (kind) { if (updateColumnWindow(kind, false)) changed = true; });
+        if (changed) syncFlowAnimationClock();
+        measureAndDraw();
+      });
     }
 
     // ---- FLIP (ported from Token Monitor captureListSnapshot/animateListSnapshot) ----
@@ -1305,6 +1383,7 @@
           ghost.className = oldEl.className + " fg-leaving";
           ghost.style.cssText = "position:absolute;left:" + p.left + "px;top:" + p.top + "px;width:" + p.width + "px;height:" + p.height + "px;margin:0;pointer-events:none;z-index:1;opacity:.8;";
           ghost.innerHTML = oldEl.innerHTML;
+          Array.prototype.forEach.call(ghost.querySelectorAll("[data-port]"), function (pt) { pt.removeAttribute("data-port"); });
           spaceEl.appendChild(ghost);
           ghost.animate([{ opacity: 0.8 }, { opacity: 0 }], { duration: 110, easing: "ease-out", fill: "forwards" })
             .finished.then(function () { ghost.remove(); }, function () { ghost.remove(); });
@@ -1321,9 +1400,6 @@
     function visibleEdges() {
       var out = [];
       allEdges.forEach(function (e) { if (visEdgeIdsMap[e.id]) out.push(e); });
-      aggEdges.forEach(function (e) {
-        if (positions[e.from] && positions[e.to]) out.push(e);
-      });
       return out;
     }
 
@@ -1351,20 +1427,41 @@
       positions = {};
       visibleIds.forEach(function (id) {
         var el = nodeEls[id];
-        if (!el || !el.parentNode) return;
+        if (!el || !el.isConnected || !el.parentNode) return;
         var r = el.getBoundingClientRect();
         // SVG content coordinates — scroll offsets cancel because both rects move together.
         positions[id] = { x: r.left - svgRect.left, y: r.top - svgRect.top, w: r.width, h: r.height };
       });
     }
 
+    function updateBeamCanvas(layoutH, scrollH) {
+      if (layoutH <= BEAM_FULL_MAX_H) {
+        beamBaseY = 0;
+        beamWindowH = layoutH;
+        canvas.style.top = "";
+        canvas.style.height = "";
+        canvas.style.bottom = "";
+        return;
+      }
+      var winH = Math.min(layoutH, Math.min(2400, Math.max(800, scrollH * 2)));
+      var maxBase = Math.max(0, layoutH - winH);
+      beamBaseY = Math.max(0, Math.min(maxBase, (scrollEl.scrollTop || 0) - Math.round((winH - scrollH) / 2)));
+      beamWindowH = winH;
+      canvas.style.top = Math.round(beamBaseY) + "px";
+      canvas.style.height = winH + "px";
+      canvas.style.bottom = "auto";
+    }
+
     function measureAndDraw() {
       if (!graph) return;
       var scrollH = scrollEl.clientHeight;
-      // Grid fills at least the visible viewport height so columns center.
       gridEl.style.minHeight = Math.max(scrollH, 260) + "px";
+      if (restoreScrollTop !== null) {
+        var target = restoreScrollTop;
+        restoreScrollTop = null;
+        if (Math.abs((scrollEl.scrollTop || 0) - target) > 0.5) scrollEl.scrollTop = target;
+      }
       var svgRect = svg.getBoundingClientRect();
-      // TM viewBox: "0 0 round(w) round(h)", CSS box controls width/height (inset:0; 100%).
       layoutW = Math.max(1, Math.round(svgRect.width || spaceEl.clientWidth));
       layoutH = Math.max(1, Math.round(svgRect.height || Math.max(spaceEl.offsetHeight, scrollH, 260)));
       var vb = "0 0 " + layoutW + " " + layoutH;
@@ -1372,6 +1469,7 @@
       svg.removeAttribute("width");
       svg.removeAttribute("height");
 
+      updateBeamCanvas(layoutH, scrollH);
       measurePositions();
       drawLinks();
       refreshBeams();
@@ -1380,8 +1478,6 @@
         scheduleMeasureFollow();
       }
     }
-    var lastCap = 6;
-    function capSize() { return lastCap || 6; }
     var layoutW = 900, layoutH = 400;
     var measureFollowQueued = false;
     function scheduleMeasureFollow() {
@@ -1395,6 +1491,7 @@
           layoutH = Math.max(1, Math.round(svgRect.height || layoutH));
           var vb = "0 0 " + layoutW + " " + layoutH;
           if (svg.getAttribute("viewBox") !== vb) svg.setAttribute("viewBox", vb);
+          updateBeamCanvas(layoutH, scrollEl.clientHeight);
           measurePositions();
           drawLinks();
           refreshBeams();
@@ -1421,7 +1518,7 @@
       var sxScale = svgRect.width > 0 ? layoutW / svgRect.width : 1;
       var syScale = svgRect.height > 0 ? layoutH / svgRect.height : 1;
       var portAnchors = {};
-      var els = spaceEl.querySelectorAll("[data-port]");
+      var els = gridEl.querySelectorAll("[data-port]");
       for (var i = 0; i < els.length; i++) {
         var pr = els[i].getBoundingClientRect();
         if (pr.width <= 0 && pr.height <= 0) continue;
@@ -1477,13 +1574,13 @@
           linkEls[e.id] = g;
           needClockSync = true;
         }
-        var ef = edgeFlow[e.id] || { active: false, swAttr: "1.30", color: memberDisplayColor(null) };
+        var ef = edgeFlow[e.id] || { active: false, swAttr: "1.30", color: memberDisplayColorOf(null) };
         var path = g.children[0];
         var d = pathD(pp.p1, pp.p2);
         if (path.getAttribute("d") !== d) { path.setAttribute("d", d); needClockSync = true; }
         if (path.getAttribute("stroke") !== ef.color) path.setAttribute("stroke", ef.color);
         if (path.getAttribute("stroke-width") !== ef.swAttr) path.setAttribute("stroke-width", ef.swAttr);
-        var cls = "fg-rail" + (e.aggregate ? " is-agg" : "") + (ef.active ? " is-active" : "");
+        var cls = "fg-rail" + (ef.active ? " is-active" : "");
         if (path.getAttribute("class") !== cls) { path.setAttribute("class", cls); needClockSync = true; }
       });
       Object.keys(linkEls).forEach(function (id) {
@@ -1494,9 +1591,7 @@
     }
 
     function computeEdgeFlowsSafe() {
-      // Recompute edge flows against latest visible positions/aggEdges without
-      // rebuilding columns (positions may have updated during FLIP follow frames).
-      if (graph && idx) computeFoldAndEdgeFlows();
+      if (graph && idx) computeEdgeFlows();
     }
 
     function refreshBeams() {
@@ -1504,9 +1599,10 @@
       var dur = topologyDurationMs();
       var dark = isDark();
       if (reduceMotion()) {
-        beams.update([], { width: layoutW, height: layoutH, durationMs: dur, dark: dark, dpr: window.devicePixelRatio || 1 });
+        beams.update([], { width: layoutW, height: beamWindowH || layoutH, durationMs: dur, dark: dark, dpr: window.devicePixelRatio || 1 });
         return;
       }
+      var by = beamBaseY || 0;
       var list = [];
       visibleEdges().forEach(function (e) {
         var ef = edgeFlow[e.id];
@@ -1516,14 +1612,14 @@
         var dly = HOP_DELAY[e.kind];
         if (dly === undefined) dly = e.kind === "owns" ? 0.16 : 0.62;
         list.push({
-          id: e.id, p1: pp.p1, p2: pp.p2,
+          id: e.id, p1: { x: pp.p1.x, y: pp.p1.y - by }, p2: { x: pp.p2.x, y: pp.p2.y - by },
           color: ef.color,
           width: ef.swNum, // exact rail width like TM spec.swNum (not a hardcoded constant)
           rate: 0, // protocol has no live tok/s on edges: rate=0 -> TM baseline length 0.85, energy 0.82
           delay: dly, // Token Monitor TOPOLOGY_HOP_DELAY (sync clock, phase offset 0)
         });
       });
-      beams.update(list, { width: layoutW, height: layoutH, durationMs: dur, dark: dark, dpr: window.devicePixelRatio || 1 });
+      beams.update(list, { width: layoutW, height: beamWindowH || layoutH, durationMs: dur, dark: dark, dpr: window.devicePixelRatio || 1 });
     }
 
     // ---- tooltip --------------------------------------------------------
@@ -1531,7 +1627,7 @@
       var kind = n.kind;
       var d = n.detail || {};
       var om = nodeMemberId(n.id);
-      var color = om ? memberDisplayColor(om) : memberDisplayColor(null);
+      var color = memberDisplayColorOf(om);
       var head = esc(n.label || "");
       var meta = "";
       var stats = "";
@@ -1564,7 +1660,7 @@
         meta = (memberCount || uniq.length) + " 位协作成员 · " + (d.active_workspaces || 0) + " 个工作树 · " + (d.open_sessions || 0) + " 个开放会话";
         detailRows = '<div class="fg-tt-sec">协作成员</div><div class="fg-tt-mems">' +
           uniq.slice(0, 5).map(function (m) {
-            var c = memberColor(nodeMemberId(m.id));
+            var c = memberDisplayColorOf(nodeMemberId(m.id));
             return '<span><i style="background:' + c + '"></i>' + esc(m.label) + "</span>";
           }).join("") + "</div>";
         void stats;
@@ -1589,9 +1685,9 @@
     }
 
     function showTooltipFor(id) {
-      var n = nodeById[id] || groupNodes[id];
+      var n = nodeById[id];
       var el = nodeEls[id];
-      if (!n || !el) return hideTooltip();
+      if (!n || !el || !el.isConnected) return hideTooltip();
       tipEl.innerHTML = tooltipHtml(n);
       tipEl.hidden = false;
       positionTooltip(el);
@@ -1616,7 +1712,7 @@
 
     // ---- interaction (Token Monitor previewTopologyNode / leaveTopologyNode) ----
     function onNodeEnter(id) {
-      if (!nodeById[id] && !groupNodes[id]) return;
+      if (!nodeById[id] || !liveVisibleSet[id]) return;
       var lf = lineageForNode(id);
       // Lineage highlight is immediate on hover (no debounce).
       applyFocus({ nodes: lf.nodes, edges: lf.edges, hoverNodeId: id });
@@ -1661,43 +1757,22 @@
     });
 
     scrollEl.addEventListener("scroll", function () {
-      if (tipEl.hidden) return;
-      var f = focusState && focusState.hoverNodeId;
-      if (f && nodeEls[f]) positionTooltip(nodeEls[f]);
-      else hideTooltip();
+      if (!tipEl.hidden) {
+        var f = focusState && focusState.hoverNodeId;
+        if (f && nodeEls[f] && nodeEls[f].isConnected) positionTooltip(nodeEls[f]);
+        else hideTooltip();
+      }
+      scheduleScrollSync();
     }, { passive: true });
 
     function activateNode(id) {
-      if (id.indexOf("group:col:") === 0) {
-        var ck = id.slice("group:col:".length);
-        colQuota[ck] = Math.min(Math.max(capSize(), colQuota[ck] || 0) + 16, 60);
-        renderColumnsDom();
-        return;
-      }
-      if (id.indexOf("group:") === 0) {
-        expanded[id] = !expanded[id];
-        renderColumnsDom();
-        return;
-      }
+      if (!liveVisibleSet[id]) return;
       selectedId = id === selectedId ? null : id;
       renderColumnsDom();
       onSelect(selectedId ? nodeById[selectedId] : null);
     }
 
     root.addEventListener("click", function (ev) {
-      var btn = ev.target.closest ? ev.target.closest("[data-act]") : null;
-      if (btn) {
-        var act = btn.getAttribute("data-act");
-        if (act === "expand-all") {
-          ["member", "device", "repository", "session"].forEach(function (k) {
-            var current = Math.max(capSize(), colQuota[k] || 0);
-            colQuota[k] = Math.min(current + 24, Math.max(40, capSize()));
-          });
-        }
-        if (act === "collapse-all") { colQuota = { member: 0, device: 0, repository: 0, session: 0 }; expanded = {}; }
-        renderColumnsDom();
-        return;
-      }
       var n = ev.target.closest ? ev.target.closest(".fg-node") : null;
       if (n) activateNode(n.getAttribute("data-node-id"));
     });
@@ -1711,7 +1786,7 @@
     });
 
     if (window.ResizeObserver) {
-      resizeObserver = new ResizeObserver(function () { scheduleMeasure(); });
+      resizeObserver = new ResizeObserver(function () { scheduleScrollSync(); scheduleMeasure(); });
       resizeObserver.observe(scrollEl);
     }
     // Theme / color-scheme switches (Web or Tauri) update member display colors,
@@ -1750,11 +1825,22 @@
         (edgesIn[e.to] = edgesIn[e.to] || []).push(e);
       });
       idx = buildIndex();
+      // Reconcile collision-free member palette over the FULL graph membership
+      // (independent of column filters / visible subset / array order).
+      var memberUniverse = [];
+      (graph.nodes || []).forEach(function (n) {
+        if (n.kind === "member") memberUniverse.push(n.id);
+        if (n.detail && n.detail.member_id) memberUniverse.push(n.detail.member_id);
+      });
+      Object.keys(idx.deviceMember).forEach(function (dk) { memberUniverse.push(idx.deviceMember[dk]); });
+      Object.keys(idx.sessionMember).forEach(function (sk) { memberUniverse.push(idx.sessionMember[sk]); });
+      paletteAllocator.reconcile(memberUniverse);
       if (selectedId && !nodeById[selectedId]) { selectedId = null; onSelect(null); }
       if (focusState) {
         var hid = focusState.hoverNodeId;
         focusState = null;
-        if (hid && nodeEls[hid]) onNodeEnter(hid);
+        onNodeLeave();
+        if (hid && nodeEls[hid] && nodeEls[hid].isConnected) onNodeEnter(hid);
       }
       if (first) {
         flipFresh = true;
@@ -1786,13 +1872,19 @@
       update: update,
       setFilters: setFilters,
       refreshTheme: function () { lastDarkMode = isDark(); if (graph) renderColumnsDom(); scheduleMeasure(); },
-      inspect: function () { return { nodeFlow: nodeFlow, edgeFlow: edgeFlow, sessionExec: sessionExec, ports: ports, positions: positions, beams: beams }; },
+      memberColor: function (mid) { return paletteAllocator.canonicalColor(mid); },
+      memberDisplayColor: memberDisplayColorOf,
+      inspect: function () { return { nodeFlow: nodeFlow, edgeFlow: edgeFlow, sessionExec: sessionExec, ports: ports, positions: positions, beams: beams, colItems: colItems, liveSessionSet: liveSessionSet, paletteSize: paletteAllocator.size() }; },
       destroy: destroy,
     };
   }
 
   window.MyPulseFlowGraph = {
     create: createFlowGraph,
+    isOpenSession: isOpenSession,
+    sessionPriorityRank: sessionPriorityRank,
+    normalizeMemberId: normalizeMemberId,
+    createMemberPaletteAllocator: createMemberPaletteAllocator,
     memberColor: memberColor,
     memberDisplayColor: memberDisplayColor,
     effectiveColor: effectiveColor,

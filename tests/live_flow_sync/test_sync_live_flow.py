@@ -311,3 +311,51 @@ class SyncLiveFlowTest(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class BranchScopedDiscoveryTests(unittest.TestCase):
+    def setUp(self) -> None:
+        self.tmp_path = tempfile.TemporaryDirectory()
+        self.tmp = Path(self.tmp_path.name)
+
+    def tearDown(self) -> None:
+        self.tmp_path.cleanup()
+
+    def _fake_git_output(self, entries) -> str:
+        out = []
+        for p, br in entries:
+            out.append(f"worktree {p}\nHEAD 0000000000000000000000000000000000000000\nbranch refs/heads/{br}\n")
+        return "\n".join(out) + "\n"
+
+    def test_main_and_other_lines_are_not_auto_discovered_from_feature_branch(self) -> None:
+        import importlib.util
+        script = Path(__file__).resolve().parents[2] / "scripts" / "sync_live_flow.py"
+        spec = importlib.util.spec_from_file_location("sync_live_flow_mod", script)
+        mod = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(mod)
+
+        repo_root = (self.tmp / "feature-wt").resolve()
+        main_wt = (self.tmp / "main-wt").resolve()
+        coding_wt = (self.tmp / "coding-wt").resolve()
+        sibling_flow = (self.tmp / "flow-wt").resolve()
+        for d in (repo_root, main_wt, coding_wt, sibling_flow):
+            d.mkdir(parents=True, exist_ok=True)
+
+        porcelain = self._fake_git_output([
+            (repo_root, "refactor/live-flow-typography-density"),
+            (main_wt, "main"),
+            (coding_wt, "feat/coding-activity"),
+            (sibling_flow, "feat/live-flow-shared-visual"),
+        ])
+
+        class FakeProc:
+            returncode = 0
+            stdout = porcelain
+
+        orig_run = mod.subprocess.run
+        mod.subprocess.run = lambda *a, **k: FakeProc()
+        try:
+            roots = mod.discover_default_roots(repo_root)
+        finally:
+            mod.subprocess.run = orig_run
+        self.assertEqual(roots, [repo_root, sibling_flow])

@@ -1,0 +1,229 @@
+{
+  "viewport_default": [
+    1280,
+    820
+  ],
+  "dpr": 2,
+  "scenarios": {
+    "s01_all_offline": {
+      "nodes": 13,
+      "sessionCards": 1,
+      "foldCards": 0,
+      "footerUI": 0,
+      "allTitleColors": [
+        "rgb(236, 235, 232)"
+      ],
+      "allNodeOpacityOne": true,
+      "headersAligned": true,
+      "cardHeights": [
+        "50px"
+      ],
+      "railsHavePortAnchors": 10,
+      "ok": true
+    },
+    "s02_partial": {
+      "nodes": 27,
+      "sessionCards": 9,
+      "foldCards": 0,
+      "footerUI": 0,
+      "allTitleColors": [
+        "rgb(236, 235, 232)"
+      ],
+      "allNodeOpacityOne": true,
+      "headersAligned": true,
+      "cardHeights": [
+        "50px"
+      ],
+      "railsHavePortAnchors": 29,
+      "ok": true
+    },
+    "s03_all_active": {
+      "nodes": 31,
+      "sessionCards": 13,
+      "foldCards": 0,
+      "footerUI": 0,
+      "allTitleColors": [
+        "rgb(236, 235, 232)"
+      ],
+      "allNodeOpacityOne": true,
+      "headersAligned": true,
+      "cardHeights": [
+        "50px"
+      ],
+      "railsHavePortAnchors": 36,
+      "sweeps": 28,
+      "ok": true
+    },
+    "s04_single_member_multi_device": {
+      "nodes": 31,
+      "sessionCards": 16,
+      "foldCards": 0,
+      "footerUI": 0,
+      "allTitleColors": [
+        "rgb(236, 235, 232)"
+      ],
+      "allNodeOpacityOne": true,
+      "headersAligned": true,
+      "cardHeights": [
+        "50px"
+      ],
+      "railsHavePortAnchors": 42,
+      "ok": true
+    },
+    "s05_shared_project": {
+      "nodes": 28,
+      "sessionCards": 10,
+      "foldCards": 0,
+      "footerUI": 0,
+      "allTitleColors": [
+        "rgb(236, 235, 232)"
+      ],
+      "allNodeOpacityOne": true,
+      "headersAligned": true,
+      "cardHeights": [
+        "50px"
+      ],
+      "railsHavePortAnchors": 30,
+      "ok": true
+    },
+    "s06_many_open_scroll_sse_hover_animations": {
+      "startTop": 1900,
+      "seen": [
+        1900,
+        1900,
+        1900,
+        1900,
+        1900,
+        1900,
+        1900,
+        1900,
+        1900,
+        1900,
+        1900,
+        1900,
+        1900,
+        1900,
+        1900,
+        1900
+      ],
+      "finalAfterStream": 1900,
+      "manualTargetAfterRefreshes": 2450,
+      "mountedSessions": 28,
+      "logicalSessions": 324,
+      "hoverAfterScroll": {
+        "focus": "true",
+        "relW": [
+          "2.1px"
+        ],
+        "relOp": [
+          "0.86"
+        ],
+        "tipVisible": true
+      },
+      "animationsStillRunning": 162,
+      "ok": true
+    },
+    "s06_hover_before_scroll": {
+      "focus": "true",
+      "relW": [
+        "2.1px"
+      ],
+      "tipVisible": true
+    },
+    "s07_many_history_dom_exclusion": {
+      "beforeMountedSessions": 8,
+      "after": {
+        "sessionCards": 9,
+        "histCards": 0,
+        "domEls": 243
+      },
+      "ok": true
+    },
+    "s08_s09_small_1024x680": {
+      "rootH": 400,
+      "clientH": 400,
+      "scrollHeight": 630,
+      "overflow": true,
+      "headsAligned": true,
+      "cardH": "50px",
+      "titleFs": "13px",
+      "ok": true
+    },
+    "s08_s09_large_1680x1080": {
+      "rootH": 520,
+      "clientH": 520,
+      "scrollHeight": 630,
+      "overflow": true,
+      "headsAligned": true,
+      "cardH": "50px",
+      "titleFs": "13px",
+      "ok": true
+    },
+    "s09_light_theme_flow": {
+      "colorScheme": "light",
+      "titleColors": [
+        "rgb(31, 30, 28)"
+      ],
+      "opacityOne": true,
+      "ok": true
+    },
+    "s09_full_desktop_ui_dark": {
+      "navFs": "13px",
+      "navFw": "500",
+      "ctFs": "14px",
+      "ctFw": "600",
+      "ctOp": "1",
+      "nodes": 27,
+      "ok": true
+    },
+    "s09_full_desktop_ui_light": {
+      "navFs": "13px",
+      "navFw": "500",
+      "ctFs": "14px",
+      "ctFw": "600",
+      "ctOp": "1",
+      "nodes": 27,
+      "ok": true
+    }
+  },
+  "truncation": {
+    "partial": {
+      "before_main": {
+        "totalSessionTitles": 8,
+        "truncatedCount": 0,
+        "ratio": 0
+      },
+      "after": {
+        "totalSessionTitles": 9,
+        "truncatedCount": 0,
+        "ratio": 0
+      }
+    },
+    "shared": {
+      "before_main": {
+        "totalSessionTitles": 8,
+        "truncatedCount": 0,
+        "ratio": 0
+      },
+      "after": {
+        "totalSessionTitles": 10,
+        "truncatedCount": 0,
+        "ratio": 0
+      }
+    },
+    "desktop_overview_shared_project": {
+      "before_main": {
+        "totalSessionTitles": 8,
+        "truncatedCount": 0,
+        "ratio": 0
+      },
+      "after": {
+        "totalSessionTitles": 10,
+        "truncatedCount": 0,
+        "ratio": 0
+      }
+    }
+  },
+  "failures": [],
+  "allPassed": true
+}

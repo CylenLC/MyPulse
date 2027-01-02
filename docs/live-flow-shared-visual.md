@@ -42,6 +42,7 @@
 - 会话列：**活跃会话优先**，再按「项目列位置 → 所属成员列位置 → 设备位置」排序；同样走稳定插入。SSE 仅状态变化（如上线/离线）时不改变任何节点顺序（零跳动）；集合增减时才插入/移除并以 FLIP 平滑过渡。
 
 ### 2.3 成员颜色体系（身份与在线状态分离）
+> 历史章节（Round 4 记录）。Round 7 起成员色板改为 Token Monitor 原生 `fallbackModelColors`（6 色），Round 9 起改为无碰撞稳定槽位分配并把浅色亮度上限收紧到 `0.34`，最新基线见 §12.3 与 §14。
 - 调色板（用户指定低饱和 6 色）：`#20B69E` 青绿、`#489FB5` 湖蓝、`#CC9276` 暖橙、`#9382C8` 柔紫、`#7298C6` 雾蓝、`#91A77C` 橄榄绿。
 - 分配函数：`memberColor(member_id) = PALETTE[fnv1a32(member_id) % 6]` —— 纯函数，跨刷新、跨设备、跨项目严格一致（已实测 `#489FB5` 等颜色在多次刷新后不变）。
 - 归属继承规则：
@@ -138,6 +139,7 @@
 
 1. **历史会话全部展开的上限保护**：目前「展开全部/展开更多」按每列每次 +24 张递进，避免一次性展开 500+ 张历史会话卡；大量历史会话仍在图数据里（服务端返回所有 open/近期会话），未来可在服务端图构建或协议中按「活跃优先 + 分页」裁剪非活跃会话（本轮未改服务端协议，避免影响其他开发线）。
 2. **成员颜色候选为 6 色**：5–20 人规模下偶尔会出现相邻两位成员分到同色（概率 1/6）；因为颜色由 `member_id` 纯哈希决定（保证跨设备/跨项目严格一致），不做按位置换色。若后续需要更多区分度，可在同一低饱和色系扩展 8–10 个候选色（同样按 id 哈希）。
+   - **Round 9 更新**：成员数 ≤ 色板容量（6）时已由粘性无碰撞槽位分配器保证互不相同，且刷新/排序/新增成员不改变在席成员颜色；超过 6 人时因色板只有 6 色数学上必然复用，但既有成员颜色仍不跳动、溢出成员跨刷新稳定。色板保持 Token Monitor 原生 6 色未扩展，详见 §14。
 3. **对照截图说明**：Token Monitor 对照图使用其原版 CSS + 原版 DOM 结构与原版 `topologyBeams.js` 渲染生成（非其 Electron 进程截图），样式参数与源码一致；MyPulse 截图全部由真实模拟器驱动。
 4. **录制动画/GIF**：本轮以多状态截图与 FLIP 参数断言验证动效，未生成 GIF 录屏文件。
 
@@ -492,8 +494,8 @@ Token Monitor（`src/electron/main.js`、`renderer/styles.css`、`renderer/theme
 | 线条深度 alpha 变量 | `--line-alpha: 0.129`、`--line-strong-alpha: 0.238`、`--control-alpha: 0.049`（`dashboard.html` 实测） | 本轮已改为 `0.129 / 0.238 / 0.049` | 完全一致（纠正上一轮 `0.225/0.044`） |
 | 卡片 `--dash-card-bg` / `--dash-card-border` / 圆角 | `light-dark(rgba(overlay,0.0208), rgba(overlay,0.0117))` / `light-dark(rgba(line,0.085), rgba(line,0.068))` / `14px`；流图节点卡 `transparent` + `var(--dash-card-border)` + `10px` | 同值（流图卡 `background: transparent`、边框 `var(--fg-card-border)`、`border-radius: 10px`） | 完全一致 |
 | 活跃卡片边框与光晕 | `border-color: color-mix(in srgb, node-accent 34%, rgba(line-rgb,0.1))`；`box-shadow: 0 0 0 1px color-mix(node-accent 14%, transparent), 0 0 22px -13px color-mix(node-accent 44%, transparent)` | 同公式，参数名 `--node-accent` | 完全一致 |
-| 成员身份色（身份映射） | TM 无“成员”概念，其分类兜底为 `fallbackModelColors`（`usageCharts.js:448`） | `PALETTE = ["#6ab4f0","#5fbf8a","#a57df0","#d97bc4","#f0d66a","#f06a7b"]`，`memberColor(memberId) = PALETTE[FNV1a(memberId) % 6]` | 同一成员跨刷新/设备/主题/Web/Desktop 恒定同一 canonical hex（实测 dark→light 切换 canonical 不变） |
-| 线条/端口/边框/脉冲的同源显示色 | `displayColor`（dark `lum<42` 提亮；浅色 TM 不额外压暗） | `memberDisplayColor(id) = effectiveColor(memberColor(id))`：dark 走原样 `displayColor`（6 色全部原 hex 返回）；light 仅对 HSL 亮度 `l>0.44` 的色相做亮度封顶 `l=0.44`（**HSL 色相 h 与饱和度 s 完全不变**，实测最大色相偏差 **0.34°** 仅来自 8-bit 取整） | dark 与 TM 公式完全一致；浅色为满足浅色可读性最小亮度封顶，色相身份不变，且线条/端口/边框/脉冲使用同一 `ef.color`/`--node-accent` |
+| 成员身份色（身份映射） | TM 无“成员”概念，其分类兜底为 `fallbackModelColors`（`usageCharts.js:448`） | `PALETTE = ["#6ab4f0","#5fbf8a","#a57df0","#d97bc4","#f0d66a","#f06a7b"]`，`memberColor(memberId) = PALETTE[FNV1a(memberId) % 6]`（**Round 9 起改为实例级粘性无碰撞槽位分配，色板本身不变**，见 §14） | 同一成员跨刷新/设备/主题/Web/Desktop 恒定同一 canonical hex（实测 dark→light 切换 canonical 不变） |
+| 线条/端口/边框/脉冲的同源显示色 | `displayColor`（dark `lum<42` 提亮；浅色 TM 不额外压暗） | `memberDisplayColor(id) = effectiveColor(memberColor(id))`：dark 走原样 `displayColor`（6 色全部原 hex 返回）；light 仅对 HSL 亮度封顶（**Round 7 为 `l=0.44`；Round 9 收紧为 `l=0.34`** 使 6 色（尤其金色/绿色）在浅色底均达 ≥3:1；**HSL 色相 h 与饱和度 s 完全不变**，实测最大色相偏差 **0.34°** 仅来自 8-bit 取整） | dark 与 TM 公式完全一致；浅色为满足浅色可读性最小亮度封顶，色相身份不变，且线条/端口/边框/脉冲使用同一 `ef.color`/`--node-accent` |
 | 普通连接线 | `stroke = 纯色色板`，`stroke-opacity: 0.17` | `stroke = ef.color`（成员纯色），`stroke-opacity: 0.17` | 完全一致（机制） |
 | 活跃连接线 | `stroke-opacity: 0.22`（首跳 TM 用 `topo-rail-neutral` 渐变因为 TM 设备端口为中性色） | `stroke-opacity: 0.22`，纯色 `memberDisplayColor` | 透明度一致；首跳渐变为业务适配差异（见 §12.11） |
 | 悬停关联连接线 | `stroke-opacity: 0.86`、`stroke-width: 2.1px`，父 `<g>` `opacity: 1` | 同值（WebKit 与 Chromium computed 均实测 `2.1px`/`0.86`、`<g>` `1`） | 完全一致 |
@@ -702,3 +704,257 @@ Token Monitor（`src/electron/main.js`、`renderer/styles.css`、`renderer/theme
   - 在临时 detached worktree 按真实顺序执行 `git merge`：合并基线 PR #19 与 PR #10 并解决这 5 个基线冲突后，再合并 PR #20 → **rc = 0**、再合并 PR #21 → **rc = 0**；反向先合 PR #21 再合 PR #20 同样 **全部 rc = 0**。
   - **顺序无关性证明**：先 PR20 后 PR21 与先 PR21 后 PR20 得到的最终 git tree hash **完全相同**（均为 `5287a60276d4c280d69a132646fc53f3f12c2c55`）。
   - 将该合并后最终树导出为非 git 归档（单仓库 checkout），运行 `python3 scripts/sync_live_flow.py --repo-root <归档> --check`：单根 `auto` 自动识别同时具备 server 与 desktop → 检查全部 **8 个目标**逐字节一致，**退出码 0 通过**；`.github/workflows/ci.yml` 在最终合并树中**不存在**（CI 保持删除）。
+
+---
+
+## 13. Round 8 — 字体清晰度、信息密度与实时流向原生滚动精简（关联 Issue #22，独立 PR，暂不合并）
+
+> - 基线：最新 `origin/main` = `7a5b2da`（PR #10/#19/#20/#21 全部合并后的稳定视觉基线）。
+> - 分支与 worktree：`refactor/live-flow-typography-density` @ `/Users/cylenlc/work/MyPulse-typography`（独立 worktree，未触碰 `main` 工作区与 `feat/coding-activity` 开发线 D）。
+> - 变更边界：**Rust `src/` 与后端协议零改动**；只修改 `shared/live-flow/`（JS/CSS）、两端 `app.css` 的 `.nav-item` 与面板标题规则、同步脚本的分支发现规则及对应测试。Issue #22 采用 `Refs #22` 关联（本 PR 覆盖字号/字重/透明度文字层级与流向密度部分，#22 中“执行路径颜色一致性规范”等更广议题仍留后续单独迭代）。
+> - GitHub Actions：`.github/` 在分支上不存在，推送未触发任何 Actions run，保持删除不变。
+
+### 13.1 真实运行环境字体与缩放诊断（Electron vs Tauri WKWebView vs main）
+
+诊断手段：在真实 Token Monitor Electron（`--remote-debugging-port` 连接 dashboard 窗口）与真实 Tauri `MyPulse.app` 的 WKWebView（临时环境变量门控 IPC 诊断桥，**验收后已 100% 还原 `main.rs` 并重新编译正式 release 二进制，经二进制字节扫描确认不含任何诊断标记**）中采集 `getComputedStyle`、`getBoundingClientRect`、字体宽度匹配、祖先 `transform`/`zoom` 与样式表规则。
+
+| 检查项 | Token Monitor 真实 Electron | MyPulse `main` 真实 WKWebView（优化前） | 本轮优化后（真实 WebKit / Chromium 实测） |
+|---|---|---|---|
+| UA / 引擎 | Electron Chromium | `AppleWebKit/605.1.15`（Tauri WKWebView） | 同左（同一引擎） |
+| `font-family` 栈 | `-apple-system, "system-ui", "Segoe UI", Roboto, sans-serif` | `-apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif` | 完全保持 Token Monitor 体系不变 |
+| 西文/中文实际字体 | 西文 `BlinkMacSystemFont`（SF Pro），中文 `-apple-system` 系统回退（苹方）——字形宽度匹配误差 `0px` | 西文 `-apple-system`（SF Pro），中文系统苹方回退（误差 `0px`） | 同左（字体族完全未变，不涉及回退切换） |
+| `devicePixelRatio` / `visualViewport.scale` | `2` / `1` | `2` / `1`（系统屏 `1728×1117` Retina，`matchMedia('(resolution: 2dppx)') = true`） | `2` / `1` |
+| WebView / 全局缩放 | `zoom: 1`（body 与 html） | `zoom: 1`，根 `font-size: 16px`（无 text zoom），无 `body` transform | `zoom: 1`、根 `16px`、无全局 zoom/scale |
+| 字体平滑与抗锯齿 | `-webkit-font-smoothing: antialiased`、`text-rendering: auto` | `antialiased`、`auto` | 保持 `antialiased`、`auto`；未使用 `text-shadow`、`-webkit-text-stroke` 或任何 transform scale |
+| 节点/标题祖先 transform（稳态） | 0 个（仅端口自身 `translateY(-50%)`） | 稳态 0 个（SSE 触发的 300ms FLIP 平移期间卡片短暂 `translate`，播完归位 `none`） | 同左（保留 TM FLIP，稳态 `transform: none`） |
+| 节点主标题 | `11.5px / 600`（行高 normal ≈ `13.5px`），`color rgb(236,235,232)`，`opacity 1` | `calc(11.5px * 1)` = `11.5px`，`line-height: 14.95px`（非整数行高），`font-weight 600` | **`13px` / `600` / `line-height: 18px` / `letter-spacing: 0`**，`color: var(--text)`，`opacity: 1` |
+| 节点状态文字 `.fg-state` | 卡片值 `.topo-node-val` 与副标题 `.topo-node-sub` `10px / 400`（`--readable-muted`） | **`10px` / `500`**，`letter-spacing: 0.1px`；非活跃用 `--fg-faint`（alpha `0.72`） | **`11.5px`**，`line-height: 16px`，`letter-spacing: 0`；live `500`，近期活跃/非活跃 `400`（**用字重区分层级而非透明度**），muted 用实色 `--muted` / `--fg-muted`，`opacity: 1` |
+| 列标题 `.fg-col-head` | `9.5px / 600` + `0.76px` 字距 + `opacity: 0.72` | 同 TM：`9.5px` + `0.76px` 字距 + `opacity: 0.72` + `text-transform: uppercase`（中文松散发灰） | **`12px` / `500`** / `line-height: 16px` / `letter-spacing: 0` / `color: var(--fg-muted)` / **`opacity: 1`** / `text-transform: none` |
+| 列数量 `.fg-col-n` | 继承列头 `9.5px` 并受父级 `0.72` 透明层影响 | `9.5px` monospace，`rgba(163,161,159,0.72)` 且父级再乘 `0.72`（双重变暗） | **`12px` / `500`** / `line-height: 16px` / `color: var(--fg-muted)` / `opacity: 1` / `tabular-nums` |
+| 卡片计数 `.fg-num` | — | `11px` mono / `600` / **`opacity: 0.9`** | `12px / 500` / `line-height: 16px` / **`opacity: 1`** / `var(--fg-muted)` |
+| 节点图标 | `10px` 工具标识 | `14px × 14px` | 保持 **`14px`**（试验目标一致） |
+| 面板标题 | — | 桌面 `.card-title` `12px / 600` 且 **`opacity: 0.92`**；Web `.card-head h2` `12px / 600`、`opacity: 0.92`、`color: var(--muted)` 且存在**重复的 `font-weight` 与 `letter-spacing` 声明**（旧 CSS 冗余） | 桌面 `.card-title` 与 Web `.card-head h2` 统一 **`14px` / `600`** / `line-height: 20px` / `color: var(--text)` / **`opacity: 1`**，清理 Web 重复属性 |
+| 侧边栏导航 `.nav-item` | — | `11.5px / 500`（两端） | **`13px` / `500`**（桌面高度 `30px → 32px` 适配 13px 字高） |
+
+**字体发虚的真实根因（机制层面，非主观审美补偿）**：
+1. 元素上的 `opacity < 1`（`0.72` / `0.9` / `0.92`）迫使 WebKit 创建离屏 alpha 合成层，抗锯齿变虚且叠加时二次衰减；本轮全部改为 `opacity: 1` + 明确的前景/次级文字 `color`。
+2. 非整数行高 `14.95px` 与半像素字号下汉字笔画细；改用整数 `13px` 字号配 `18px` 行高。
+3. `9.5px` 小字号叠 `0.76px`（`0.08em`）宽字距使中文列标题笔画稀疏散开。
+
+### 13.2 降低实时流向信息密度与会话语义（协议核对结果）
+
+**协议源码核对**（`crates/mypulse-protocol/src/events.rs:218-240`、`crates/mypulse-server/src/graph.rs:326-365`、`projection.rs:1783-1798`）：
+- `SessionStatus` 仅有 `Active | Blocked | Completed | Stale` 四种；`SessionStatus::is_open()` **只对 `Active | Blocked` 返回 `true`**（`projection.rs` 仅对 `Completed` 写入 `ended_at` 完成时间，对 `Stale` 产生“会话已过期（近期无活动）”事件、后端 `is_open()` 同样判 `false`）。
+- 而“暂停（`paused` / `stopped`）”“离线（`offline`）”“静默（成员/设备 `unknown` 心跳静默或 `confidence: stale`）”属于**成员/设备侧状态**：一个设备即使离线、暂停或心跳静默，它上面 `status === "active" | "blocked"` 的会话在协议里依然是**开放会话**。
+- 因此本轮**严格以 `n.status === "active" || n.status === "blocked"` 作为“开放会话”判据**（导出纯函数 `MyPulseFlowGraph.isOpenSession`）：
+  - **绝不**把处于离线、暂停或心跳静默设备上的开放会话当成“已结束”剔除（实测全部保留，右侧如实显示 `近期活跃` 且不亮执行扫光）。
+  - 排除 `completed`（已结束）与后端判为非开放的守护进程过期 `stale`（非 `is_open`）会话，不再混入实时流向。历史会话继续在现有活动/记录页查看（本轮未改后端协议）。
+- **展示优先级（确定性排序，同输入不抖动）**：
+  1. **正在执行**（`sessionExec`：open `active` 且 `confidence === "observed"` 且设备非离线/暂停/静默，严格沿用 `main` 已验收的真实执行判据，绝不伪造执行态）→ 序号 `0`；
+  2. **近期活跃且仍开放**（开放 `active` 但不在执行新鲜窗口内）→ 序号 `1`；
+  3. **其他符合实时展示条件的开放会话**（如开放 `blocked` 受阻会话）→ 序号 `2`。
+  - 同级内按项目 → 成员 → 设备重心与标题稳定排序，不用历史顺序覆盖优先级。
+- **数量限制**：成员、设备、项目**全部取消硬性数量上限与按父节点折叠**（实测单成员 8 台设备全量列出、无折叠卡、列头计数为真实总数 `10`）。工作会话只按上述开放条件过滤，不设人为截断上限。
+
+### 13.3 移除显式折叠，改为原生单容器纵向滚动
+
+**已删除的 UI 与代码**（已用正则扫描确认 JS/CSS 零残留）：
+- `+N` 折叠节点（`foldList`、`columnCap`、`groupNodes`、`groupMeta`、`collapsedCount`、`fg-fold`、`edge:agg:` 聚合连线与 `.fg-rail.is-agg` 虚线样式）。
+- 「展开全部 / 展开更多 / 收起」按钮（`expand-all`、`collapse-all`、`colQuota`、`expanded`、`updateFoldButton`、`.fg-linkbtn` 等）。
+- 右下角冗余节点总数（`.fg-foot`、`.fg-foot-count`、`.fg-foot` 整行 DOM 与 CSS，连同多出的一行垂直占位一并释放给流图）。
+- 折叠专用的状态文字、`onNodeEnter`/`activateNode` 折叠分支与 `lineageForNode` 的 `group` 分支。
+
+**滚动与布局机制（实测验证）**：
+- **单一滚动坐标系**：`.fg-scroll` 是唯一 `overflow-y: auto` 容器，四列、SVG `.fg-edges`、Canvas `.fg-beams` 均在 `.fg-space` 内；`.fg-col` 与 `.fg-col-list` 强制 `overflow: visible`（断言计算样式为 `visible`，禁止各列独立滚动）。支持鼠标滚轮与触控板自然滚动（`-webkit-overflow-scrolling: touch`、`overscroll-behavior: contain`），无任何画布缩放、拖拽平移或新增设置项。
+- **视口与居中规则**：`.fg-root` 高度 `clamp(400px, 50vh, 520px)` 随窗口自适应（在 1280×820 默认窗口下 `50vh = 410px`，配合 `50px` 卡高 + `10px` 间距自然放下约 5–6 张会话卡且 6 张完整可见；实测窗口变大至可用上限 `1600×1021` 时 `50vh = 510.5px`、小窗口 `1040×680` 时 `400px`）。采用 `.fg-grid { align-content: center }` + `.fg-col-block { margin: 0 }`：**内容未超出视口时四列整体垂直居中且四列列标题严格共线**（稀疏小图实测上留白 ~`164px`、下留白 ~`170px` 对称，`canScroll = false`）；**内容超出视口时四列列头在同一顶线对齐、整块画布自然纵向滚动**，短列不再漂浮到长列中间。
+- **滚动条风格**：保持原生低干扰细滚动条（`scrollbar-width: thin`、`8px` 透明轨道 + 半透明圆角滑块），网格右侧内边距 `10px` 避免列数量贴到滑块。
+- **SSE/实时刷新滚动位置保持**：`.fg-scroll` 设置 `overflow-anchor: none` 阻止浏览器自动锚定跳变；`renderColumnsDom` 在 DOM 更新前记录 `scrollTop`、设置 `minHeight` 后立即恢复，并在下一帧 `measureAndDraw` 再次兜底恢复一次（`restoreScrollTop` 单次消费，绝不覆盖用户后续手动滚动）。
+  - 真实 WebKit 实测：滚到 `scrollTop = 3600` 后连续 8 次 SSE 模拟刷新（间隔 110ms），整个过程中 `scrollTop` 最小值与最大值**全程精确为 `3600`**（0 偏差）。
+  - Chromium 实测：滚到 `1900` 连续 8 次刷新采样 16 次全部为 `1900`；随后用户手动滚到 `2450` 再连刷 4 次也保持 `2450`（不会把用户拽回旧位置）。
+- **端口与曲线锚点（滚动与虚拟窗口下不失真）**：
+  - 连线 `d` 与 `[data-port]` 测量均以 `svg`/`gridEl` 坐标为基准，滚动偏移自然抵消；`computePorts` 只查询 `gridEl`（排除 FLIP ghost 上的 `data-port` 干扰）。
+  - 三次贝塞尔两端控制点与起终点同 `y`（曲线 `y` 严格介于两端点 `y` 之间），因此窗口化只绘制已挂载端点的曲线时，视口外未挂载的曲线**数学上不可能进入可视区域**，无断线。
+  - 实测滚动后 `getScreenCTM` 屏幕坐标对齐最大误差：**WebKit `0.025px`、Chromium `0.041px`**。滚动后悬停仍为 `2.1px / 0.86`、无关节点 `0.24`、tooltip 正常显示、动画持续运行（实测滚动态下 162 个动画 `running`）。
+
+### 13.4 大列表渲染性能（不挂载数千历史会话，开放会话窗口化）
+
+- **历史会话零挂载**：先过滤再构建 `colItems`，历史会话不创建 DOM。实测注入 **2500 条 `completed` + 500 条 `stale`（共 3000 条非开放历史）+ 9 条开放会话**：实时流只挂载 **9 张**会话卡、列头计数为 `9`，根容器内总 DOM 元素仅约 **243 个**（`< 400` 断言通过）。
+- **开放会话窗口化（单滚动容器内虚拟窗口）**：单列条目 `> 48` 时只挂载可视区 + 上下各 10 张 overscan 卡片；上下占位使用 `<div class="fg-virt-spacer">`（`display: none` 时不产生 flex gap；显示时高度精确补偿 `row-gap`：`H = n*60 - 10`），使浏览器原生排版把每张卡片放在精确的逻辑偏移处，**列表总高度与全量未窗口化时逐像素相等**（滚动条比例准确、拖动不跳）。实测 **324 个开放会话**：
+  - 顶部时只挂载 `17` 张会话卡（总计约 625 个流图内部 DOM 元素），滚动中间位置挂载约 `27` 张；列头数量始终显示真实总数 `324`。
+  - 总滚动高度 `19470px` 与公式 `324*60 - 10 + 头/内边距` 精确吻合。
+- **波导 Canvas 纹理尺寸保护**：正常高度（`layoutH ≤ 2400px`）下 Canvas 与 Token Monitor 原版完全相同（`top`/`height` 内联清空，CSS `100%` 铺满 `.fg-space`）；仅在超大会话列表导致舞台高于 `2400px` 时，Canvas 使用有界滑动窗口（高度 ≤ `2×视口` 且 ≤ `2400px`，绘制坐标减去 `beamBaseY`），避免数千像素高的 Canvas 超出 GPU 纹理上限或内存膨胀。`topology-beams.js` 引擎文件本身**未改一字节**（哈希仍为 `ba5d9ba99cfb`）。
+
+### 13.5 严格保护项核查（第 4 节清单逐项确认未改）
+
+| 保护项 | 本轮状态 |
+|---|---|
+| 原生 Liquid Glass 材质、窗口背景与 tint 参数 | 未改 Rust `bridge.rs` / `tauri.conf.json`；运行日志确认 `glass appearance=DarkAqua tint=#121212@0.20`、`body`/`.app` 透明、SSE 正常连接 |
+| 深浅主题基础 Design Tokens | `shared/live-flow/tokens.css` 零改动（同步哈希仍为 `8a2b75af1b46`） |
+| 卡片圆角、基础边框与透明背景 | `border-radius: 10px`、`1px solid var(--fg-card-border)`、`background: transparent` 原样保留 |
+| 贝塞尔控制点 `dx = max(24, (p2.x-p1.x)*0.48)` | `pathD` 函数逐字未改 |
+| 连线线宽与透明度公式 | `swNum = 1.15 + share*0.85`（仅权重计数改为按开放会话 O(1) 统计，公式不变）；`stroke-opacity` `0.17` / `0.22` / 悬停 `0.86` 与父 `<g>` `0.12` 未改 |
+| 共享端口尺寸与锚点 | `5.5px`、`left/right: -3px`、`top: 50%`、每侧最多 1 个共享端口未改 |
+| 悬停聚焦机制 | `pointerover` 立即 lineage、`350ms` 冷延迟 / `500ms` 暖窗口 tooltip、`pointerout` 按 `relatedTarget` 离开判定全部未改 |
+| 动态边框扫光 / `topology-beams` / 动画时序缓动 | `SWEEP_HTML`、所有 `fgSweep*`/`fgPort*`/`fgWorkspaceSweep` keyframes、`--topo-dur: 2.9s`、`cubic-bezier(0.35, 0.05, 0.25, 1)` 及 `vendor/topology-beams.js` **全部零改动** |
+
+### 13.6 截图与运行验收清单（`docs/assets/live-flow/r8/`）
+
+> **截图性质如实说明**：macOS「屏幕录制」系统权限仍未授予（`CGPreflightScreenCaptureAccess() = False`），无法获取含原生 AppKit 玻璃层的真实整窗截图。下列并排像素图为在相同视口（`1280×820 @2x`）、相同 `devicePixelRatio=2`、相同主题与**完全相同确定性 graph JSON** 下，用 `origin/main` (`7a5b2da`) 固化静态文件与本轮共享文件分别在 Chromium 渲染的结果（玻璃底色 `#121212` / `#ffffff`），其中 Token Monitor 对照图来自**真实运行的 Token Monitor Electron 进程 CDP 截图**（裁剪其流图卡片区域，明确标注 TM 业务列结构差异）；字体与动态参数在**真实 Tauri WKWebView 进程**与真实 Electron 中单独实测。未将模拟背景图冒充原生窗口截图。
+
+- `compare-before-tm-after-dark.png`：当前 `main` / Token Monitor 真实 Electron / 本轮优化后（深色三并排）。
+- `compare-scenarios-before-after.png`：5 类场景（全离线、部分执行、全部活跃、单成员多设备、多成员共享项目）修改前后 2×5 对比。
+- `compare-density-and-window-sizes.png`：大量开放会话、大量历史会话、小窗口 `1024×680`、大窗口 `1680×1080` 修改前后对比。
+- `compare-light-before-tm-after.png`：浅色三并排对比。
+- `compare-desktop-overview-dark-before-after.png`：桌面完整 Overview 修改前后对比（含侧边栏与面板标题）。
+- `scroll-hover-lineage-evidence.png`：滚动前悬停、滚动后视口、连续 SSE 刷新保持位置后再次悬停 4 帧证据。
+- `live-web-dashboard-after-dark.png`：由本分支**正式 release `mypulse-server` 进程**（PID 在 8805 上经 `proc_pidpath` 核验为本 worktree 二进制）提供的实时 Web Dashboard 页面浏览器截图。
+- 机器可读验收 JSON：`verification-webkit.json`（真实 Tauri WKWebView 13 项全部 PASS）、`verification-browser.json`（Chromium 场景全部 PASS）。
+- 标题截断检查：完整桌面 Overview 同数据实测截断会话标题数 `before 0/8（含折叠隐藏大量会话）` → `after 0/10`；单卡内放不下的超长描述保留单行省略号并通过悬停玻璃 tooltip 完整展示标题与分支。
+
+### 13.7 全量测试与同步结果
+
+- `python3 scripts/sync_live_flow.py --check`（不带参数默认运行）：**通过**（`scope=auto` 在本 worktree 自动识别双端共 8 个目标；Web 与桌面 `flow-graph.js`、`tokens.css`、`vendor/topology-beams.js` 及 `app.css` 标记块逐字节一致，标记外无孤儿 `.fg-*`）。
+  - 顺带修复了同步脚本 `FLOW_WORKTREE_BRANCHES` 硬编码 `"main"` 与已删除分支名的问题：由于 git 不允许两个 worktree 检出同一分支，`"main"` 在 `main` 内运行时永不匹配，只会在未合并功能分支内运行时错误匹配合并前的 `main` worktree，导致跨分支误报甚至同步覆盖 `main` 工作区。现改为按 live-flow 分支前缀匹配并新增负向单测，默认检查只作用于当前分支工作流，绝不污染 `main`。
+- `cargo +1.97.0 fmt --all -- --check`：通过。
+- `cargo +1.97.0 clippy --workspace --all-targets -- -D warnings`：通过（0 warning）。
+- Schema 检查：`schemas up to date (42 files)`；跨语言 fixtures：`20 fixtures, 20 schema branches, 0 failure(s)`。
+- `cargo test --workspace`：**120 个测试全部通过，0 失败**。
+- 同步 Python 测试（含负向与新增分支发现测试）：**22 项 OK**；Node `node --test`：**9 项通过**（新增 `isOpenSession` 协议语义、`sessionPriorityRank`、字体/透明度/50px 卡高/原生滚动/零折叠残留/CSS-JS 步长一致断言）；模拟器 Python 测试：**17 项 OK**；5 个 JS 文件 `node --check` 语法检查通过。
+- **编译产物验证（非浏览器预览或磁盘推断）**：
+  1. 在真实 Tauri `MyPulse.app` 的 WKWebView 内对 Tauri 协议内嵌的 6 个文件（`js/flow-graph.js`、`css/tokens.css`、`css/app.css`、`vendor/topology-beams.js`、`js/app.js`、`shared/mypulse-shared.js`）执行 `fetch` 并分块 base64 回传，与磁盘及 `shared/` 源 **6/6 逐字节相等**。
+  2. 用本 worktree 干净 release 重新组装并重签（`codesign --verify --deep --strict` 通过）的正式 `MyPulse.app` 经 `open` 启动，确认唯一运行进程来自该 bundle；二进制字节扫描确认不含任何临时诊断标记。
+  3. 本 worktree 干净 release `mypulse-server` 在 8805 运行，HTTP 输出 6 个静态资源与磁盘逐字节相等；实时 Web Dashboard 在浏览器实测为 `13px/600` 标题、`50px` 卡高、0 折叠与底部控件、`14px/600` 面板标题、`13px/500` 导航。
+
+### 13.8 供人工验收的运行环境
+
+- 桌面 App：本分支干净 release 重签的 `/Users/cylenlc/work/MyPulse-typography/target/release/bundle/macos/MyPulse.app`（已启动在前台）。
+- 实时模拟器：`http://127.0.0.1:8805/dashboard`（workdir `/tmp/mpsim-r8`，场景 `collaborative`）。停止命令：`python3 scripts/simulate_team.py stop --workdir /tmp/mpsim-r8`。
+
+## 14. Round 9 — 成员配色槽位分配与执行路径颜色一致性（PR #23 追加提交，暂不合并）
+
+### 14.1 现状核对与问题复现（真实模拟器 5 名成员）
+
+沿用 Token Monitor 原生 6 色板 `PALETTE = ["#6ab4f0","#5fbf8a","#a57df0","#d97bc4","#f0d66a","#f06a7b"]`，**未新增/改设任何色值**。对当前模拟器真实 5 名成员实测发现两类严重问题：
+
+| 成员（真实 `member_id`） | 修复前：成员/设备/连线色（裸 id 哈希） | 修复前：工作会话卡色（`"member:"` 前缀哈希） | 问题 |
+|---|---|---|---|
+| Alice `mem_c74672cf937f` | `#6ab4f0` 蓝 | `#6ab4f0` 蓝 | 与 Bob、Carol 撞色 |
+| Bob `mem_498af002d13a` | `#6ab4f0` 蓝 | `#f0d66a` 黄 | **撞色 + 会话与本人路径错位** |
+| Carol `mem_1cec5163b5bc` | `#6ab4f0` 蓝 | `#a57df0` 紫 | **撞色 + 会话继承了 Dave 的紫色** |
+| Dave `mem_dfa9a56a9e13` | `#a57df0` 紫 | `#a57df0` 紫 | 巧合一致，但与 Carol 会话同色 |
+| Erin `mem_0915961cf2d0` | `#5fbf8a` 绿 | `#d97bc4` 粉 | **会话与本人路径错位** |
+
+- **Hash 碰撞**：`memberColor(id) = PALETTE[fnv1a32(id) % 6]` 纯取模无冲突消解；6 色板下 5 人随机哈希至少一对碰撞的理论概率约 90.7%，实测 5 人只用到 3 种颜色（蓝、紫、绿）。
+- **同一成员执行路径颜色不一致**：成员卡（`id.slice(7)`）、设备卡（`idx.deviceMember[id].slice(7)`）、`owns`/`workspace`/`runs` 连线（`nodeMemberId`）使用**裸 `member_id`** 哈希；工作会话卡（旧 `computeFlowStates` 第 618 行）却把带前缀的 `idx.sessionMember[id]`（`"member:mem_..."`）或 `d.member_id` 直接传给 `memberDisplayColor` 哈希，导致 5 人中 3 人的会话边框/扫光/端口颜色与本人成员卡、设备卡、连线完全不同。
+- **无归属项冒用成员色**：旧 `NEUTRAL = "#6ab4f0"` 恰好等于色板第 0 色蓝色，使没有成员归属的会话/设备/连线与分到蓝色的成员同色。
+- **Tooltip 色不同源**：共享项目 tooltip 的成员圆点用原始 `memberColor()`（未经浅色主题亮度适配、也未经槽位分配），浅色下金色发白低对比且与成员卡颜色不一致。
+- **`buildIndex` 顺序敏感**：`workspace` 边依赖 `deviceMember[e.from]`，若 `owns` 边排在 `workspace` 之后会漏建 `memberRepos`；`d.member_id` 直接字符串拼接 `"member:" + d.member_id` 未归一化，遇到已带前缀的输入会拼成 `member:member:...`。
+
+### 14.2 实现方案（`shared/live-flow/flow-graph.js`，已严格同步 Web/Desktop）
+
+1. **原生色板不变，`PALETTE` 仍为 TM `fallbackModelColors` 6 色**；`NEUTRAL` 改为 `#a3a19f`（`tokens.css` 深色 `--muted` 中性灰，**不在色板内**，无归属（null）项不再冒用任一成员色）。
+2. **统一规范身份键 `normalizeMemberId(raw)`**：去空白、循环剥离 `member:` 前缀，返回裸 `member_id`；`memberColor("member:abc") === memberColor("abc")`。`nodeMemberId(id)` 对成员/设备/会话节点一律返回这一裸 `memberId`，成为成员卡、设备卡、工作会话卡、所有连线与脉冲共用的唯一身份键。
+3. **粘性无碰撞槽位分配器 `createMemberPaletteAllocator()`**（实例级，随每帧图数据 `reconcile`）：
+   - 状态：`owned`（≤6 项的单射槽位表，同时承载在席成员与缺席成员的软保留）、`extra`（仅超容量时对在席溢出成员使用的粘性槽位），总内存恒 ≤ `PALETTE.length + |active|`，不随历史成员增长。
+   - 每轮 `reconcile(memberIds)`：
+     1. 在席成员保留上一轮槽位（**绝不移动**）；
+     2. 缺席成员槽位在其他空槽上软保留（短暂下线/过滤不丢槽）；
+     3. 新成员按 `hash32(id)` 优先探测**未被占用的空闲槽**；
+     4. 仅当在席成员需要且无空闲槽时，才回收缺席成员的软保留槽；
+     5. `|active| > 6` 时（数学上必然复用）新溢出成员取当前负载最少槽（`hash32` 偏好破平），并跨刷新保持粘性。
+   - 推论：`|active| ≤ 6` 时任意成员永远独占一个槽（零碰撞）；刷新/乱序/列排序/筛选/主题切换/新成员加入均不改变已有在席成员颜色；同一成员集合的独立首屏加载结果确定一致（Web/Desktop 首屏同色）。
+4. **全路径取色统一走实例 `memberDisplayColorOf(bareId)`**（槽位 canonical hex → 主题适配）：
+   - 成员卡 `nodeFlow.accent` → `--node-accent`（边框、`.fg-sweep-gradient` 扫光、活跃端口及其 `fgPort*` 关键帧）；
+   - 设备卡 `nodeFlow.accent` → `--node-accent`（边框/端口/扫光）；
+   - 工作会话卡 `nodeFlow.accent`（`nodeMemberId(id)`）→ `--node-accent`（边框/端口/单色扫光，**永不带 `has-tool-gradient`/`--workspace-gradient`**）；
+   - `owns` / `workspace` / `runs` 连线：`edgeFlow.color = memberDisplayColorOf(edgeMemberId(e))`（`owns`=拥有成员、`workspace`=设备所属成员、`runs`=会话所属成员），写入 SVG `stroke`；
+   - 流向脉冲：`refreshBeams()` 的 `color` 直接取同一 `edgeFlow.color`，`topology-beams.js` 原引擎零改动；
+   - 共享项目：`has-tool-gradient` + `--workspace-gradient`（TM 原版 115° 多成员色带）保留，色带成员按 `memberId` 排序稳定；会话 `executing`/`accent` 完全由自身状态与归属计算，不从项目继承；
+   - Tooltip：头部圆点与共享项目协作成员圆点都改用 `memberDisplayColorOf(nodeMemberId(...))`，深浅色均与卡片/连线同色。
+5. **`buildIndex` 加固**：先单独遍历 `owns` 边、再以设备 `detail.member_id` 兜底，最后处理 `workspace`/`runs`，与边数组顺序无关；会话/设备 `member_id` 统一经 `normalizeMemberId` 归一化。
+6. **浅色主题对比度适配保留并收紧亮度上限**：`effectiveColor` 机制不变（HSL 色相 `h` 与饱和度 `s` 精确保留，仅封顶亮度 `l`），但原封顶 `l = 0.44` 时金色 `#f0d66a` 在浅色底仅 2.10:1（`#f5f5f4`）/2.29:1（白），绿色 `#5fbf8a` 也仅 2.98:1。现收紧为 **`LIGHT_L_MAX = 0.34`**：
+
+| 槽位 / 成员（真实模拟器） | Dark 显示色（=原生色板原 hex） | Light 显示色（同 hue/sat，l 封顶 0.34） | 白底对比度 | `#f5f5f4` 底对比度 |
+|---|---|---|---|---|
+| slot 0 · Alice | `#6ab4f0` | `#105e9e` | 6.74:1 | 6.18:1 |
+| slot 1 · Carol | `#5fbf8a` | `#327c53` | 5.07:1 | 4.65:1 |
+| slot 2 · Dave | `#a57df0` | `#42129b` | 11.72:1 | 10.75:1 |
+| slot 3 · Bob | `#d97bc4` | `#872771` | 8.21:1 | 7.52:1 |
+| slot 4 · Erin | `#f0d66a` | `#9e8210` | 3.71:1 | 3.40:1 |
+| slot 5（第 6 位新成员） | `#f06a7b` | `#9e1022` | 7.55:1 | 7.00:1 |
+| 无归属（null） | `#a3a19f`（`--muted`） | `#595755`（同规则压暗的中性灰） | 7.2:1 | 6.6:1 |
+
+- 6 色在浅色主题下全部 ≥ 3.4:1（WCAG 非文本图形对象 3:1 以上），且色相环角度与深色原色板完全一致（最大色相差仅 8-bit 取整误差 ≤ 0.34°）；canonical 色板 hex 不随主题变化（仅显示色按主题适配）。
+- 未改动：`flow-graph.css`（哈希 `c770db5982c3`）、`tokens.css`、`topology-beams.js`（哈希 `ba5d9ba99cfb`）逐字节不变——CSS 早已统一消费 `--node-accent` 与 `ef.color`，本轮只修正喂给它们的颜色来源。
+
+### 14.3 路径一致性验证矩阵（真实 DOM，双引擎：Chrome headless + 独立 Swift WKWebView）
+
+测试页内嵌仓库真实 `tokens.css`/`flow-graph.css`/`topology-beams.js`/`flow-graph.js`，构造 5 名模拟器真实成员（含裸、`member:` 前缀、null 三种 `member_id` 会话、离线设备上的开放会话、双共享项目、6 人加入、SSE 乱序刷新、筛选后恢复、深浅色切换）及真实模拟器快照（2143 个会话节点），共 **902 项断言**：
+
+| 验收项 | 验证内容 | 结果（Chrome / WKWebView） |
+|---|---|---|
+| Hash 碰撞 | 5 名真实成员 → 5 个互不相同原生色板槽位；6 名成员含乱序加入仍 6 色互异；同步测试含 40 个全部哈希到 slot0 的对抗样本 + 200 组随机集合 | 902/902（双引擎） |
+| 刷新/排序/筛选稳定 | 5 次随机乱序 `nodes`/`edges` 刷新、列筛选再恢复 → 所有成员 `--node-accent` 字节不变 | 通过 |
+| 新成员加入 | 第 6 人加入后原 5 人 `--node-accent` 零变化、新人取得唯一剩余色；设备/会话/连线/端口全链路同色 | 通过 |
+| 成员边框与端口 | `--node-accent`、`getComputedStyle` 活跃端口静态 `background-color`（冻结动画采样）、脉冲边框色，6 名执行成员 computed `border-color` 两两互异 | 通过 |
+| 设备边框与端口 | 每台工作设备 `--node-accent`、in/out 活跃端口静态 `background-color` 均等于所属成员显示色 | 通过 |
+| 工作会话边框与端口 | 裸/`member:` 前缀/null 归属及离线设备开放会话 `--node-accent` 全部等于**本人**成员色；执行中会话单色扫光、活跃端口同色；无任何会话携带多色渐变 | 通过 |
+| 连接线 | 全部绘制的 `owns`/`workspace`/`runs` SVG `path.fg-rail` 的 `stroke` 属性等于归属成员显示色 | 通过 |
+| 流向脉冲 | 拦截真实 `beams.update(list)` 录制：每条脉冲 `color` 精确等于其连线 `stroke` 与其归属成员显示色；循环相位调用 `draw(t)` 后 Canvas 确有非透明像素（Chrome 4849 px / WebKit 19545 px） | 通过 |
+| 动态扫光 | 执行中成员/设备/会话均存在 `.fg-sweep-gradient`，继承 `--node-accent` 为该成员显示色；共享项目 115° 多色带包含每个执行成员色 | 通过 |
+| 共享项目渐变 & 会话隔离 | `repo:sharedA/B` 具 `has-tool-gradient` + `--workspace-gradient` 含全部成员色；所有会话卡无多色渐变；悬停成员 Bob 后所有 `[data-related="1"]` 连线均为 Bob 自己的颜色、关联会话全部属于 Bob（共享项目未带出其他成员会话） | 通过 |
+| 真实模拟器快照 | 2143 会话节点 / 5 成员 / 7 设备 / 3 项目：5 位成员 5 种不同颜色，DOM 中 9 张开放会话卡 `--node-accent` 0 处不匹配 | 通过 |
+| 浅色主题 | 6 色显示色互异、最低对比度 3.714:1（白）/3.40:1（`#f5f5f4`）；canonical 槽位 hex 与深色一致；浅色下端口/边框/连线/脉冲/扫光全部切换为同一浅色显示色；切回深色 `--node-accent` 精确还原 | 通过 |
+
+- 机器可读结果：`docs/assets/live-flow/r9/verification-chrome.json`、`docs/assets/live-flow/r9/verification-webkit.json`（均 `checks=902, passed=902, failures=[]`）。
+- 单元测试（`node --test tests/live_flow_sync/flow_graph_unit.test.js`）：**16 项全部通过**（新增：前缀归一化与中性灰不属于色板、对抗哈希零碰撞、乱序/筛选/新成员/软保留/溢出/内存上界、首屏跨端确定性、浅色 6 色色相保持与 ≥3:1 对比度、源码级身份键一致性断言）。
+- 同步校验（`python3 scripts/sync_live_flow.py --check`）：通过，`js=d51c72dc89e6 → 92f6f3bfd66b（本轮最终）`、`css=c770db5982c3`（未改）、`tokens=8a2b75af1b46`（未改）、`beams=ba5d9ba99cfb`（未改），Web/Desktop 两端逐字节一致且标记外无孤儿 `.fg-*`。
+- Python 同步测试：**22 项 OK**；其余 Rust/clippy/fmt/schema/fixtures 等复用 Round 8 基线，本轮未触碰 Rust 与协议代码（`git diff --stat` 仅 `shared/live-flow/flow-graph.js`、两端同步产物、`tests/live_flow_sync/flow_graph_unit.test.js`、`docs/`）。
+
+### 14.4 边界与已知限制
+
+1. **超过 6 名成员**：原生 6 色板数学上无法为 7+ 名成员提供互异颜色；溢出成员跨刷新保持稳定粘性槽位且优先落到当前负载最少的颜色，在席成员槽位永不跳动，符合“团队人员不超过色板容量时尽量不撞色”的要求，未扩展或重设色板。
+2. **既有成员短暂缺席**：槽位在其他成员不需要时软保留；若在席成员已占满 6 槽且新人到来，缺席成员的软保留才会被回收（在席成员优先保持唯一色）；缺席成员回归后按新成员策略取得空闲槽。
+3. **SSE 刷新期间 FLIP 退场残影**：退场卡片在 110ms 淡出动画期间仍短暂留在 DOM `.fg-space` 中（带 `.fg-leaving` class），属既有过渡动画行为，不参与颜色归属与交互。
+
+### 14.5 成员颜色稳定性与跨客户端一致性核查（最终验收）
+
+分配器状态**仅在当前 JS 实例内**（`createFlowGraph` 私有的 `paletteAllocator`）；模块级纯函数 `memberColor(id)` 仅作无历史回退/首选项。不写 localStorage、不写后端。随机成员集合/时间线模拟结果（机器可读：`docs/assets/live-flow/r9/color-stability-report.json`）：
+
+| 场景 | 样本 | 实测结果 |
+|---|---|---|
+| 页面刷新（新实例，同成员集合，随机数组顺序） | 200 组 × 10 次 = 2000 | **0 差异（100% 一致）** |
+| Desktop App 重启（等价于新 JS 实例） | 同上（2000） | **0 差异（100% 一致）** |
+| Web 与 Desktop 同时首次加载同一团队（成员数组顺序不同） | 200 | **0 差异（100% 一致）** |
+| 不同成员登录不同客户端（可见成员集合相同） | 同 fresh 场景 | **100% 一致** |
+| 不同成员登录不同客户端（可见成员集合不同：后端 `graph.rs:148-170` 将无可见设备/工作的成员对非本人、非管理员隐藏） | 300 组（各隐藏 1 人） | 116/300（38.7%）试验至少 1 名可见成员颜色变化；可见成员比较 166/927（17.9%）受影响 |
+| 单客户端内成员加入、退出、重新上线（始终 ≤6 人） | 1511 条时间线 | **既有成员 0 次变色；0 次碰撞**；重新上线恢复原色 186/198（93.9%），其余 12 次是软保留槽位在满员压力下被回收后取得新空闲槽（仍唯一） |
+| 筛选与节点排序变化（子集 `reconcile` 后恢复全量） | 200 | 恢复后 **0 差异**；子集内 0 碰撞 |
+| 超过 6 人后重新恢复至 6 人以内 | 150 | 剩余 6 人 **150/150 六色互异**；原独占槽成员 **0 次变色**；原溢出成员在取得释放的独占槽时 179/226 次颜色变化（其此前本就只能与其他成员共用） |
+| 超过 6 人首次加载（不同成员数组顺序） | 100 | **0 差异（确定性一致）** |
+| 两个长驻客户端以不同到达顺序增量加入同一批成员 | 200 | 114/200（57%）出现差异（各自均保持本实例在席成员不变色） |
+| 长驻且经历增量加入的客户端 vs 新加载客户端（同一最终成员集合） | 300 | 118/300（39.3%）试验至少 1 人颜色不同；成员比较中在席 113/1217、新成员 203/1217（长驻客户端在席成员自身从不移动；差异来自新实例无历史的确定性重算） |
+| 同一页面两个独立实例互不共享状态 | — | 通过（B 实例的活动不影响 A 实例结果） |
+
+**结论与影响范围（按用户要求不做后端协议重构）：**
+
+1. **接收成员顺序不会导致首次加载差异**：首次 `reconcile` 从空槽开始按 `(hash32(id), id)` 确定性排序线性探测，与节点/成员数组到达顺序无关；Web 与 Desktop 同团队首次加载、页面刷新、App 重启 100% 一致。
+2. **跨客户端不一致仅有两类来源，且均不影响单客户端内部路径一致性**（同一客户端内成员/设备/会话/连线/脉冲/扫光的颜色归属始终同源一致）：
+   - **增量加入历史差异**：为兑现“新成员加入不改变既有在席成员颜色”，长驻实例必须保留在席槽位（有状态）；而新加载实例对同一最终集合从空槽重算。当新成员哈希顺序位于某在席成员之前并改写探测链时，两者对少数成员（含原在席成员在新实例中的重算结果）给出不同槽位；两个长驻实例按不同到达顺序加入也会不同。**刷新/重启后所有客户端回到确定性分配并重新一致**。影响范围仅限颜色视觉标识（不改变归属判定、连线归属、脉冲归属与任何数据），且只发生在“长驻旧实例 + 新加载/重启实例”并存的时段。
+   - **不同登录者可见成员集合不同**：`crates/mypulse-server/src/graph.rs` 对非本人且非管理员隐藏没有可见设备/工作树的“静默成员”（以及按可见性过滤的设备/会话），导致不同成员登录收到的成员集合可能不同，从而槽位分配不同。团队中每位成员都有可见设备时成员集合一致，不受影响。影响范围仅限存在静默被隐藏成员的团队/视角。
+3. 若未来需要跨端强一致，需要在服务端图响应中按团队稳定下发 `member_id → slot` 映射，或引入团队级持久化槽位表（需协议/存储设计与评审），本轮明确不做。
+
+### 14.6 PR #23 累计交付范围最终核对（相对 `origin/main` `7a5b2da`）
+
+| 要求 | 落实情况 | 证据 |
+|---|---|---|
+| 字体清晰度、字号、字重及中英文字体渲染优化 | `.fg-title 13px/600/18px opacity:1`、`.fg-state 11.5px`、`.fg-col-head/.fg-col-n 12px/500 opacity:1`、`.fg-num 12px/500 opacity:1`、桌面 `.card-title` 与 Web `.card-head h2` `14px/600/20px opacity:1`、导航 `13px/500`；流向图内全部改固定 px（不再乘 `--ui-text-scale`）；`-webkit-font-smoothing: antialiased`；无 `text-shadow`/文字描边/`zoom`/transform scale；文字元素不再用 `opacity<1` 离屏合成 | `flow-graph.css`、两端 `app.css` diff；Node 单测字体断言；Round 8 真 WKWebView 验证 |
+| 节点卡片尺寸和纵向间距优化 | `.fg-node height:50px; min-height:50px; padding:0 14px; border-radius:10px`；`.fg-col-list row-gap:10px`；`.fg-line1 gap:8px`；图标 `14px` | `flow-graph.css` diff；CSS/JS 步长一致性单测 |
+| 默认视口减少显示节点数量，不压缩字体 | `.fg-root height: clamp(400px, 50vh, 520px)`：默认桌面窗口 1280×820 → 410px → 约 6 张卡（680/720 高约 6 张；1080 高封顶 520px 约 8 张）；字号全部提升而非缩小 | `flow-graph.css`；窗口几何实测 |
+| 移除折叠卡片、展开全部、收起按钮及冗余节点数量 | 删除 `.fg-fold`/`.fg-foot`/`.fg-linkbtn`/`.fg-rail.is-agg` 及全部折叠 JS 状态；全前端扫描 `fg-fold/expand-all/collapse-all/groupMeta/foldList/colQuota` **零残留** | 残留扫描；Node 单测零折叠残留断言 |
+| 使用画布内部原生纵向滚动 | 单一 `.fg-scroll`（`overflow-y:auto; overflow-anchor:none; -webkit-overflow-scrolling:touch`）；四列 `overflow:visible`；`>48` 项用精确补偿 flex gap 的 spacer 窗口化；`align-content:center` 仅内容不超出时居中、列头恒共线 | `flow-graph.css`/`flow-graph.js`；Round 8 WKWebView 滚动实测 |
+| 已结束历史会话不进入实时流向 | `isOpenSession` 仅 `active\|blocked`（匹配后端 `SessionStatus::is_open()`）；`completed`/`stale` 排除；离线/暂停/静默设备上的开放会话保留为“近期活跃”而非结束；优先级 执行中 → 近期活跃开放 → 其他开放 | Node 单测 `isOpenSession`/`sessionPriorityRank`；真实快照 2143 会话仅 9 张开放会话卡 |
+| SSE 更新保持滚动位置 | `renderColumnsDom` 保存并在布局后恢复 `scrollTop`（`restoreScrollTop` 兜底）+ `overflow-anchor:none`；Round 8 真实 WKWebView 连续 8 次 SSE 刷新 `scrollTop=3600` 零偏差 | `flow-graph.js`；`docs/assets/live-flow/r8/verification-webkit.json` |
+| 成员颜色无碰撞及执行路径颜色一致性 | 原生 6 色板不变 + 粘性无碰撞槽位分配器；裸 `memberId` 统一成员/设备/会话/连线/脉冲/扫光；无归属中性灰不入色板；浅色 `l≤0.34` 六色均 ≥3.4:1；共享项目保留多成员渐变、会话不继承 | `docs/assets/live-flow/r9/verification-{chrome,webkit}.json`（各 902/902）；Node 19 项单测；§14.1–14.5 |
+
+- 未改动：`tokens.css`（`8a2b75af1b46`）、`topology-beams.js`（`ba5d9ba99cfb`）、后端 Rust/协议代码；`.github/` 无任何工作流（保持删除）。`flow-graph.js` 最终 `92f6f3bfd66b`、`flow-graph.css` `c770db5982c3`，Web/Desktop 与 `shared/` 逐字节一致。
