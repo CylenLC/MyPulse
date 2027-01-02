@@ -916,3 +916,45 @@ Token Monitor（`src/electron/main.js`、`renderer/styles.css`、`renderer/theme
 1. **超过 6 名成员**：原生 6 色板数学上无法为 7+ 名成员提供互异颜色；溢出成员跨刷新保持稳定粘性槽位且优先落到当前负载最少的颜色，在席成员槽位永不跳动，符合“团队人员不超过色板容量时尽量不撞色”的要求，未扩展或重设色板。
 2. **既有成员短暂缺席**：槽位在其他成员不需要时软保留；若在席成员已占满 6 槽且新人到来，缺席成员的软保留才会被回收（在席成员优先保持唯一色）；缺席成员回归后按新成员策略取得空闲槽。
 3. **SSE 刷新期间 FLIP 退场残影**：退场卡片在 110ms 淡出动画期间仍短暂留在 DOM `.fg-space` 中（带 `.fg-leaving` class），属既有过渡动画行为，不参与颜色归属与交互。
+
+### 14.5 成员颜色稳定性与跨客户端一致性核查（最终验收）
+
+分配器状态**仅在当前 JS 实例内**（`createFlowGraph` 私有的 `paletteAllocator`）；模块级纯函数 `memberColor(id)` 仅作无历史回退/首选项。不写 localStorage、不写后端。随机成员集合/时间线模拟结果（机器可读：`docs/assets/live-flow/r9/color-stability-report.json`）：
+
+| 场景 | 样本 | 实测结果 |
+|---|---|---|
+| 页面刷新（新实例，同成员集合，随机数组顺序） | 200 组 × 10 次 = 2000 | **0 差异（100% 一致）** |
+| Desktop App 重启（等价于新 JS 实例） | 同上（2000） | **0 差异（100% 一致）** |
+| Web 与 Desktop 同时首次加载同一团队（成员数组顺序不同） | 200 | **0 差异（100% 一致）** |
+| 不同成员登录不同客户端（可见成员集合相同） | 同 fresh 场景 | **100% 一致** |
+| 不同成员登录不同客户端（可见成员集合不同：后端 `graph.rs:148-170` 将无可见设备/工作的成员对非本人、非管理员隐藏） | 300 组（各隐藏 1 人） | 116/300（38.7%）试验至少 1 名可见成员颜色变化；可见成员比较 166/927（17.9%）受影响 |
+| 单客户端内成员加入、退出、重新上线（始终 ≤6 人） | 1511 条时间线 | **既有成员 0 次变色；0 次碰撞**；重新上线恢复原色 186/198（93.9%），其余 12 次是软保留槽位在满员压力下被回收后取得新空闲槽（仍唯一） |
+| 筛选与节点排序变化（子集 `reconcile` 后恢复全量） | 200 | 恢复后 **0 差异**；子集内 0 碰撞 |
+| 超过 6 人后重新恢复至 6 人以内 | 150 | 剩余 6 人 **150/150 六色互异**；原独占槽成员 **0 次变色**；原溢出成员在取得释放的独占槽时 179/226 次颜色变化（其此前本就只能与其他成员共用） |
+| 超过 6 人首次加载（不同成员数组顺序） | 100 | **0 差异（确定性一致）** |
+| 两个长驻客户端以不同到达顺序增量加入同一批成员 | 200 | 114/200（57%）出现差异（各自均保持本实例在席成员不变色） |
+| 长驻且经历增量加入的客户端 vs 新加载客户端（同一最终成员集合） | 300 | 118/300（39.3%）试验至少 1 人颜色不同；成员比较中在席 113/1217、新成员 203/1217（长驻客户端在席成员自身从不移动；差异来自新实例无历史的确定性重算） |
+| 同一页面两个独立实例互不共享状态 | — | 通过（B 实例的活动不影响 A 实例结果） |
+
+**结论与影响范围（按用户要求不做后端协议重构）：**
+
+1. **接收成员顺序不会导致首次加载差异**：首次 `reconcile` 从空槽开始按 `(hash32(id), id)` 确定性排序线性探测，与节点/成员数组到达顺序无关；Web 与 Desktop 同团队首次加载、页面刷新、App 重启 100% 一致。
+2. **跨客户端不一致仅有两类来源，且均不影响单客户端内部路径一致性**（同一客户端内成员/设备/会话/连线/脉冲/扫光的颜色归属始终同源一致）：
+   - **增量加入历史差异**：为兑现“新成员加入不改变既有在席成员颜色”，长驻实例必须保留在席槽位（有状态）；而新加载实例对同一最终集合从空槽重算。当新成员哈希顺序位于某在席成员之前并改写探测链时，两者对少数成员（含原在席成员在新实例中的重算结果）给出不同槽位；两个长驻实例按不同到达顺序加入也会不同。**刷新/重启后所有客户端回到确定性分配并重新一致**。影响范围仅限颜色视觉标识（不改变归属判定、连线归属、脉冲归属与任何数据），且只发生在“长驻旧实例 + 新加载/重启实例”并存的时段。
+   - **不同登录者可见成员集合不同**：`crates/mypulse-server/src/graph.rs` 对非本人且非管理员隐藏没有可见设备/工作树的“静默成员”（以及按可见性过滤的设备/会话），导致不同成员登录收到的成员集合可能不同，从而槽位分配不同。团队中每位成员都有可见设备时成员集合一致，不受影响。影响范围仅限存在静默被隐藏成员的团队/视角。
+3. 若未来需要跨端强一致，需要在服务端图响应中按团队稳定下发 `member_id → slot` 映射，或引入团队级持久化槽位表（需协议/存储设计与评审），本轮明确不做。
+
+### 14.6 PR #23 累计交付范围最终核对（相对 `origin/main` `7a5b2da`）
+
+| 要求 | 落实情况 | 证据 |
+|---|---|---|
+| 字体清晰度、字号、字重及中英文字体渲染优化 | `.fg-title 13px/600/18px opacity:1`、`.fg-state 11.5px`、`.fg-col-head/.fg-col-n 12px/500 opacity:1`、`.fg-num 12px/500 opacity:1`、桌面 `.card-title` 与 Web `.card-head h2` `14px/600/20px opacity:1`、导航 `13px/500`；流向图内全部改固定 px（不再乘 `--ui-text-scale`）；`-webkit-font-smoothing: antialiased`；无 `text-shadow`/文字描边/`zoom`/transform scale；文字元素不再用 `opacity<1` 离屏合成 | `flow-graph.css`、两端 `app.css` diff；Node 单测字体断言；Round 8 真 WKWebView 验证 |
+| 节点卡片尺寸和纵向间距优化 | `.fg-node height:50px; min-height:50px; padding:0 14px; border-radius:10px`；`.fg-col-list row-gap:10px`；`.fg-line1 gap:8px`；图标 `14px` | `flow-graph.css` diff；CSS/JS 步长一致性单测 |
+| 默认视口减少显示节点数量，不压缩字体 | `.fg-root height: clamp(400px, 50vh, 520px)`：默认桌面窗口 1280×820 → 410px → 约 6 张卡（680/720 高约 6 张；1080 高封顶 520px 约 8 张）；字号全部提升而非缩小 | `flow-graph.css`；窗口几何实测 |
+| 移除折叠卡片、展开全部、收起按钮及冗余节点数量 | 删除 `.fg-fold`/`.fg-foot`/`.fg-linkbtn`/`.fg-rail.is-agg` 及全部折叠 JS 状态；全前端扫描 `fg-fold/expand-all/collapse-all/groupMeta/foldList/colQuota` **零残留** | 残留扫描；Node 单测零折叠残留断言 |
+| 使用画布内部原生纵向滚动 | 单一 `.fg-scroll`（`overflow-y:auto; overflow-anchor:none; -webkit-overflow-scrolling:touch`）；四列 `overflow:visible`；`>48` 项用精确补偿 flex gap 的 spacer 窗口化；`align-content:center` 仅内容不超出时居中、列头恒共线 | `flow-graph.css`/`flow-graph.js`；Round 8 WKWebView 滚动实测 |
+| 已结束历史会话不进入实时流向 | `isOpenSession` 仅 `active\|blocked`（匹配后端 `SessionStatus::is_open()`）；`completed`/`stale` 排除；离线/暂停/静默设备上的开放会话保留为“近期活跃”而非结束；优先级 执行中 → 近期活跃开放 → 其他开放 | Node 单测 `isOpenSession`/`sessionPriorityRank`；真实快照 2143 会话仅 9 张开放会话卡 |
+| SSE 更新保持滚动位置 | `renderColumnsDom` 保存并在布局后恢复 `scrollTop`（`restoreScrollTop` 兜底）+ `overflow-anchor:none`；Round 8 真实 WKWebView 连续 8 次 SSE 刷新 `scrollTop=3600` 零偏差 | `flow-graph.js`；`docs/assets/live-flow/r8/verification-webkit.json` |
+| 成员颜色无碰撞及执行路径颜色一致性 | 原生 6 色板不变 + 粘性无碰撞槽位分配器；裸 `memberId` 统一成员/设备/会话/连线/脉冲/扫光；无归属中性灰不入色板；浅色 `l≤0.34` 六色均 ≥3.4:1；共享项目保留多成员渐变、会话不继承 | `docs/assets/live-flow/r9/verification-{chrome,webkit}.json`（各 902/902）；Node 19 项单测；§14.1–14.5 |
+
+- 未改动：`tokens.css`（`8a2b75af1b46`）、`topology-beams.js`（`ba5d9ba99cfb`）、后端 Rust/协议代码；`.github/` 无任何工作流（保持删除）。`flow-graph.js` 最终 `92f6f3bfd66b`、`flow-graph.css` `c770db5982c3`，Web/Desktop 与 `shared/` 逐字节一致。

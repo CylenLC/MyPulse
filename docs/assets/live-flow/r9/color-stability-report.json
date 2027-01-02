@@ -1,0 +1,59 @@
+{
+  "refreshRestart": {
+    "trials": 2000,
+    "diffs": 0,
+    "identicalRate": 1
+  },
+  "webPlusDesktopFresh": {
+    "trials": 200,
+    "diffs": 0,
+    "identicalRate": 1
+  },
+  "joinLeaveRejoinWithin6": {
+    "timelines": 1511,
+    "incumbentChanges": 0,
+    "collisionEvents": 0,
+    "rejoinRestored": 186,
+    "rejoinTotal": 198,
+    "rejoinRestoreRate": 0.9393939393939394
+  },
+  "filterAndSort": {
+    "trials": 200,
+    "restoreDiffs": 0,
+    "subsetCollisions": 0
+  },
+  "over6ThenBackTo6": {
+    "trials": 150,
+    "remainingDistinctFail": 0,
+    "ownedMoved": 0,
+    "overflowSurvivorCount": 226,
+    "overflowSurvivorMoved": 179
+  },
+  "freshVsIncrementalJoin": {
+    "trials": 300,
+    "anyDiffTrials": 118,
+    "diffsAmongIncumbents": 113,
+    "diffsAmongNewcomers": 203,
+    "totalMemberComparisons": 1217
+  },
+  "twoIncrementalDifferentArrivalOrders": {
+    "trials": 200,
+    "diffs": 114,
+    "identicalRate": 0.43000000000000005
+  },
+  "viewerFilteredSubset": {
+    "trials": 300,
+    "affectedTrials": 116,
+    "affectedMembers": 166,
+    "totalVisible": 927,
+    "affectedMemberRate": 0.1790722761596548
+  },
+  "overflowFreshOrderIndependence": {
+    "trials": 100,
+    "diffs": 0
+  },
+  "instanceIsolation": {
+    "AUnchanged": true,
+    "BResultUnaffected": true
+  }
+}

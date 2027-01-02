@@ -389,3 +389,110 @@ test('flow-graph.js uses canonical bare member id for session/device/member/rail
   assert.ok(!js.includes('var c = memberColor(nodeMemberId(m.id))'), 'tooltip repo swatches must use memberDisplayColorOf');
   assert.ok(js.includes('paletteAllocator.reconcile(memberUniverse);'), 'palette must reconcile on graph update');
 });
+
+// ---- R9 member palette stability scenarios (final acceptance) ----
+// Scope note: the sticky allocator lives inside one flow-graph JS instance and is
+// intentionally stateful so incumbents never move when a newcomer joins. Fresh
+// instances (page refresh, App restart, Web + Desktop first load) are deterministic
+// for a given visible member set and array-order independent. Cross-client
+// differences can still arise when (a) a long-lived client with incremental join
+// history coexists with a freshly loaded one, or (b) different viewers receive
+// different member sets because crates/mypulse-server/src/graph.rs hides quiet
+// members without visible devices/work. These are documented in
+// docs/live-flow-shared-visual.md §14.5 and are NOT fixed with backend protocol
+// changes in this round.
+
+test('palette stable across refresh/restart, Web/Desktop fresh load (any order), and instance isolation', () => {
+  const { api } = loadFlow();
+  let seed = 20270102;
+  const rnd = () => { seed = (Math.imul(seed, 1664525) + 1013904223) >>> 0; return seed / 4294967296; };
+  const shuffle = (a) => a.slice().sort(() => rnd() - 0.5);
+  const snap = (alloc, ids) => Object.fromEntries(ids.map(id => [id, alloc.canonicalColor(id)]));
+  for (let t = 0; t < 60; t++) {
+    const n = 1 + Math.floor(rnd() * 6);
+    const ids = Array.from({ length: n }, (_, k) => 'mem_restart_' + t + '_' + k);
+    const ref = api.createMemberPaletteAllocator(); ref.reconcile(shuffle(ids));
+    const refMap = snap(ref, ids);
+    for (let r = 0; r < 4; r++) {
+      const fresh = api.createMemberPaletteAllocator(); fresh.reconcile(shuffle(ids));
+      assert.deepEqual(snap(fresh, ids), refMap, 'fresh client/restart must match for same member set in any order');
+    }
+  }
+  // Two instances on the same page do not share state.
+  const A = api.createMemberPaletteAllocator(), B = api.createMemberPaletteAllocator();
+  const ids = ['i1', 'i2', 'i3', 'i4'];
+  A.reconcile(ids); const aMap = snap(A, ids);
+  B.reconcile(['other_member']); // unrelated universe on B
+  assert.deepEqual(snap(A, ids), aMap, 'B activity must not mutate A');
+  const B2 = api.createMemberPaletteAllocator(); B2.reconcile(shuffle(ids));
+  assert.deepEqual(snap(B2, ids), aMap, 'fresh instance unaffected by other instance history');
+});
+
+test('join/leave/rejoin within capacity never moves incumbents, stays collision-free, and filter restore keeps slots', () => {
+  const { api } = loadFlow();
+  let seed = 424242;
+  const rnd = () => { seed = (Math.imul(seed, 1664525) + 1013904223) >>> 0; return seed / 4294967296; };
+  for (let t = 0; t < 25; t++) {
+    const alloc = api.createMemberPaletteAllocator();
+    let active = ['base_a', 'base_b', 'base_c'];
+    alloc.reconcile(active);
+    const lastKnown = Object.fromEntries(active.map(id => [id, alloc.canonicalColor(id)]));
+    for (let step = 0; step < 10; step++) {
+      const before = Object.fromEntries(active.map(id => [id, alloc.canonicalColor(id)]));
+      if (active.length < 6 && (rnd() < 0.55 || active.length <= 1)) {
+        const newcomer = 'join_' + t + '_' + step;
+        active = active.concat([newcomer]).sort(() => rnd() - 0.5);
+        alloc.reconcile(active);
+        for (const id of Object.keys(before)) assert.equal(alloc.canonicalColor(id), before[id], 'incumbent moved on join');
+        lastKnown[newcomer] = alloc.canonicalColor(newcomer);
+      } else if (rnd() < 0.5 || active.length <= 1) {
+        const gone = active[Math.floor(rnd() * active.length)];
+        active = active.filter(x => x !== gone);
+        alloc.reconcile(active);
+        for (const id of active) assert.equal(alloc.canonicalColor(id), before[id], 'incumbent moved on leave');
+      } else {
+        const absent = Object.keys(lastKnown).filter(x => !active.includes(x));
+        if (!absent.length || active.length >= 6) continue;
+        const back = absent[0];
+        active = active.concat([back]);
+        alloc.reconcile(active);
+        for (const id of active) if (id !== back) assert.equal(alloc.canonicalColor(id), before[id], 'incumbent moved on rejoin');
+        // With capacity available (<=6 active), returning member must stay distinct.
+        assert.equal(new Set(active.map(id => alloc.canonicalColor(id))).size, active.length, 'rejoin collision');
+      }
+      const colors = active.map(id => alloc.canonicalColor(id));
+      assert.equal(new Set(colors).size, colors.length, `timeline ${t} step ${step}: active members <=6 must be collision-free`);
+      // Filter down to a subset then restore -> exact original slots for members <=6
+      const full = Object.fromEntries(active.map(id => [id, alloc.canonicalColor(id)]));
+      const subset = active.slice(0, Math.max(1, active.length - 1));
+      alloc.reconcile(subset);
+      alloc.reconcile(active.slice().reverse());
+      assert.deepEqual(Object.fromEntries(active.map(id => [id, alloc.canonicalColor(id)])), full, 'filter/sort roundtrip changed colors');
+    }
+  }
+});
+
+test('overflow beyond 6 keeps incumbents sticky and returning to <=6 yields 6 distinct colors', () => {
+  const { api } = loadFlow();
+  for (let t = 0; t < 25; t++) {
+    const alloc = api.createMemberPaletteAllocator();
+    const six = Array.from({ length: 6 }, (_, k) => `own_${t}_${k}`);
+    alloc.reconcile(six);
+    const sixMap = Object.fromEntries(six.map(id => [id, alloc.canonicalColor(id)]));
+    assert.equal(new Set(Object.values(sixMap)).size, 6);
+    const extra = [`ovf_${t}_a`, `ovf_${t}_b`, `ovf_${t}_c`];
+    const eight = six.concat(extra.slice(0, 2));
+    alloc.reconcile(eight.slice().reverse());
+    for (const id of six) assert.equal(alloc.canonicalColor(id), sixMap[id], 'overflow moved an incumbent');
+    // Shuffle refresh in overflow keeps sticky colors
+    const snapEight = Object.fromEntries(eight.map(id => [id, alloc.canonicalColor(id)]));
+    alloc.reconcile(eight.slice().sort(() => Math.random() - 0.5));
+    assert.deepEqual(Object.fromEntries(eight.map(id => [id, alloc.canonicalColor(id)])), snapEight, 'overflow refresh instability');
+    // Drop two members -> back to 6 active: distinct & owned incumbents unchanged
+    const remain = eight.slice(0, 6).concat(extra.slice(2)); // six owners + 1 overflow = 7 -> need 6
+    const backToSix = remain.slice(0, 6);
+    alloc.reconcile(backToSix);
+    assert.equal(new Set(backToSix.map(id => alloc.canonicalColor(id))).size, 6, 'back to 6 active must be collision-free');
+    for (const id of six) assert.equal(alloc.canonicalColor(id), sixMap[id], 'owned incumbent changed when returning <=6');
+  }
+});
