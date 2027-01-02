@@ -42,6 +42,7 @@
 - 会话列：**活跃会话优先**，再按「项目列位置 → 所属成员列位置 → 设备位置」排序；同样走稳定插入。SSE 仅状态变化（如上线/离线）时不改变任何节点顺序（零跳动）；集合增减时才插入/移除并以 FLIP 平滑过渡。
 
 ### 2.3 成员颜色体系（身份与在线状态分离）
+> 历史章节（Round 4 记录）。Round 7 起成员色板改为 Token Monitor 原生 `fallbackModelColors`（6 色），Round 9 起改为无碰撞稳定槽位分配并把浅色亮度上限收紧到 `0.34`，最新基线见 §12.3 与 §14。
 - 调色板（用户指定低饱和 6 色）：`#20B69E` 青绿、`#489FB5` 湖蓝、`#CC9276` 暖橙、`#9382C8` 柔紫、`#7298C6` 雾蓝、`#91A77C` 橄榄绿。
 - 分配函数：`memberColor(member_id) = PALETTE[fnv1a32(member_id) % 6]` —— 纯函数，跨刷新、跨设备、跨项目严格一致（已实测 `#489FB5` 等颜色在多次刷新后不变）。
 - 归属继承规则：
@@ -138,6 +139,7 @@
 
 1. **历史会话全部展开的上限保护**：目前「展开全部/展开更多」按每列每次 +24 张递进，避免一次性展开 500+ 张历史会话卡；大量历史会话仍在图数据里（服务端返回所有 open/近期会话），未来可在服务端图构建或协议中按「活跃优先 + 分页」裁剪非活跃会话（本轮未改服务端协议，避免影响其他开发线）。
 2. **成员颜色候选为 6 色**：5–20 人规模下偶尔会出现相邻两位成员分到同色（概率 1/6）；因为颜色由 `member_id` 纯哈希决定（保证跨设备/跨项目严格一致），不做按位置换色。若后续需要更多区分度，可在同一低饱和色系扩展 8–10 个候选色（同样按 id 哈希）。
+   - **Round 9 更新**：成员数 ≤ 色板容量（6）时已由粘性无碰撞槽位分配器保证互不相同，且刷新/排序/新增成员不改变在席成员颜色；超过 6 人时因色板只有 6 色数学上必然复用，但既有成员颜色仍不跳动、溢出成员跨刷新稳定。色板保持 Token Monitor 原生 6 色未扩展，详见 §14。
 3. **对照截图说明**：Token Monitor 对照图使用其原版 CSS + 原版 DOM 结构与原版 `topologyBeams.js` 渲染生成（非其 Electron 进程截图），样式参数与源码一致；MyPulse 截图全部由真实模拟器驱动。
 4. **录制动画/GIF**：本轮以多状态截图与 FLIP 参数断言验证动效，未生成 GIF 录屏文件。
 
@@ -492,8 +494,8 @@ Token Monitor（`src/electron/main.js`、`renderer/styles.css`、`renderer/theme
 | 线条深度 alpha 变量 | `--line-alpha: 0.129`、`--line-strong-alpha: 0.238`、`--control-alpha: 0.049`（`dashboard.html` 实测） | 本轮已改为 `0.129 / 0.238 / 0.049` | 完全一致（纠正上一轮 `0.225/0.044`） |
 | 卡片 `--dash-card-bg` / `--dash-card-border` / 圆角 | `light-dark(rgba(overlay,0.0208), rgba(overlay,0.0117))` / `light-dark(rgba(line,0.085), rgba(line,0.068))` / `14px`；流图节点卡 `transparent` + `var(--dash-card-border)` + `10px` | 同值（流图卡 `background: transparent`、边框 `var(--fg-card-border)`、`border-radius: 10px`） | 完全一致 |
 | 活跃卡片边框与光晕 | `border-color: color-mix(in srgb, node-accent 34%, rgba(line-rgb,0.1))`；`box-shadow: 0 0 0 1px color-mix(node-accent 14%, transparent), 0 0 22px -13px color-mix(node-accent 44%, transparent)` | 同公式，参数名 `--node-accent` | 完全一致 |
-| 成员身份色（身份映射） | TM 无“成员”概念，其分类兜底为 `fallbackModelColors`（`usageCharts.js:448`） | `PALETTE = ["#6ab4f0","#5fbf8a","#a57df0","#d97bc4","#f0d66a","#f06a7b"]`，`memberColor(memberId) = PALETTE[FNV1a(memberId) % 6]` | 同一成员跨刷新/设备/主题/Web/Desktop 恒定同一 canonical hex（实测 dark→light 切换 canonical 不变） |
-| 线条/端口/边框/脉冲的同源显示色 | `displayColor`（dark `lum<42` 提亮；浅色 TM 不额外压暗） | `memberDisplayColor(id) = effectiveColor(memberColor(id))`：dark 走原样 `displayColor`（6 色全部原 hex 返回）；light 仅对 HSL 亮度 `l>0.44` 的色相做亮度封顶 `l=0.44`（**HSL 色相 h 与饱和度 s 完全不变**，实测最大色相偏差 **0.34°** 仅来自 8-bit 取整） | dark 与 TM 公式完全一致；浅色为满足浅色可读性最小亮度封顶，色相身份不变，且线条/端口/边框/脉冲使用同一 `ef.color`/`--node-accent` |
+| 成员身份色（身份映射） | TM 无“成员”概念，其分类兜底为 `fallbackModelColors`（`usageCharts.js:448`） | `PALETTE = ["#6ab4f0","#5fbf8a","#a57df0","#d97bc4","#f0d66a","#f06a7b"]`，`memberColor(memberId) = PALETTE[FNV1a(memberId) % 6]`（**Round 9 起改为实例级粘性无碰撞槽位分配，色板本身不变**，见 §14） | 同一成员跨刷新/设备/主题/Web/Desktop 恒定同一 canonical hex（实测 dark→light 切换 canonical 不变） |
+| 线条/端口/边框/脉冲的同源显示色 | `displayColor`（dark `lum<42` 提亮；浅色 TM 不额外压暗） | `memberDisplayColor(id) = effectiveColor(memberColor(id))`：dark 走原样 `displayColor`（6 色全部原 hex 返回）；light 仅对 HSL 亮度封顶（**Round 7 为 `l=0.44`；Round 9 收紧为 `l=0.34`** 使 6 色（尤其金色/绿色）在浅色底均达 ≥3:1；**HSL 色相 h 与饱和度 s 完全不变**，实测最大色相偏差 **0.34°** 仅来自 8-bit 取整） | dark 与 TM 公式完全一致；浅色为满足浅色可读性最小亮度封顶，色相身份不变，且线条/端口/边框/脉冲使用同一 `ef.color`/`--node-accent` |
 | 普通连接线 | `stroke = 纯色色板`，`stroke-opacity: 0.17` | `stroke = ef.color`（成员纯色），`stroke-opacity: 0.17` | 完全一致（机制） |
 | 活跃连接线 | `stroke-opacity: 0.22`（首跳 TM 用 `topo-rail-neutral` 渐变因为 TM 设备端口为中性色） | `stroke-opacity: 0.22`，纯色 `memberDisplayColor` | 透明度一致；首跳渐变为业务适配差异（见 §12.11） |
 | 悬停关联连接线 | `stroke-opacity: 0.86`、`stroke-width: 2.1px`，父 `<g>` `opacity: 1` | 同值（WebKit 与 Chromium computed 均实测 `2.1px`/`0.86`、`<g>` `1`） | 完全一致 |
@@ -827,3 +829,90 @@ Token Monitor（`src/electron/main.js`、`renderer/styles.css`、`renderer/theme
 
 - 桌面 App：本分支干净 release 重签的 `/Users/cylenlc/work/MyPulse-typography/target/release/bundle/macos/MyPulse.app`（已启动在前台）。
 - 实时模拟器：`http://127.0.0.1:8805/dashboard`（workdir `/tmp/mpsim-r8`，场景 `collaborative`）。停止命令：`python3 scripts/simulate_team.py stop --workdir /tmp/mpsim-r8`。
+
+## 14. Round 9 — 成员配色槽位分配与执行路径颜色一致性（PR #23 追加提交，暂不合并）
+
+### 14.1 现状核对与问题复现（真实模拟器 5 名成员）
+
+沿用 Token Monitor 原生 6 色板 `PALETTE = ["#6ab4f0","#5fbf8a","#a57df0","#d97bc4","#f0d66a","#f06a7b"]`，**未新增/改设任何色值**。对当前模拟器真实 5 名成员实测发现两类严重问题：
+
+| 成员（真实 `member_id`） | 修复前：成员/设备/连线色（裸 id 哈希） | 修复前：工作会话卡色（`"member:"` 前缀哈希） | 问题 |
+|---|---|---|---|
+| Alice `mem_c74672cf937f` | `#6ab4f0` 蓝 | `#6ab4f0` 蓝 | 与 Bob、Carol 撞色 |
+| Bob `mem_498af002d13a` | `#6ab4f0` 蓝 | `#f0d66a` 黄 | **撞色 + 会话与本人路径错位** |
+| Carol `mem_1cec5163b5bc` | `#6ab4f0` 蓝 | `#a57df0` 紫 | **撞色 + 会话继承了 Dave 的紫色** |
+| Dave `mem_dfa9a56a9e13` | `#a57df0` 紫 | `#a57df0` 紫 | 巧合一致，但与 Carol 会话同色 |
+| Erin `mem_0915961cf2d0` | `#5fbf8a` 绿 | `#d97bc4` 粉 | **会话与本人路径错位** |
+
+- **Hash 碰撞**：`memberColor(id) = PALETTE[fnv1a32(id) % 6]` 纯取模无冲突消解；6 色板下 5 人随机哈希至少一对碰撞的理论概率约 90.7%，实测 5 人只用到 3 种颜色（蓝、紫、绿）。
+- **同一成员执行路径颜色不一致**：成员卡（`id.slice(7)`）、设备卡（`idx.deviceMember[id].slice(7)`）、`owns`/`workspace`/`runs` 连线（`nodeMemberId`）使用**裸 `member_id`** 哈希；工作会话卡（旧 `computeFlowStates` 第 618 行）却把带前缀的 `idx.sessionMember[id]`（`"member:mem_..."`）或 `d.member_id` 直接传给 `memberDisplayColor` 哈希，导致 5 人中 3 人的会话边框/扫光/端口颜色与本人成员卡、设备卡、连线完全不同。
+- **无归属项冒用成员色**：旧 `NEUTRAL = "#6ab4f0"` 恰好等于色板第 0 色蓝色，使没有成员归属的会话/设备/连线与分到蓝色的成员同色。
+- **Tooltip 色不同源**：共享项目 tooltip 的成员圆点用原始 `memberColor()`（未经浅色主题亮度适配、也未经槽位分配），浅色下金色发白低对比且与成员卡颜色不一致。
+- **`buildIndex` 顺序敏感**：`workspace` 边依赖 `deviceMember[e.from]`，若 `owns` 边排在 `workspace` 之后会漏建 `memberRepos`；`d.member_id` 直接字符串拼接 `"member:" + d.member_id` 未归一化，遇到已带前缀的输入会拼成 `member:member:...`。
+
+### 14.2 实现方案（`shared/live-flow/flow-graph.js`，已严格同步 Web/Desktop）
+
+1. **原生色板不变，`PALETTE` 仍为 TM `fallbackModelColors` 6 色**；`NEUTRAL` 改为 `#a3a19f`（`tokens.css` 深色 `--muted` 中性灰，**不在色板内**，无归属（null）项不再冒用任一成员色）。
+2. **统一规范身份键 `normalizeMemberId(raw)`**：去空白、循环剥离 `member:` 前缀，返回裸 `member_id`；`memberColor("member:abc") === memberColor("abc")`。`nodeMemberId(id)` 对成员/设备/会话节点一律返回这一裸 `memberId`，成为成员卡、设备卡、工作会话卡、所有连线与脉冲共用的唯一身份键。
+3. **粘性无碰撞槽位分配器 `createMemberPaletteAllocator()`**（实例级，随每帧图数据 `reconcile`）：
+   - 状态：`owned`（≤6 项的单射槽位表，同时承载在席成员与缺席成员的软保留）、`extra`（仅超容量时对在席溢出成员使用的粘性槽位），总内存恒 ≤ `PALETTE.length + |active|`，不随历史成员增长。
+   - 每轮 `reconcile(memberIds)`：
+     1. 在席成员保留上一轮槽位（**绝不移动**）；
+     2. 缺席成员槽位在其他空槽上软保留（短暂下线/过滤不丢槽）；
+     3. 新成员按 `hash32(id)` 优先探测**未被占用的空闲槽**；
+     4. 仅当在席成员需要且无空闲槽时，才回收缺席成员的软保留槽；
+     5. `|active| > 6` 时（数学上必然复用）新溢出成员取当前负载最少槽（`hash32` 偏好破平），并跨刷新保持粘性。
+   - 推论：`|active| ≤ 6` 时任意成员永远独占一个槽（零碰撞）；刷新/乱序/列排序/筛选/主题切换/新成员加入均不改变已有在席成员颜色；同一成员集合的独立首屏加载结果确定一致（Web/Desktop 首屏同色）。
+4. **全路径取色统一走实例 `memberDisplayColorOf(bareId)`**（槽位 canonical hex → 主题适配）：
+   - 成员卡 `nodeFlow.accent` → `--node-accent`（边框、`.fg-sweep-gradient` 扫光、活跃端口及其 `fgPort*` 关键帧）；
+   - 设备卡 `nodeFlow.accent` → `--node-accent`（边框/端口/扫光）；
+   - 工作会话卡 `nodeFlow.accent`（`nodeMemberId(id)`）→ `--node-accent`（边框/端口/单色扫光，**永不带 `has-tool-gradient`/`--workspace-gradient`**）；
+   - `owns` / `workspace` / `runs` 连线：`edgeFlow.color = memberDisplayColorOf(edgeMemberId(e))`（`owns`=拥有成员、`workspace`=设备所属成员、`runs`=会话所属成员），写入 SVG `stroke`；
+   - 流向脉冲：`refreshBeams()` 的 `color` 直接取同一 `edgeFlow.color`，`topology-beams.js` 原引擎零改动；
+   - 共享项目：`has-tool-gradient` + `--workspace-gradient`（TM 原版 115° 多成员色带）保留，色带成员按 `memberId` 排序稳定；会话 `executing`/`accent` 完全由自身状态与归属计算，不从项目继承；
+   - Tooltip：头部圆点与共享项目协作成员圆点都改用 `memberDisplayColorOf(nodeMemberId(...))`，深浅色均与卡片/连线同色。
+5. **`buildIndex` 加固**：先单独遍历 `owns` 边、再以设备 `detail.member_id` 兜底，最后处理 `workspace`/`runs`，与边数组顺序无关；会话/设备 `member_id` 统一经 `normalizeMemberId` 归一化。
+6. **浅色主题对比度适配保留并收紧亮度上限**：`effectiveColor` 机制不变（HSL 色相 `h` 与饱和度 `s` 精确保留，仅封顶亮度 `l`），但原封顶 `l = 0.44` 时金色 `#f0d66a` 在浅色底仅 2.10:1（`#f5f5f4`）/2.29:1（白），绿色 `#5fbf8a` 也仅 2.98:1。现收紧为 **`LIGHT_L_MAX = 0.34`**：
+
+| 槽位 / 成员（真实模拟器） | Dark 显示色（=原生色板原 hex） | Light 显示色（同 hue/sat，l 封顶 0.34） | 白底对比度 | `#f5f5f4` 底对比度 |
+|---|---|---|---|---|
+| slot 0 · Alice | `#6ab4f0` | `#105e9e` | 6.74:1 | 6.18:1 |
+| slot 1 · Carol | `#5fbf8a` | `#327c53` | 5.07:1 | 4.65:1 |
+| slot 2 · Dave | `#a57df0` | `#42129b` | 11.72:1 | 10.75:1 |
+| slot 3 · Bob | `#d97bc4` | `#872771` | 8.21:1 | 7.52:1 |
+| slot 4 · Erin | `#f0d66a` | `#9e8210` | 3.71:1 | 3.40:1 |
+| slot 5（第 6 位新成员） | `#f06a7b` | `#9e1022` | 7.55:1 | 7.00:1 |
+| 无归属（null） | `#a3a19f`（`--muted`） | `#595755`（同规则压暗的中性灰） | 7.2:1 | 6.6:1 |
+
+- 6 色在浅色主题下全部 ≥ 3.4:1（WCAG 非文本图形对象 3:1 以上），且色相环角度与深色原色板完全一致（最大色相差仅 8-bit 取整误差 ≤ 0.34°）；canonical 色板 hex 不随主题变化（仅显示色按主题适配）。
+- 未改动：`flow-graph.css`（哈希 `c770db5982c3`）、`tokens.css`、`topology-beams.js`（哈希 `ba5d9ba99cfb`）逐字节不变——CSS 早已统一消费 `--node-accent` 与 `ef.color`，本轮只修正喂给它们的颜色来源。
+
+### 14.3 路径一致性验证矩阵（真实 DOM，双引擎：Chrome headless + 独立 Swift WKWebView）
+
+测试页内嵌仓库真实 `tokens.css`/`flow-graph.css`/`topology-beams.js`/`flow-graph.js`，构造 5 名模拟器真实成员（含裸、`member:` 前缀、null 三种 `member_id` 会话、离线设备上的开放会话、双共享项目、6 人加入、SSE 乱序刷新、筛选后恢复、深浅色切换）及真实模拟器快照（2143 个会话节点），共 **902 项断言**：
+
+| 验收项 | 验证内容 | 结果（Chrome / WKWebView） |
+|---|---|---|
+| Hash 碰撞 | 5 名真实成员 → 5 个互不相同原生色板槽位；6 名成员含乱序加入仍 6 色互异；同步测试含 40 个全部哈希到 slot0 的对抗样本 + 200 组随机集合 | 902/902（双引擎） |
+| 刷新/排序/筛选稳定 | 5 次随机乱序 `nodes`/`edges` 刷新、列筛选再恢复 → 所有成员 `--node-accent` 字节不变 | 通过 |
+| 新成员加入 | 第 6 人加入后原 5 人 `--node-accent` 零变化、新人取得唯一剩余色；设备/会话/连线/端口全链路同色 | 通过 |
+| 成员边框与端口 | `--node-accent`、`getComputedStyle` 活跃端口静态 `background-color`（冻结动画采样）、脉冲边框色，6 名执行成员 computed `border-color` 两两互异 | 通过 |
+| 设备边框与端口 | 每台工作设备 `--node-accent`、in/out 活跃端口静态 `background-color` 均等于所属成员显示色 | 通过 |
+| 工作会话边框与端口 | 裸/`member:` 前缀/null 归属及离线设备开放会话 `--node-accent` 全部等于**本人**成员色；执行中会话单色扫光、活跃端口同色；无任何会话携带多色渐变 | 通过 |
+| 连接线 | 全部绘制的 `owns`/`workspace`/`runs` SVG `path.fg-rail` 的 `stroke` 属性等于归属成员显示色 | 通过 |
+| 流向脉冲 | 拦截真实 `beams.update(list)` 录制：每条脉冲 `color` 精确等于其连线 `stroke` 与其归属成员显示色；循环相位调用 `draw(t)` 后 Canvas 确有非透明像素（Chrome 4849 px / WebKit 19545 px） | 通过 |
+| 动态扫光 | 执行中成员/设备/会话均存在 `.fg-sweep-gradient`，继承 `--node-accent` 为该成员显示色；共享项目 115° 多色带包含每个执行成员色 | 通过 |
+| 共享项目渐变 & 会话隔离 | `repo:sharedA/B` 具 `has-tool-gradient` + `--workspace-gradient` 含全部成员色；所有会话卡无多色渐变；悬停成员 Bob 后所有 `[data-related="1"]` 连线均为 Bob 自己的颜色、关联会话全部属于 Bob（共享项目未带出其他成员会话） | 通过 |
+| 真实模拟器快照 | 2143 会话节点 / 5 成员 / 7 设备 / 3 项目：5 位成员 5 种不同颜色，DOM 中 9 张开放会话卡 `--node-accent` 0 处不匹配 | 通过 |
+| 浅色主题 | 6 色显示色互异、最低对比度 3.714:1（白）/3.40:1（`#f5f5f4`）；canonical 槽位 hex 与深色一致；浅色下端口/边框/连线/脉冲/扫光全部切换为同一浅色显示色；切回深色 `--node-accent` 精确还原 | 通过 |
+
+- 机器可读结果：`docs/assets/live-flow/r9/verification-chrome.json`、`docs/assets/live-flow/r9/verification-webkit.json`（均 `checks=902, passed=902, failures=[]`）。
+- 单元测试（`node --test tests/live_flow_sync/flow_graph_unit.test.js`）：**16 项全部通过**（新增：前缀归一化与中性灰不属于色板、对抗哈希零碰撞、乱序/筛选/新成员/软保留/溢出/内存上界、首屏跨端确定性、浅色 6 色色相保持与 ≥3:1 对比度、源码级身份键一致性断言）。
+- 同步校验（`python3 scripts/sync_live_flow.py --check`）：通过，`js=d51c72dc89e6 → 92f6f3bfd66b（本轮最终）`、`css=c770db5982c3`（未改）、`tokens=8a2b75af1b46`（未改）、`beams=ba5d9ba99cfb`（未改），Web/Desktop 两端逐字节一致且标记外无孤儿 `.fg-*`。
+- Python 同步测试：**22 项 OK**；其余 Rust/clippy/fmt/schema/fixtures 等复用 Round 8 基线，本轮未触碰 Rust 与协议代码（`git diff --stat` 仅 `shared/live-flow/flow-graph.js`、两端同步产物、`tests/live_flow_sync/flow_graph_unit.test.js`、`docs/`）。
+
+### 14.4 边界与已知限制
+
+1. **超过 6 名成员**：原生 6 色板数学上无法为 7+ 名成员提供互异颜色；溢出成员跨刷新保持稳定粘性槽位且优先落到当前负载最少的颜色，在席成员槽位永不跳动，符合“团队人员不超过色板容量时尽量不撞色”的要求，未扩展或重设色板。
+2. **既有成员短暂缺席**：槽位在其他成员不需要时软保留；若在席成员已占满 6 槽且新人到来，缺席成员的软保留才会被回收（在席成员优先保持唯一色）；缺席成员回归后按新成员策略取得空闲槽。
+3. **SSE 刷新期间 FLIP 退场残影**：退场卡片在 110ms 淡出动画期间仍短暂留在 DOM `.fg-space` 中（带 `.fg-leaving` class），属既有过渡动画行为，不参与颜色归属与交互。

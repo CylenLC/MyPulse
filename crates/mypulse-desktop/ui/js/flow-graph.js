@@ -25,10 +25,17 @@
  *     window; membership-exact attribution so shared repositories never pull
  *     another member's sessions into a member's path.
  *   - Member palette = Token Monitor usageCharts.js fallbackModelColors (pure,
- *     non-vendor hues). Canonical memberColor(memberId) is identical across
- *     refreshes, devices, themes and Web/Desktop; rails/ports/borders/pulses all
- *     use one同源 display color per theme (displayColor on dark, HSL lightness
- *     ceiling on light for yellow legibility — hue & saturation preserved).
+ *     non-vendor hues, 6 slots — never extended or redesigned). Member slots are
+ *     assigned by a sticky collision-free allocator (createMemberPaletteAllocator):
+ *     <=6 members always get distinct palette slots; incumbents never move on
+ *     refresh, reorder, filter, theme switch or newcomer joins. Every member id
+ *     (bare or "member:"-prefixed) normalizes to one bare canonical id; member /
+ *     device / session borders & ports, owns/workspace/runs rails, pulses and
+ *     sweeps all resolve color from that same bare member id (instance slot ->
+ *     displayColor on dark, HSL lightness ceiling on light, hue & saturation
+ *     preserved). Unattributed (null) items use NEUTRAL (--muted gray), never a
+ *     palette member hue. Shared multi-member repositories keep TM's multi-band
+ *     workspace gradient; sessions never inherit repository colors.
  */
 (function () {
   "use strict";
@@ -40,7 +47,10 @@
 
   // Token Monitor usageCharts.js fallbackModelColors — verbatim palette, non-vendor hues.
   var PALETTE = ["#6ab4f0", "#5fbf8a", "#a57df0", "#d97bc4", "#f0d66a", "#f06a7b"];
-  var NEUTRAL = "#6ab4f0"; // Token Monitor charts.clientColors.default
+  // Neutral gray for unattributed (null) items only — tokens.css dark --muted hex.
+  // Deliberately NOT in PALETTE so an unattributed session/device/edge never
+  // masquerades as whichever member was assigned palette slot 0 (blue).
+  var NEUTRAL = "#a3a19f";
   var COLS = ["member", "device", "repository", "session"];
   var COL_TITLES = { member: "成员", device: "设备", repository: "项目", session: "工作会话" };
   var TOPO_DUR = 2900; // fallback when --topo-dur cannot be parsed (TM --topo-dur: 2.9s)
@@ -69,9 +79,164 @@
     }
     return h >>> 0;
   }
+  function normalizeMemberId(raw) {
+    if (raw == null) return null;
+    var s = String(raw).replace(/^\s+|\s+$/g, "");
+    while (s.indexOf("member:") === 0) s = s.slice(7);
+    return s || null;
+  }
+  // Pure preferred-slot hash color (standalone helper / fallback before reconcile).
+  // Accepts bare memberId or "member:<id>" — both normalize to the same bare id.
+  // Inside a flow graph instance, colors come from the collision-free allocator's
+  // slot assignment (memberCanonicalOf / memberDisplayColorOf).
   function memberColor(memberId) {
-    if (!memberId) return NEUTRAL;
-    return PALETTE[hash32(String(memberId)) % PALETTE.length];
+    var bare = normalizeMemberId(memberId);
+    if (!bare) return NEUTRAL;
+    return PALETTE[hash32(bare) % PALETTE.length];
+  }
+
+  // Sticky collision-free allocator over Token Monitor's native 6-slot PALETTE.
+  //   - owned: injective map bareId -> slot shared by active owners and soft-held
+  //     reservations of absent members (bounded by PALETTE.length slots).
+  //   - extra: sticky overflow slots for active members beyond palette capacity
+  //     (only reachable when |active| > PALETTE.length).
+  function createMemberPaletteAllocator() {
+    var N = PALETTE.length;
+    var has = Object.prototype.hasOwnProperty;
+    function own(m, k) { return has.call(m, k); }
+    var owned = Object.create(null);
+    var extra = Object.create(null);
+
+    function probeSeq(id) {
+      var start = hash32(id) % N;
+      var seq = [];
+      for (var k = 0; k < N; k++) seq.push((start + k) % N);
+      return seq;
+    }
+
+    function reconcile(memberIds) {
+      var activeLookup = Object.create(null);
+      (memberIds || []).forEach(function (raw) {
+        var b = normalizeMemberId(raw);
+        if (b) activeLookup[b] = true;
+      });
+      var activeIds = Object.keys(activeLookup).sort(cmp);
+
+      // Keep sticky overflow slots only for surviving active members.
+      var nextExtra = Object.create(null);
+      activeIds.forEach(function (aid) { if (own(extra, aid)) nextExtra[aid] = extra[aid]; });
+      extra = nextExtra;
+
+      var nextOwned = Object.create(null);
+      var slotOwner = new Array(N);
+      for (var i = 0; i < N; i++) slotOwner[i] = null;
+
+      // Pass 1 — active incumbents keep their exact previous slots (never move).
+      activeIds.forEach(function (aid) {
+        if (own(owned, aid)) {
+          var s = owned[aid];
+          if (s >= 0 && s < N && slotOwner[s] === null) {
+            slotOwner[s] = aid;
+            nextOwned[aid] = s;
+          }
+        }
+      });
+
+      // Pass 2 — absent members' reservations survive on still-free slots (soft hold).
+      Object.keys(owned).sort(cmp).forEach(function (oid) {
+        if (activeLookup[oid] || own(nextOwned, oid)) return;
+        var s = owned[oid];
+        if (s >= 0 && s < N && slotOwner[s] === null) {
+          slotOwner[s] = oid;
+          nextOwned[oid] = s;
+        }
+      });
+
+      var pending = activeIds.filter(function (aid) { return !own(nextOwned, aid); });
+      pending.sort(function (a, b) {
+        var ha = hash32(a), hb = hash32(b);
+        return ha !== hb ? ha - hb : cmp(a, b);
+      });
+
+      // Pass 3 — newcomers take free unreserved slots first (hash-preference probing).
+      var afterFree = [];
+      pending.forEach(function (pid) {
+        var seq = probeSeq(pid);
+        for (var k = 0; k < N; k++) {
+          var s = seq[k];
+          if (slotOwner[s] === null) {
+            slotOwner[s] = pid;
+            nextOwned[pid] = s;
+            delete extra[pid];
+            return;
+          }
+        }
+        afterFree.push(pid);
+      });
+
+      // Pass 4 — active capacity pressure: only now claim slots soft-held by ABSENT
+      // members. Active incumbents are never evicted or bumped.
+      var stillUnslotted = [];
+      afterFree.forEach(function (pid) {
+        var seq = probeSeq(pid);
+        for (var k = 0; k < N; k++) {
+          var s = seq[k];
+          var occ = slotOwner[s];
+          if (occ !== null && !activeLookup[occ]) {
+            delete nextOwned[occ];
+            slotOwner[s] = pid;
+            nextOwned[pid] = s;
+            delete extra[pid];
+            return;
+          }
+        }
+        stillUnslotted.push(pid);
+      });
+
+      // Pass 5 — overflow (|active| > N): mathematically unavoidable color sharing;
+      // keep sticky overflow picks, assign new overflow picks to least-loaded slot
+      // with hash-probe tie-break so overflow never flickers on refresh either.
+      var activeLoad = new Array(N);
+      for (i = 0; i < N; i++) activeLoad[i] = 0;
+      activeIds.forEach(function (aid) { if (own(nextOwned, aid)) activeLoad[nextOwned[aid]]++; });
+      var newOverflow = [];
+      stillUnslotted.forEach(function (pid) {
+        if (own(extra, pid)) activeLoad[extra[pid]]++;
+        else newOverflow.push(pid);
+      });
+      newOverflow.forEach(function (pid) {
+        var seq = probeSeq(pid);
+        var best = seq[0], bestLoad = Infinity;
+        for (var k = 0; k < N; k++) {
+          var s = seq[k];
+          if (activeLoad[s] < bestLoad) { bestLoad = activeLoad[s]; best = s; }
+        }
+        extra[pid] = best;
+        activeLoad[best]++;
+      });
+
+      owned = nextOwned;
+    }
+
+    function slotFor(memberId) {
+      var id = normalizeMemberId(memberId);
+      if (!id) return -1;
+      if (own(owned, id)) return owned[id];
+      if (own(extra, id)) return extra[id];
+      return hash32(id) % N;
+    }
+
+    function canonicalColor(memberId) {
+      var s = slotFor(memberId);
+      return s < 0 ? NEUTRAL : PALETTE[s];
+    }
+
+    return {
+      reconcile: reconcile,
+      slotFor: slotFor,
+      canonicalColor: canonicalColor,
+      size: function () { return Object.keys(owned).length + Object.keys(extra).length; },
+    };
   }
   // Token Monitor dashboard.js displayColor (verbatim): lift very dark hexes on glass.
   function displayColor(hex) {
@@ -119,8 +284,12 @@
   }
   // One source color per theme for rails, ports, borders, sweeps and pulses.
   // Dark: TM displayColor unchanged (all palette hexes have lum >= 126).
-  // Light: hue & saturation preserved exactly; lightness capped at 0.44 so bright
-  // hues (especially palette gold #f0d66a at l=0.68) stay legible on white glass.
+  // Light: hue & saturation preserved exactly; lightness capped at 0.34 so ALL 6
+  // palette hues (including intrinsically bright gold #f0d66a and green #5fbf8a)
+  // reach >= 3.4:1 WCAG non-text contrast on white / #f5f5f4 glass (at l=0.44 gold
+  // was only 2.10:1 and green 2.98:1). Unattributed NEUTRAL (#a3a19f) also uses this
+  // rule, yielding a legible dark neutral gray on light glass.
+  var LIGHT_L_MAX = 0.34;
   function effectiveColor(hex) {
     var base = displayColor(hex);
     if (isDark()) return base;
@@ -128,8 +297,8 @@
     if (!m) return base;
     var r = parseInt(m[1].slice(0, 2), 16), g = parseInt(m[1].slice(2, 4), 16), b = parseInt(m[1].slice(4, 6), 16);
     var hsl = rgbToHsl(r, g, b);
-    if (hsl[2] <= 0.44) return base;
-    return hslToHex(hsl[0], hsl[1], 0.44);
+    if (hsl[2] <= LIGHT_L_MAX) return base;
+    return hslToHex(hsl[0], hsl[1], LIGHT_L_MAX);
   }
   function memberDisplayColor(memberId) {
     return effectiveColor(memberColor(memberId));
@@ -306,6 +475,7 @@
     var nodeFlow = {};     // node id -> visual & flow state
     var edgeFlow = {};     // edge id -> { active, swNum, swAttr, color }
     var sessionExec = {};  // session id -> bool (fresh active session on non-offline/paused device)
+    var paletteAllocator = createMemberPaletteAllocator();
     var tooltipTimer = null;
     var tipWarmUntil = 0;
 
@@ -318,19 +488,32 @@
       function add(map, k, v) { (map[k] = map[k] || {})[v] = true; }
       function keys(map, k) { return Object.keys(map[k] || {}); }
 
+      // Pass A: owns edges first so deviceMember is complete regardless of edge order.
       allEdges.forEach(function (e) {
         if (e.kind === "owns") {
-          var mid = e.from.slice(7);
           add(memberDevices, e.from, e.to);
           deviceMember[e.to] = e.from;
-          memberDevices[e.from] = memberDevices[e.from] || {};
-          void mid;
-        } else if (e.kind === "workspace") {
+        }
+      });
+      // Device detail fallback when an owns edge was filtered out of the payload.
+      Object.keys(nodeById).forEach(function (id) {
+        var n = nodeById[id];
+        if (n.kind !== "device" || deviceMember[id]) return;
+        var dm = n.detail ? normalizeMemberId(n.detail.member_id) : null;
+        if (dm) {
+          var mNode = "member:" + dm;
+          deviceMember[id] = mNode;
+          add(memberDevices, mNode, id);
+        }
+      });
+
+      allEdges.forEach(function (e) {
+        if (e.kind === "workspace") {
           add(deviceRepos, e.from, e.to);
           add(repoDevices, e.to, e.from);
-          var mid2 = deviceMember[e.from] || (e.detail && e.detail.member_id);
+          var mid2 = deviceMember[e.from] || (e.detail && e.detail.member_id ? normalizeMemberId(e.detail.member_id) : null);
           if (mid2) {
-            var mKey = mid2.indexOf("member:") === 0 ? mid2 : "member:" + mid2;
+            var mKey = String(mid2).indexOf("member:") === 0 ? mid2 : "member:" + mid2;
             add(memberRepos, mKey, e.to);
           }
           if (e.detail && e.detail.workspace_id) {
@@ -346,12 +529,12 @@
         var n = nodeById[id];
         if (n.kind !== "session") return;
         var d = n.detail || {};
-        var dev = null;
-        if (d.device_id) dev = "device:" + d.device_id;
-        else if (n.device_id) dev = "device:" + n.device_id;
+        var rawDev = d.device_id || n.device_id || null;
+        var dev = rawDev ? (String(rawDev).indexOf("device:") === 0 ? String(rawDev) : "device:" + rawDev) : null;
         var repo = sessionRepo[id] || (d.repository_id ? "repo:" + d.repository_id : null);
         if (!dev && d.workspace_id && wsByWorktree[d.workspace_id]) dev = wsByWorktree[d.workspace_id].from;
-        var mid = d.member_id ? ("member:" + d.member_id) : null;
+        var dMid = normalizeMemberId(d.member_id);
+        var mid = dMid ? "member:" + dMid : null;
         if (!mid && dev && deviceMember[dev]) mid = deviceMember[dev];
         if (!dev && mid && repo && memberDevices[mid] && repoDevices[repo]) {
           // Fallback: device of that member that works on this repo.
@@ -372,20 +555,33 @@
       };
     }
 
+    // Canonical BARE member id for any node id (member:/device:/session:) — single
+    // identity key shared by member card, device card, session card and all rails.
     function nodeMemberId(id) {
-      if (!idx || !id) return null;
-      if (id.indexOf("member:") === 0) return id.slice(7);
-      if (idx.deviceMember[id]) return idx.deviceMember[id].slice(7);
-      if (idx.sessionMember[id]) return idx.sessionMember[id].slice(7);
+      if (!id) return null;
+      var s = String(id);
+      if (s.indexOf("member:") === 0) return normalizeMemberId(s);
+      if (idx) {
+        if (idx.deviceMember[s]) return normalizeMemberId(idx.deviceMember[s]);
+        if (idx.sessionMember[s]) return normalizeMemberId(idx.sessionMember[s]);
+      }
+      var n = nodeById[s];
+      if (n && n.detail && n.detail.member_id) return normalizeMemberId(n.detail.member_id);
       return null;
     }
 
     function edgeMemberId(e) {
-      if (e.ownerMember !== undefined) return e.ownerMember; // aggregate edges precomputed
+      if (e.ownerMember !== undefined) return normalizeMemberId(e.ownerMember);
       if (e.kind === "owns") return nodeMemberId(e.from);
       if (e.kind === "workspace") return nodeMemberId(e.from);
       if (e.kind === "runs") return nodeMemberId(e.to); // session's owner, not shared repo's
       return null;
+    }
+
+    // Instance display color from collision-free slot assignment (theme-aware).
+    // Unattributed (null) items get NEUTRAL muted gray, never a member palette hue.
+    function memberDisplayColorOf(memberId) {
+      return effectiveColor(paletteAllocator.canonicalColor(memberId));
     }
 
     // ---- lineage (membership-exact) ------------------------------------
@@ -615,8 +811,8 @@
           devNode.status === "offline" || devNode.status === "stopped" || devNode.status === "unknown"
           || (devNode.detail && devNode.detail.paused === true)
         ));
-        var om = idx.sessionMember[id] || d.member_id || null;
-        var flow = baseFlow("session", om ? memberDisplayColor(om) : memberDisplayColor(null));
+        var om = nodeMemberId(id); // canonical BARE member id — same key as member/device/rails
+        var flow = baseFlow("session", memberDisplayColorOf(om));
         if (st === "blocked") {
           flow.stateKind = "blocked"; flow.statusText = "受阻"; flow.statusCls = "is-blocked";
         } else if (st === "stale") {
@@ -643,8 +839,8 @@
         if (n.kind !== "device") return;
         var d = n.detail || {};
         var st = n.status || "";
-        var om = idx.deviceMember[id] ? idx.deviceMember[id].slice(7) : (d.member_id || null);
-        var flow = baseFlow("device", om ? memberDisplayColor(om) : memberDisplayColor(null));
+        var om = nodeMemberId(id); // canonical BARE member id
+        var flow = baseFlow("device", memberDisplayColorOf(om));
         if (st === "offline") { flow.stateKind = "offline"; flow.statusText = "离线"; flow.statusCls = "is-muted"; }
         else if (st === "idle") { flow.stateKind = "idle"; flow.statusText = "在线"; flow.statusCls = "is-muted"; }
         else if (st === "stopped" || d.paused === true) { flow.stateKind = "paused"; flow.statusText = "已暂停"; flow.statusCls = "is-muted"; }
@@ -665,8 +861,8 @@
         var n = nodeById[id];
         if (n.kind !== "member") return;
         var st = n.status || "";
-        var mid = id.slice(7);
-        var flow = baseFlow("member", memberDisplayColor(mid));
+        var mid = nodeMemberId(id);
+        var flow = baseFlow("member", memberDisplayColorOf(mid));
         if (st === "offline") { flow.stateKind = "offline"; flow.statusText = "离线"; flow.statusCls = "is-muted"; }
         else if (st === "idle") { flow.stateKind = "idle"; flow.statusText = "在线"; flow.statusCls = "is-muted"; }
         else if (st === "stopped") { flow.stateKind = "paused"; flow.statusText = "已暂停"; flow.statusCls = "is-muted"; }
@@ -699,7 +895,7 @@
         var mids = Object.keys(memberIds).sort();
         var flow = baseFlow("repository", "rgba(var(--overlay-rgb), 0.45)");
         var colors = [];
-        mids.forEach(function (m) { var c = memberDisplayColor(m); if (colors.indexOf(c) < 0) colors.push(c); });
+        mids.forEach(function (m) { var c = memberDisplayColorOf(m); if (colors.indexOf(c) < 0) colors.push(c); });
         flow.activeColors = colors;
         if (colors.length > 0) {
           flow.executing = true;
@@ -743,7 +939,7 @@
       allEdges.forEach(function (e) {
         if (!visEdgeIdsMap[e.id] && !edgeById[e.id]) return;
         var om = edgeMemberId(e);
-        var color = om ? memberDisplayColor(om) : memberDisplayColor(null);
+        var color = memberDisplayColorOf(om);
         var active = false;
         if (e.kind === "owns") {
           active = !!(nodeFlow[e.from] && nodeFlow[e.from].executing && nodeFlow[e.to] && nodeFlow[e.to].executing);
@@ -916,8 +1112,7 @@
     function nodeAccentOf(n) {
       var flow = nodeFlow[n.id];
       if (flow && flow.accent) return flow.accent;
-      var om = nodeMemberId(n.id);
-      return om ? memberDisplayColor(om) : "rgba(var(--overlay-rgb), 0.45)";
+      return memberDisplayColorOf(nodeMemberId(n.id));
     }
 
     function workspaceGradientOf(n) {
@@ -1379,7 +1574,7 @@
           linkEls[e.id] = g;
           needClockSync = true;
         }
-        var ef = edgeFlow[e.id] || { active: false, swAttr: "1.30", color: memberDisplayColor(null) };
+        var ef = edgeFlow[e.id] || { active: false, swAttr: "1.30", color: memberDisplayColorOf(null) };
         var path = g.children[0];
         var d = pathD(pp.p1, pp.p2);
         if (path.getAttribute("d") !== d) { path.setAttribute("d", d); needClockSync = true; }
@@ -1432,7 +1627,7 @@
       var kind = n.kind;
       var d = n.detail || {};
       var om = nodeMemberId(n.id);
-      var color = om ? memberDisplayColor(om) : memberDisplayColor(null);
+      var color = memberDisplayColorOf(om);
       var head = esc(n.label || "");
       var meta = "";
       var stats = "";
@@ -1465,7 +1660,7 @@
         meta = (memberCount || uniq.length) + " 位协作成员 · " + (d.active_workspaces || 0) + " 个工作树 · " + (d.open_sessions || 0) + " 个开放会话";
         detailRows = '<div class="fg-tt-sec">协作成员</div><div class="fg-tt-mems">' +
           uniq.slice(0, 5).map(function (m) {
-            var c = memberColor(nodeMemberId(m.id));
+            var c = memberDisplayColorOf(nodeMemberId(m.id));
             return '<span><i style="background:' + c + '"></i>' + esc(m.label) + "</span>";
           }).join("") + "</div>";
         void stats;
@@ -1630,6 +1825,16 @@
         (edgesIn[e.to] = edgesIn[e.to] || []).push(e);
       });
       idx = buildIndex();
+      // Reconcile collision-free member palette over the FULL graph membership
+      // (independent of column filters / visible subset / array order).
+      var memberUniverse = [];
+      (graph.nodes || []).forEach(function (n) {
+        if (n.kind === "member") memberUniverse.push(n.id);
+        if (n.detail && n.detail.member_id) memberUniverse.push(n.detail.member_id);
+      });
+      Object.keys(idx.deviceMember).forEach(function (dk) { memberUniverse.push(idx.deviceMember[dk]); });
+      Object.keys(idx.sessionMember).forEach(function (sk) { memberUniverse.push(idx.sessionMember[sk]); });
+      paletteAllocator.reconcile(memberUniverse);
       if (selectedId && !nodeById[selectedId]) { selectedId = null; onSelect(null); }
       if (focusState) {
         var hid = focusState.hoverNodeId;
@@ -1667,7 +1872,9 @@
       update: update,
       setFilters: setFilters,
       refreshTheme: function () { lastDarkMode = isDark(); if (graph) renderColumnsDom(); scheduleMeasure(); },
-      inspect: function () { return { nodeFlow: nodeFlow, edgeFlow: edgeFlow, sessionExec: sessionExec, ports: ports, positions: positions, beams: beams, colItems: colItems, liveSessionSet: liveSessionSet }; },
+      memberColor: function (mid) { return paletteAllocator.canonicalColor(mid); },
+      memberDisplayColor: memberDisplayColorOf,
+      inspect: function () { return { nodeFlow: nodeFlow, edgeFlow: edgeFlow, sessionExec: sessionExec, ports: ports, positions: positions, beams: beams, colItems: colItems, liveSessionSet: liveSessionSet, paletteSize: paletteAllocator.size() }; },
       destroy: destroy,
     };
   }
@@ -1676,6 +1883,8 @@
     create: createFlowGraph,
     isOpenSession: isOpenSession,
     sessionPriorityRank: sessionPriorityRank,
+    normalizeMemberId: normalizeMemberId,
+    createMemberPaletteAllocator: createMemberPaletteAllocator,
     memberColor: memberColor,
     memberDisplayColor: memberDisplayColor,
     effectiveColor: effectiveColor,

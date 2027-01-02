@@ -1,0 +1,38 @@
+{
+  "engine": "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/605.1.15 (KHTML, like Gecko)",
+  "checks": 902,
+  "passed": 902,
+  "failures": [],
+  "metrics": {
+    "beamCanvasPaintedPixels": 19545,
+    "realFixture": {
+      "members": 5,
+      "colors": [
+        "#6ab4f0",
+        "#d97bc4",
+        "#5fbf8a",
+        "#a57df0",
+        "#f0d66a"
+      ],
+      "distinctColors": 5,
+      "openSessionCards": 9
+    },
+    "lightMinContrastOnWhite": 3.714,
+    "lightDisplayColors": [
+      "#105e9e",
+      "#872771",
+      "#327c53",
+      "#42129b",
+      "#9e8210",
+      "#9e1022"
+    ],
+    "darkDisplayColors": [
+      "#6ab4f0",
+      "#d97bc4",
+      "#5fbf8a",
+      "#a57df0",
+      "#f0d66a",
+      "#f06a7b"
+    ]
+  }
+}
